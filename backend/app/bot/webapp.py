@@ -50,7 +50,7 @@ def verify_telegram_init_data(init_data: str, bot_token: str) -> dict | None:
 
 async def _safe_json(request: web.Request) -> dict:
     try:
-        data = await _safe_json(request)
+        data = await request.json()
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}
