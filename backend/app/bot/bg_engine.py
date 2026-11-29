@@ -248,23 +248,31 @@ class BackgroundScannerEngine:
         best_px = self.get_best_proxy_ip()
         now_iso = datetime.now(timezone.utc).isoformat()
         mounted = 0
-        for panel in panels.values():
-            op = panel.get("operator", "mci")
-            top_v4 = self.get_best_operator_ips(op, 4)
-            top_v6 = self.get_best_operator_ipv6(op, 2)
-            if not top_v4:
-                continue
-            panel["clean_ip"] = top_v4[0]["ip"]
-            panel["clean_ips_top4"] = [x["ip"] for x in top_v4]
-            panel["clean_ipv6"] = top_v6[0]["ip"] if top_v6 else ""
-            panel["last_auto_ip_at"] = now_iso
-            eff_px, _ = CloudflarePanelService.resolve_panel_proxy_ip(panel, best_px)
-            use_ech = "" if CloudflarePanelService.is_custom_domain(panel.get("host", "")) else ech_b64
-            panel["cached_configs"] = CloudflarePanelService.build_six_ech_configs(
-                panel, top_v4, operator=op, ech_b64=use_ech,
-                effective_proxy_ip=eff_px, ipv6_list=top_v6,
-            )
-            mounted += 1
+        for panel in list(panels.values()):
+            try:
+                if not panel.get("host") or not panel.get("uuid"):
+                    continue
+                if not panel.get("trojan_password"):
+                    import secrets
+                    panel["trojan_password"] = secrets.token_urlsafe(12)
+                op = panel.get("operator", "mci")
+                top_v4 = self.get_best_operator_ips(op, 4)
+                top_v6 = self.get_best_operator_ipv6(op, 2)
+                if not top_v4:
+                    continue
+                panel["clean_ip"] = top_v4[0]["ip"]
+                panel["clean_ips_top4"] = [x["ip"] for x in top_v4]
+                panel["clean_ipv6"] = top_v6[0]["ip"] if top_v6 else ""
+                panel["last_auto_ip_at"] = now_iso
+                eff_px, _ = CloudflarePanelService.resolve_panel_proxy_ip(panel, best_px)
+                use_ech = "" if CloudflarePanelService.is_custom_domain(panel.get("host", "")) else ech_b64
+                panel["cached_configs"] = CloudflarePanelService.build_six_ech_configs(
+                    panel, top_v4, operator=op, ech_b64=use_ech,
+                    effective_proxy_ip=eff_px, ipv6_list=top_v6,
+                )
+                mounted += 1
+            except Exception as exc:
+                logger.warning("Skipping malformed panel during auto-mount: %s", exc)
         return mounted
 
     async def run_full_cycle(

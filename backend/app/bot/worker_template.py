@@ -39,8 +39,6 @@ WORKER_JS_TEMPLATE = r"""
 import { connect } from 'cloudflare:sockets';
 
 const EMBEDDED_B64 = '__CFG_B64__';
-const WS_OPEN = 1;
-const WS_CLOSING = 2;
 
 const TD = new TextDecoder();
 const TE = new TextEncoder();
@@ -140,6 +138,12 @@ function isCfIpv6(big) {
   return CF_V6_NETS.some(([net, sh]) => (big >> sh) === net);
 }
 
+function fetchWithTimeout(url, opts, ms) {
+  const ac = new AbortController();
+  const tid = setTimeout(() => { try { ac.abort(); } catch (_) {} }, ms || 3500);
+  return fetch(url, Object.assign({}, opts || {}, { signal: ac.signal })).finally(() => clearTimeout(tid));
+}
+
 const CF_HOST_CACHE = new Map();
 async function isCloudflareHost(host) {
   const v4 = ipv4ToInt(host);
@@ -154,9 +158,10 @@ async function isCloudflareHost(host) {
   let isCf = false;
   try {
     for (const qtype of ['A', 'AAAA']) {
-      const r = await fetch(
+      const r = await fetchWithTimeout(
         'https://1.1.1.1/dns-query?name=' + encodeURIComponent(host) + '&type=' + qtype,
-        { headers: { accept: 'application/dns-json' }, signal: AbortSignal.timeout(2500) }
+        { headers: { accept: 'application/dns-json' } },
+        2500
       );
       if (!r.ok) continue;
       const ans = ((await r.json()).Answer || []).filter((x) => qtype === 'A' ? x.type === 1 : x.type === 28).map((x) => x.data);
@@ -191,11 +196,17 @@ function loadConfig(env) {
 }
 
 function extractProxyParam(url) {
+  const qp = (url.searchParams.get('proxyip') || url.searchParams.get('relay') || url.searchParams.get('r') || '').trim();
+  if (qp) return qp;
   if (url.pathname.startsWith('/px/')) {
     try { return decodeURIComponent(url.pathname.slice(4)).replace(/^\/+|\/+$/g, '').trim(); }
     catch (_) { return url.pathname.slice(4).replace(/^\/+|\/+$/g, '').trim(); }
   }
-  return (url.searchParams.get('proxyip') || url.searchParams.get('relay') || url.searchParams.get('r') || '').trim();
+  const m = url.pathname.match(/proxyip=([^&/]+)/i);
+  if (m && m[1]) {
+    try { return decodeURIComponent(m[1]).trim(); } catch (_) { return m[1].trim(); }
+  }
+  return '';
 }
 
 function buildRelayList(cfg, rawProxy) {
@@ -237,7 +248,7 @@ function parseHostPort(raw, defPort) {
 }
 
 function openOneSocket(hp, defaultPort) {
-  const sock = connect({ hostname: hp.h, port: hp.p || defaultPort }, { allowHalfOpen: false });
+  const sock = connect({ hostname: hp.h, port: hp.p || defaultPort });
   if (sock.closed && typeof sock.closed.catch === 'function') sock.closed.catch(() => {});
   return sock.opened.then(() => sock).catch((err) => {
     try { sock.close(); } catch (_) {}
@@ -312,12 +323,46 @@ function closeSession(sid) {
   try { if (s.ctrl) s.ctrl.close(); } catch (_) {}
 }
 
-async function handleXhttpPacketUp(request, url, cfg, rawProxy) {
+async function handleXhttpPacketUp(request, url, cfg, rawProxy, ctx) {
   cleanupXhttpSessions();
   const parts = url.pathname.replace(/^\/+/, '').split('/');
-  // /xhttp/<sid> (GET downlink) or /xhttp/<sid>/<seq> (POST uplink)
+  // /xhttp/<sid> (GET downlink) or /xhttp/<sid>/<seq> (POST uplink) or POST /xhttp (stream-one)
   const sid = parts[1] || '';
-  if (!sid) return new Response('AutoVless XHTTP Ready', { status: 200 });
+  if (!sid) {
+    if (request.method !== 'POST') return new Response('AutoVless XHTTP Ready', { status: 200 });
+    const body = new Uint8Array(await request.arrayBuffer());
+    const res = parseFirstPacket(body, cfg);
+    if (!res.ok) return new Response('Forbidden', { status: 403 });
+    const initData = body.subarray(res.parsed.idx);
+    let sock = null;
+    try { sock = await smartDialUpstream(res.parsed.host, res.parsed.port, buildRelayList(cfg, rawProxy)); }
+    catch (_) { return new Response('Bad Gateway', { status: 502 }); }
+    const writer = sock.writable.getWriter();
+    if (initData.byteLength > 0) await writer.write(initData);
+    try { await writer.close(); } catch (_) {}
+    const stream = new ReadableStream({
+      async start(controller) {
+        let head = res.respHead;
+        const rr = sock.readable.getReader();
+        try {
+          while (true) {
+            const { done, value } = await rr.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+            const d = toU8(value);
+            if (head) { controller.enqueue(concatU8(head, d)); head = null; }
+            else { controller.enqueue(d); }
+          }
+        } catch (_) {}
+        finally {
+          try { rr.releaseLock(); } catch (_) {}
+          try { sock.close(); } catch (_) {}
+          try { controller.close(); } catch (_) {}
+        }
+      }
+    });
+    return new Response(stream, { status: 200, headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } });
+  }
 
   if (request.method === 'GET') {
     let sess = XHTTP_SESSIONS.get(sid);
@@ -393,7 +438,7 @@ async function handleXhttpPacketUp(request, url, cfg, rawProxy) {
         sess.sock = sock;
         sess.writer = sock.writable.getWriter();
         if (initData.byteLength > 0) await sess.writer.write(initData);
-        (async () => {
+        const xhPump = (async () => {
           let head = respHead;
           let reader = null;
           try {
@@ -413,6 +458,7 @@ async function handleXhttpPacketUp(request, url, cfg, rawProxy) {
             closeSession(sid);
           }
         })();
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(xhPump);
         return new Response('', { status: 200 });
       } catch (_) {
         closeSession(sid);
@@ -439,12 +485,12 @@ export default {
 
       if (upgrade === 'websocket') {
         const rawProxy = extractProxyParam(url);
-        return await handleWebSocket(request, cfg, rawProxy);
+        return await handleWebSocket(request, cfg, rawProxy, ctx);
       }
 
       if (url.pathname.startsWith('/xhttp')) {
         const rawProxy = extractProxyParam(url);
-        return await handleXhttpPacketUp(request, url, cfg, rawProxy);
+        return await handleXhttpPacketUp(request, url, cfg, rawProxy, ctx);
       }
 
       if (url.pathname === '/health') {
@@ -548,7 +594,7 @@ function closeRemote(remoteBox) {
   remoteBox.sock = null;
 }
 
-async function handleWebSocket(request, cfg, rawProxy) {
+async function handleWebSocket(request, cfg, rawProxy, ctx) {
   const pair = new WebSocketPair();
   const client = pair[0];
   const server = pair[1];
@@ -562,7 +608,7 @@ async function handleWebSocket(request, cfg, rawProxy) {
   const earlyHdr = request.headers.get('sec-websocket-protocol') || '';
   const readable = makeReadableWebSocketStream(server, earlyHdr);
 
-  readable.pipeTo(new WritableStream({
+  const pipeDone = readable.pipeTo(new WritableStream({
     async write(chunk) {
       if (udpHandler) {
         await udpHandler(chunk);
@@ -588,7 +634,7 @@ async function handleWebSocket(request, cfg, rawProxy) {
         if (proto === 'vless' && parsed.port === 53) {
           let head = respHead;
           udpHandler = async (buf) => {
-            await processVlessDns(buf, head, (out) => { if (server.readyState === WS_OPEN) server.send(out); });
+            await processVlessDns(buf, head, (out) => { try { server.send(out); } catch (_) {} });
             head = null;
           };
           await udpHandler(initData);
@@ -596,7 +642,7 @@ async function handleWebSocket(request, cfg, rawProxy) {
         }
         if (proto === 'trojan') {
           udpHandler = async (buf) => {
-            await processTrojanDns(buf, (out) => { if (server.readyState === WS_OPEN) server.send(out); });
+            await processTrojanDns(buf, (out) => { try { server.send(out); } catch (_) {} });
           };
           await udpHandler(initData);
           return;
@@ -612,7 +658,8 @@ async function handleWebSocket(request, cfg, rawProxy) {
         remoteBox.writer = writer;
         if (initData && initData.byteLength > 0) await writer.write(initData);
         remoteBox.ready = true;
-        pipeRemoteToWs(sock, remoteBox, server, respHead).catch(() => safeClose(server));
+        const dlTask = pipeRemoteToWs(sock, remoteBox, server, respHead).catch(() => safeClose(server));
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(dlTask);
       } catch (_) {
         closeRemote(remoteBox);
         safeClose(server);
@@ -630,6 +677,7 @@ async function handleWebSocket(request, cfg, rawProxy) {
     closeRemote(remoteBox);
     safeClose(server);
   });
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(pipeDone);
 
   return new Response(null, { status: 101, webSocket: client });
 }
@@ -644,7 +692,6 @@ async function pipeRemoteToWs(sock, remoteBox, ws, respHead) {
       if (res.done) break;
       const value = res.value;
       if (!value || value.byteLength === 0) continue;
-      if (ws.readyState !== WS_OPEN) break;
       const data = toU8(value);
       if (head) {
         ws.send(concatU8(head, data));
@@ -666,20 +713,18 @@ async function pipeRemoteToWs(sock, remoteBox, ws, respHead) {
 async function dohQuery(q) {
   let ans = null;
   try {
-    const r = await fetch('https://1.1.1.1/dns-query', {
+    const r = await fetchWithTimeout('https://1.1.1.1/dns-query', {
       method: 'POST',
       headers: { 'content-type': 'application/dns-message', accept: 'application/dns-message' },
-      body: q,
-      signal: AbortSignal.timeout(4000)
-    });
+      body: q
+    }, 4000);
     if (r.ok) ans = new Uint8Array(await r.arrayBuffer());
   } catch (_) {}
   if (!ans || !ans.length) {
     try {
-      const r2 = await fetch('https://8.8.8.8/resolve?dns=' + u8ToB64Url(q), {
-        headers: { accept: 'application/dns-message' },
-        signal: AbortSignal.timeout(4000)
-      });
+      const r2 = await fetchWithTimeout('https://8.8.8.8/resolve?dns=' + u8ToB64Url(q), {
+        headers: { accept: 'application/dns-message' }
+      }, 4000);
       if (r2.ok) ans = new Uint8Array(await r2.arrayBuffer());
     } catch (_) {}
   }
@@ -812,9 +857,7 @@ function toUuid(a) {
 }
 
 function safeClose(ws) {
-  try {
-    if (ws.readyState === WS_OPEN || ws.readyState === WS_CLOSING) ws.close();
-  } catch (_) {}
+  try { ws.close(); } catch (_) {}
 }
 """.strip()
 

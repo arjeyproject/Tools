@@ -7,7 +7,7 @@ import secrets
 import uuid
 from datetime import datetime, timezone
 
-from aiogram import Bot, Dispatcher, F, Router
+from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
@@ -39,6 +39,40 @@ from app.services.monitoring import collect_system_health
 
 logger = logging.getLogger(__name__)
 router = Router()
+
+
+class AccessControlMiddleware(BaseMiddleware):
+    async def __call__(self, handler, event, data):
+        user = getattr(event, 'from_user', None)
+        if user and not _is_admin(user.id):
+            lang = store.get_lang(user.id)
+            if store.is_banned(user.id):
+                if isinstance(event, CallbackQuery):
+                    await _safe_answer(event, tr(lang, 'banned'), show_alert=True)
+                elif isinstance(event, Message):
+                    await event.answer(tr(lang, 'banned'))
+                return None
+            if store.data['settings'].get('maintenance_mode'):
+                if isinstance(event, CallbackQuery):
+                    await _safe_answer(event, tr(lang, 'maintenance'), show_alert=True)
+                elif isinstance(event, Message):
+                    await event.answer(tr(lang, 'maintenance'))
+                return None
+            cb_data = getattr(event, 'data', '') or ''
+            is_lock_cb = isinstance(event, CallbackQuery) and cb_data.startswith('lock:')
+            is_start = isinstance(event, Message) and (event.text or '').startswith('/start')
+            if not is_lock_cb and not is_start:
+                bot_inst = data.get('bot') or getattr(event, 'bot', None)
+                if bot_inst is not None:
+                    ok_lock, lock_txt, lock_kb = await _check_access_locks(bot_inst, user.id)
+                    if not ok_lock:
+                        if isinstance(event, CallbackQuery):
+                            await _safe_answer(event)
+                            await _edit(event, lock_txt, lock_kb)
+                        elif isinstance(event, Message):
+                            await event.answer(lock_txt, reply_markup=lock_kb, parse_mode='HTML')
+                        return None
+        return await handler(event, data)
 
 store = PersistentHubStore()
 bg_engine = BackgroundScannerEngine(store)
@@ -354,7 +388,7 @@ def _render_personal_panel(uid: int) -> tuple[str, object]:
 
     ver_line = tr(lang, "panel_ver_ok", ver=CURRENT_WORKER_VERSION.upper()) if updated else tr(lang, "panel_ver_old")
     update_btn = (
-        btn(tr(lang, "btn_updated"), callback_data="cf:up_to_date", style="success")
+        btn(tr(lang, "btn_updated"), callback_data="cf:redeploy", style="success")
         if updated else btn(tr(lang, "btn_update"), callback_data="cf:redeploy", style="danger")
     )
 
@@ -476,8 +510,7 @@ async def cb_mypanel(cb: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data == "cf:up_to_date")
 async def cb_cf_up_to_date(cb: CallbackQuery) -> None:
-    lang = store.get_lang(cb.from_user.id)
-    await _safe_answer(cb, tr(lang, "up_to_date_alert", ver=CURRENT_WORKER_VERSION.upper()), show_alert=True)
+    await cb_cf_redeploy(cb)
 
 
 @router.callback_query(F.data.startswith("cf:getop:"))
@@ -671,18 +704,20 @@ async def cb_cf_redeploy(cb: CallbackQuery) -> None:
         if not panel.get("trojan_password"):
             panel["trojan_password"] = secrets.token_urlsafe(12)
 
+        existing_name = panel.get("project_name") or panel.get("script_name") or ""
         dep = await cf_service.deploy_dual_panel(
             api_token=token, user_uuid=panel["uuid"], trojan_password=panel["trojan_password"],
-            project_name=panel.get("project_name") or panel.get("script_name") or "", proxy_ip="",
-            force_new_name=(panel.get("engine") != "pages"),
+            project_name=existing_name, proxy_ip="",
+            force_new_name=(not existing_name),
         )
         if dep.ok:
             op = panel.get("operator", "mci")
             pair = await cf_service.pick_best_verified_worker_ips(dep.worker_host, bg_engine.get_best_operator_ips(op, 8), operator=op)
             panel["engine"] = dep.engine
             panel["project_name"] = dep.project_name
-            panel["host"] = dep.worker_host
-            panel["sni"] = dep.worker_host
+            if not cf_service.is_custom_domain(panel.get("host", "")):
+                panel["host"] = dep.worker_host
+                panel["sni"] = dep.worker_host
             panel["fallback_host"] = dep.fallback_host
             if dep.http_host: panel["http_host"] = dep.http_host
             panel["clean_ip"] = pair[0]["ip"]
@@ -777,9 +812,13 @@ async def cb_cf_binddom_btn(cb: CallbackQuery, state: FSMContext) -> None:
         await _edit(cb, t, m)
         return
     await _safe_answer(cb, "⏳...")
-    token = store.decrypt_secret(cf["encrypted_token"])
+    try:
+        token = store.decrypt_secret(cf["encrypted_token"])
+    except Exception:
+        await _edit(cb, "❌ توکن کلودفلر قابل خواندن نیست؛ لطفاً پنل را مجدد متصل کنید.", back_home_kb("m:turbo", lang))
+        return
     pages_host = panel.get("fallback_host") or f"{panel.get('project_name', '')}.pages.dev"
-    ok, res = await cf_service.bind_custom_domain(token, cf["account_id"], panel["project_name"], pages_host, dom)
+    ok, res = await cf_service.bind_custom_domain(token, cf["account_id"], panel["project_name"], pages_host, dom, engine=panel.get("engine", "workers"))
     if not ok:
         await _edit(cb, f"❌ {html.escape(res)}", back_home_kb("m:mypanel", lang))
         return
@@ -801,9 +840,13 @@ async def handle_custom_domain_msg(message: Message, state: FSMContext) -> None:
     await state.clear()
     if not cf or not panel:
         return
-    token = store.decrypt_secret(cf["encrypted_token"])
+    try:
+        token = store.decrypt_secret(cf["encrypted_token"])
+    except Exception:
+        await message.answer("❌ توکن کلودفلر قابل خواندن نیست؛ لطفاً پنل را مجدد متصل کنید.", reply_markup=back_home_kb("m:turbo", lang))
+        return
     pages_host = panel.get("fallback_host") or f"{panel.get('project_name', '')}.pages.dev"
-    ok, res = await cf_service.bind_custom_domain(token, cf["account_id"], panel["project_name"], pages_host, dom)
+    ok, res = await cf_service.bind_custom_domain(token, cf["account_id"], panel["project_name"], pages_host, dom, engine=panel.get("engine", "workers"))
     if not ok:
         await message.answer(f"❌ {html.escape(res)}", parse_mode="HTML", reply_markup=back_home_kb("m:mypanel", lang))
         return
@@ -1258,7 +1301,7 @@ async def handle_adm_dm(message: Message, state: FSMContext) -> None:
         await message.bot.send_message(tid, f"📩 <b>پیام مدیریت:</b>\n\n{html.escape(message.text or '')}", parse_mode="HTML")
         await message.answer("✅ ارسال شد.", reply_markup=back_home_kb(f"adm:uview:{tid}"))
     except Exception as exc:
-        await message.answer(f"❌ {exc}", reply_markup=back_home_kb(f"adm:uview:{tid}"))
+        await message.answer(f"❌ {html.escape(str(exc))}", parse_mode="HTML", reply_markup=back_home_kb(f"adm:uview:{tid}"))
 
 
 @router.callback_query(F.data == "adm:usearch")
@@ -1296,8 +1339,11 @@ async def cb_adm_bc(cb: CallbackQuery, state: FSMContext) -> None:
 async def handle_adm_bc(message: Message, state: FSMContext) -> None:
     if not _is_admin(message.from_user.id):
         return
-    txt = message.text or ""
+    txt = (message.text or "").strip()
     await state.clear()
+    if not txt:
+        await message.answer("⚠️ متن پیام خالی است.", reply_markup=back_home_kb("adm:home"))
+        return
     sent, fail = 0, 0
     for uid_s in list(store.data.get("users", {}).keys()):
         try:
@@ -1526,6 +1572,9 @@ async def run_polling() -> None:
 
     bot = Bot(token=settings.telegram_bot_token)
     dp = Dispatcher(storage=MemoryStorage())
+    mw = AccessControlMiddleware()
+    router.message.middleware(mw)
+    router.callback_query.middleware(mw)
     dp.include_router(router)
 
     bg_engine.start()

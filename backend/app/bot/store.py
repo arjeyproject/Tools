@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -32,6 +34,7 @@ class PersistentHubStore:
         settings = get_settings()
         master = settings.encryption_master_key or settings.jwt_secret_key or "cfhub-fallback-key"
         self._vault = SecretVault(master)
+        self._last_touch_save: dict[str, float] = {}
         self.data: dict[str, Any] = self._load()
 
     def _default_state(self) -> dict[str, Any]:
@@ -65,28 +68,51 @@ class PersistentHubStore:
             },
         }
 
+    def _merge_defaults(self, loaded: dict[str, Any], default: dict[str, Any]) -> dict[str, Any]:
+        for k, v in default.items():
+            loaded.setdefault(k, v)
+        for op in ("mci", "mtn", "mkh"):
+            loaded["operator_pools"].setdefault(op, [])
+            loaded["operator_v6_pools"].setdefault(op, [])
+            loaded["manual_operator_ips"].setdefault(op, [])
+        for sk, sv in default["settings"].items():
+            loaded["settings"].setdefault(sk, sv)
+        return loaded
+
     def _load(self) -> dict[str, Any]:
         default = self._default_state()
+        bak = self.path.with_suffix(".json.bak")
         if not self.path.exists():
+            if bak.exists():
+                try:
+                    return self._merge_defaults(json.loads(bak.read_text(encoding="utf-8")), default)
+                except Exception:
+                    pass
             return default
         try:
-            loaded = json.loads(self.path.read_text(encoding="utf-8"))
-            for k, v in default.items():
-                loaded.setdefault(k, v)
-            for op in ("mci", "mtn", "mkh"):
-                loaded["operator_pools"].setdefault(op, [])
-                loaded["operator_v6_pools"].setdefault(op, [])
-                loaded["manual_operator_ips"].setdefault(op, [])
-            for sk, sv in default["settings"].items():
-                loaded["settings"].setdefault(sk, sv)
-            return loaded
+            return self._merge_defaults(json.loads(self.path.read_text(encoding="utf-8")), default)
         except Exception:
+            try:
+                shutil.copy2(self.path, self.path.with_suffix(f".corrupt.{int(time.time())}"))
+            except Exception:
+                pass
+            if bak.exists():
+                try:
+                    return self._merge_defaults(json.loads(bak.read_text(encoding="utf-8")), default)
+                except Exception:
+                    pass
             return default
 
     def save(self) -> None:
         with self._lock:
+            payload = json.dumps(self.data, ensure_ascii=False, indent=2)
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.write_text(payload, encoding="utf-8")
+            if self.path.exists():
+                try:
+                    shutil.copy2(self.path, self.path.with_suffix(".json.bak"))
+                except Exception:
+                    pass
             tmp.replace(self.path)
 
     def encrypt_secret(self, raw: str) -> str:
@@ -100,6 +126,7 @@ class PersistentHubStore:
             key = str(tg_id)
             now = datetime.now(timezone.utc).isoformat()
             u = self.data["users"].get(key)
+            changed = False
             if not u:
                 u = {
                     "telegram_id": tg_id, "username": username or "", "full_name": full_name or "",
@@ -108,14 +135,22 @@ class PersistentHubStore:
                     "configs_generated": 0, "warp_generated": 0,
                 }
                 self.data["users"][key] = u
+                changed = True
             else:
-                u["username"] = username or u.get("username", "")
-                u["full_name"] = full_name or u.get("full_name", "")
+                new_un = username or u.get("username", "")
+                new_fn = full_name or u.get("full_name", "")
+                if new_un != u.get("username") or new_fn != u.get("full_name"):
+                    u["username"] = new_un
+                    u["full_name"] = new_fn
+                    changed = True
                 u["last_seen"] = now
                 u.setdefault("lang", "fa")
                 u.setdefault("yt_verified", False)
                 u.setdefault("warp_generated", 0)
-            self.save()
+            now_ts = time.monotonic()
+            if changed or (now_ts - self._last_touch_save.get(key, 0.0)) >= 60.0:
+                self._last_touch_save[key] = now_ts
+                self.save()
             return u
 
     def is_yt_verified(self, tg_id: int) -> bool:

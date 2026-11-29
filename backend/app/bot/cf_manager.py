@@ -123,6 +123,13 @@ class CloudflareDeployResult:
     error: str | None = None
 
 
+def _safe_cf_json(resp: httpx.Response) -> dict:
+    try:
+        return resp.json() if resp.content else {}
+    except Exception:
+        return {}
+
+
 class CloudflarePanelService:
     BASE = "https://api.cloudflare.com/client/v4"
 
@@ -259,16 +266,20 @@ class CloudflarePanelService:
             headers=headers,
             files=files,
         )
-        d_put = r_put.json() if r_put.content else {}
+        d_put = _safe_cf_json(r_put)
         if r_put.status_code not in (200, 201) or not d_put.get("success"):
             err = (d_put.get("errors") or [{"message": f"HTTP {r_put.status_code}"}])[0].get("message")
             return False, str(err)
 
-        await client.post(
+        r_en = await client.post(
             f"{self.BASE}/accounts/{account_id}/workers/scripts/{script_name}/subdomain",
             headers={**headers, "Content-Type": "application/json"},
             json={"enabled": True},
         )
+        if r_en.status_code not in (200, 201):
+            d_en = _safe_cf_json(r_en)
+            err = (d_en.get("errors") or [{"message": f"Subdomain HTTP {r_en.status_code}"}])[0].get("message")
+            return False, f"Subdomain activation failed: {err}"
         return True, "OK"
 
     async def deploy_dual_panel(
@@ -286,7 +297,7 @@ class CloudflarePanelService:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 # 1. Verify Token
                 r_ver = await client.get(f"{self.BASE}/user/tokens/verify", headers=headers)
-                d_ver = r_ver.json()
+                d_ver = _safe_cf_json(r_ver)
                 if r_ver.status_code != 200 or not d_ver.get("success"):
                     err = (d_ver.get("errors") or [{"message": f"HTTP {r_ver.status_code}"}])[0].get("message")
                     return CloudflareDeployResult(ok=False, error=f"توکن نامعتبر: {err}")
@@ -295,7 +306,7 @@ class CloudflarePanelService:
 
                 # 2. Fetch Account ID
                 r_acc = await client.get(f"{self.BASE}/accounts", headers=headers, params={"per_page": 5})
-                accs = r_acc.json().get("result") or []
+                accs = _safe_cf_json(r_acc).get("result") or []
                 if r_acc.status_code != 200 or not accs:
                     return CloudflareDeployResult(ok=False, error="دسترسی Account در توکن وجود ندارد.")
                 account_id = accs[0]["id"]
@@ -314,8 +325,9 @@ class CloudflarePanelService:
                 diag_notes: list[str] = []
                 subdomain = None
                 r_sub = await client.get(f"{self.BASE}/accounts/{account_id}/workers/subdomain", headers=headers)
-                if r_sub.status_code == 200 and r_sub.json().get("success"):
-                    subdomain = (r_sub.json().get("result") or {}).get("subdomain")
+                d_sub = _safe_cf_json(r_sub)
+                if r_sub.status_code == 200 and d_sub.get("success"):
+                    subdomain = (d_sub.get("result") or {}).get("subdomain")
                 if not subdomain:
                     cand = f"app-{''.join(random.choices(string.ascii_lowercase + string.digits, k=6))}"
                     r_cr = await client.put(
@@ -323,8 +335,9 @@ class CloudflarePanelService:
                         headers={**headers, "Content-Type": "application/json"},
                         json={"subdomain": cand},
                     )
-                    if r_cr.status_code in (200, 201) and r_cr.json().get("success"):
-                        subdomain = (r_cr.json().get("result") or {}).get("subdomain", cand)
+                    d_cr = _safe_cf_json(r_cr)
+                    if r_cr.status_code in (200, 201) and d_cr.get("success"):
+                        subdomain = (d_cr.get("result") or {}).get("subdomain", cand)
 
                 w_host = None
                 if subdomain:
@@ -340,12 +353,13 @@ class CloudflarePanelService:
                         )
                         if not (h_ok and v_ok and t_ok):
                             await asyncio.sleep(2.5)
+                            probe_ip = SILENCE_PROVEN_IPS[0]
                             if not h_ok:
-                                h_ok, _, h_msg = await check_ip_routes_worker(w_host, w_host, 443, timeout_sec=6.0)
+                                h_ok, _, h_msg = await check_ip_routes_worker(w_host, probe_ip, 443, timeout_sec=6.0)
                             if not v_ok:
-                                v_ok, v_ms, v_msg = await test_worker_tunnel_e2e(w_host, None, "vless", user_uuid, ws_path="/?ed=2048")
+                                v_ok, v_ms, v_msg = await test_worker_tunnel_e2e(w_host, probe_ip, "vless", user_uuid, ws_path="/?ed=2048")
                             if not t_ok:
-                                t_ok, t_ms, t_msg = await test_worker_tunnel_e2e(w_host, None, "trojan", trojan_password, ws_path="/?ed=2048")
+                                t_ok, t_ms, t_msg = await test_worker_tunnel_e2e(w_host, probe_ip, "trojan", trojan_password, ws_path="/?ed=2048")
                         if h_ok and (v_ok or t_ok):
                             return CloudflareDeployResult(
                                 ok=True,
@@ -503,6 +517,7 @@ class CloudflarePanelService:
         project_name: str,
         pages_host: str,
         custom_domain: str,
+        engine: str = "pages",
     ) -> tuple[bool, str]:
         """
         Binds a Custom Domain to the user's Cloudflare Pages project AND creates a proxied CNAME DNS record!
@@ -515,6 +530,34 @@ class CloudflarePanelService:
         headers = {"Authorization": f"Bearer {api_token.strip()}", "Content-Type": "application/json"}
         try:
             async with httpx.AsyncClient(timeout=25.0) as client:
+                if engine == "workers" or str(pages_host).endswith(".workers.dev"):
+                    zones = await self.list_account_zones(api_token, account_id)
+                    matched_zone = None
+                    for z in sorted(zones, key=lambda x: len(x["name"]), reverse=True):
+                        if dom == z["name"] or dom.endswith("." + z["name"]):
+                            matched_zone = z
+                            break
+                    if not matched_zone:
+                        return False, "این دامنه در اکانت کلودفلر شما پیدا نشد (ابتدا دامنه را در کلودفلر Active کنید)."
+                    r_wd = await client.put(
+                        f"{self.BASE}/accounts/{account_id}/workers/domains",
+                        headers=headers,
+                        json={"environment": "production", "hostname": dom, "service": project_name, "zone_id": matched_zone["id"]},
+                    )
+                    d_wd = _safe_cf_json(r_wd)
+                    if r_wd.status_code not in (200, 201) or not d_wd.get("success"):
+                        err = (d_wd.get("errors") or [{"message": f"Workers Domain HTTP {r_wd.status_code}"}])[0].get("message")
+                        return False, f"خطا در ثبت دامنه روی Worker: {err}"
+                    try:
+                        await client.patch(
+                            f"{self.BASE}/zones/{matched_zone['id']}/settings/always_use_https",
+                            headers=headers,
+                            json={"value": "off"},
+                        )
+                    except Exception:
+                        pass
+                    return True, dom
+
                 # 1. Attach custom domain to Cloudflare Pages project
                 r_dom = await client.post(
                     f"{self.BASE}/accounts/{account_id}/pages/projects/{project_name}/domains",

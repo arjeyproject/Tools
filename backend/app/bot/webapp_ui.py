@@ -1192,7 +1192,7 @@ async function openDomainSheet() {
       <input id="inpCustDom" class="inp mono" placeholder="edge.yourdomain.com" style="margin-bottom:8px;"/>
       <div class="g2">
         <button class="btn btn-blue btn-sm" onclick="bindCustomDomain(document.getElementById('inpCustDom').value.trim())">${t('save_btn')}</button>
-        <button class="btn btn-soft btn-sm" onclick="bindCustomDomain('__revert__')">pages.dev</button>
+        <button class="btn btn-soft btn-sm" onclick="bindCustomDomain('__revert__')">دامنه پیش‌فرض</button>
       </div>
     `);
   } catch (e) { closeSheet(); toast('❌ ' + e.message); }

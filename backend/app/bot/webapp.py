@@ -48,6 +48,14 @@ def verify_telegram_init_data(init_data: str, bot_token: str) -> dict | None:
         return None
 
 
+async def _safe_json(request: web.Request) -> dict:
+    try:
+        data = await _safe_json(request)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 def _ensure_sub_token(store, panel: dict) -> str:
     if not panel.get("sub_token"):
         panel["sub_token"] = secrets.token_urlsafe(12)
@@ -223,7 +231,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         u = _auth_user(request)
         body = {}
         try:
-            body = await request.json()
+            body = await _safe_json(request)
         except Exception:
             pass
         if not u:
@@ -293,7 +301,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         u = _auth_user(request)
         if not u:
             return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-        body = await request.json()
+        body = await _safe_json(request)
         raw_token = str(body.get("api_token", "")).strip()
         if len(raw_token) < 20 or " " in raw_token:
             return web.json_response({"ok": False, "error": "Invalid Cloudflare Token"}, status=400)
@@ -341,24 +349,32 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         panel = store.data["panels"].get(uid_s)
         if not cf or not panel:
             return web.json_response({"ok": False, "error": "Cloudflare account not found"}, status=404)
-        token = store.decrypt_secret(cf["encrypted_token"])
+        try:
+            token = store.decrypt_secret(cf["encrypted_token"])
+        except Exception:
+            return web.json_response({"ok": False, "error": "Cloudflare token unreadable; please reconnect."}, status=400)
+        if not panel.get("trojan_password"):
+            panel["trojan_password"] = secrets.token_urlsafe(12)
+        existing_name = panel.get("project_name") or panel.get("script_name") or ""
         dep = await cf_service.deploy_dual_panel(
             api_token=token, user_uuid=panel["uuid"], trojan_password=panel["trojan_password"],
-            project_name=panel.get("project_name") or "", proxy_ip="",
-            force_new_name=(panel.get("engine") != "pages"),
+            project_name=existing_name, proxy_ip="",
+            force_new_name=(not existing_name),
         )
         if not dep.ok:
             return web.json_response({"ok": False, "error": dep.error or "Update failed"}, status=400)
         panel["engine"] = dep.engine
         panel["project_name"] = dep.project_name
-        panel["host"] = dep.worker_host
-        panel["sni"] = dep.worker_host
+        if not cf_service.is_custom_domain(panel.get("host", "")):
+            panel["host"] = dep.worker_host
+            panel["sni"] = dep.worker_host
+        panel["fallback_host"] = dep.fallback_host
         if dep.http_host: panel["http_host"] = dep.http_host
         panel["worker_version"] = CURRENT_WORKER_VERSION
         panel["last_health_ok"] = bool(dep.health_ok and (dep.vless_verified or dep.trojan_verified))
         panel["updated_at"] = datetime.now(timezone.utc).isoformat()
         store.save()
-        return web.json_response({"ok": True})
+        return web.json_response({"ok": True, "engine": dep.engine, "host": panel["host"]})
 
     async def handle_panel_test(request: web.Request) -> web.Response:
         u = _auth_user(request)
@@ -367,14 +383,18 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         panel = store.data["panels"].get(str(u["id"]))
         if not panel:
             return web.json_response({"ok": False, "error": "Panel not found"}, status=404)
+        if not panel.get("trojan_password"):
+            panel["trojan_password"] = secrets.token_urlsafe(12)
+            store.save()
+        clean_ip = panel.get("clean_ip") or "104.21.66.69"
         http_h = panel.get("http_host") or (panel["host"] if cf_service.is_custom_domain(panel["host"]) else "")
         tasks = [
-            check_ip_routes_worker(panel["host"], panel["clean_ip"], 443),
-            test_worker_tunnel_e2e(panel["host"], panel["clean_ip"], "vless", panel["uuid"], target_host="www.gstatic.com", ws_path="/?ed=2048", use_early_data=True),
-            test_worker_tunnel_e2e(panel["host"], panel["clean_ip"], "trojan", panel["trojan_password"], target_host="www.gstatic.com", ws_path="/?ed=2048", use_early_data=True),
+            check_ip_routes_worker(panel["host"], clean_ip, 443),
+            test_worker_tunnel_e2e(panel["host"], clean_ip, "vless", panel["uuid"], target_host="www.gstatic.com", ws_path="/?ed=2048", use_early_data=True),
+            test_worker_tunnel_e2e(panel["host"], clean_ip, "trojan", panel["trojan_password"], target_host="www.gstatic.com", ws_path="/?ed=2048", use_early_data=True),
         ]
         if http_h:
-            tasks.append(check_http_port80_routes_worker(http_h, panel["clean_ip"], 80))
+            tasks.append(check_http_port80_routes_worker(http_h, clean_ip, 80))
         res_t = await asyncio.gather(*tasks)
         (h_ok, h_ms, h_m), (v_ok, v_ms, v_m), (t_ok, t_ms, t_m) = res_t[:3]
         p80_ok, p80_ms, p80_m = res_t[3] if len(res_t) > 3 else (False, None, "Update V3.6")
@@ -395,7 +415,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         panel = store.data["panels"].get(str(u["id"]))
         if not panel:
             return web.json_response({"ok": False, "error": "Panel not found"}, status=404)
-        body = await request.json()
+        body = await _safe_json(request)
         enabled = bool(body.get("enabled", False))
         mode = str(body.get("mode", "auto" if enabled else "off")).lower()
         pip = str(body.get("proxy_ip", "")).strip()
@@ -428,7 +448,10 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         cf = store.data["cf_accounts"].get(uid_s)
         if not cf:
             return web.json_response({"ok": True, "zones": []})
-        token = store.decrypt_secret(cf["encrypted_token"])
+        try:
+            token = store.decrypt_secret(cf["encrypted_token"])
+        except Exception:
+            return web.json_response({"ok": True, "zones": []})
         zones = await cf_service.list_account_zones(token, cf["account_id"])
         return web.json_response({"ok": True, "zones": zones})
 
@@ -441,7 +464,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         panel = store.data["panels"].get(uid_s)
         if not cf or not panel:
             return web.json_response({"ok": False, "error": "Panel not found"}, status=404)
-        body = await request.json()
+        body = await _safe_json(request)
         dom = str(body.get("domain", "")).strip().lower()
         if dom == "__revert__":
             fb = panel.get("fallback_host") or f"{panel.get('project_name', '')}.pages.dev"
@@ -450,9 +473,12 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
             panel["custom_domain"] = ""
             store.save()
             return web.json_response({"ok": True, "host": fb})
-        token = store.decrypt_secret(cf["encrypted_token"])
+        try:
+            token = store.decrypt_secret(cf["encrypted_token"])
+        except Exception:
+            return web.json_response({"ok": False, "error": "Token unreadable; please reconnect."}, status=400)
         pages_host = panel.get("fallback_host") or f"{panel.get('project_name', '')}.pages.dev"
-        ok, res = await cf_service.bind_custom_domain(token, cf["account_id"], panel["project_name"], pages_host, dom)
+        ok, res = await cf_service.bind_custom_domain(token, cf["account_id"], panel["project_name"], pages_host, dom, engine=panel.get("engine", "workers"))
         if not ok:
             return web.json_response({"ok": False, "error": res}, status=400)
         panel["host"] = res
@@ -475,7 +501,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         u = _auth_user(request)
         if not u:
             return web.json_response({"ok": False, "error": "Open inside Telegram"}, status=401)
-        body = await request.json()
+        body = await _safe_json(request)
         ip_mode = body.get("ip_mode", "ipv6")
         platform = body.get("platform", "ios")
         if ip_mode not in ("ipv4", "ipv6", "dual"):
@@ -514,7 +540,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         u = _auth_user(request)
         if not u:
             return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-        body = await request.json()
+        body = await _safe_json(request)
         txt = str(body.get("text", "")).strip()
         if not txt:
             return web.json_response({"ok": False, "error": "Empty message"}, status=400)
@@ -547,7 +573,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
     async def handle_admin_scan(request: web.Request) -> web.Response:
         if not _require_admin(request):
             return web.json_response({"ok": False, "error": "Admin only"}, status=403)
-        body = await request.json()
+        body = await _safe_json(request)
         if bg_engine.is_scanning:
             return web.json_response({"ok": False, "error": "Already scanning"}, status=409)
         if body.get("mode") == "warp":
@@ -559,7 +585,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
     async def handle_admin_ips(request: web.Request) -> web.Response:
         if not _require_admin(request):
             return web.json_response({"ok": False, "error": "Admin only"}, status=403)
-        body = await request.json()
+        body = await _safe_json(request)
         op = body.get("operator", "mci")
         if op not in ("mci", "mtn", "mkh"):
             op = "mci"
@@ -578,7 +604,10 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         if not _require_admin(request):
             return web.json_response({"ok": False, "error": "Admin only"}, status=403)
         q = request.query.get("q", "").strip().lstrip("@").lower()
-        page = int(request.query.get("page", "0") or 0)
+        try:
+            page = max(0, int(request.query.get("page", "0") or 0))
+        except ValueError:
+            page = 0
         all_u = sorted(store.data.get("users", {}).values(), key=lambda x: x.get("last_seen", ""), reverse=True)
         if q:
             all_u = [u for u in all_u if q in str(u.get("telegram_id", "")) or q in str(u.get("username", "")).lower() or q in str(u.get("full_name", "")).lower()]
@@ -592,8 +621,11 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
     async def handle_admin_user_action(request: web.Request) -> web.Response:
         if not _require_admin(request):
             return web.json_response({"ok": False, "error": "Admin only"}, status=403)
-        body = await request.json()
-        tid = int(body.get("target_id", 0))
+        body = await _safe_json(request)
+        try:
+            tid = int(body.get("target_id", 0))
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "Invalid target_id"}, status=400)
         action = body.get("action", "")
         if action == "toggle_ban" and tid not in admin_ids:
             store.set_ban(tid, not store.is_banned(tid))
@@ -608,14 +640,24 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
             return web.json_response({"ok": False, "error": "Admin only"}, status=403)
         if bot is None:
             return web.json_response({"ok": False, "error": "Bot unavailable"}, status=503)
-        body = await request.json()
-        await bot.send_message(int(body.get("target_id", 0)), f"📩 <b>Admin:</b>\n\n{html.escape(str(body.get('text', '')).strip())}", parse_mode="HTML")
+        body = await _safe_json(request)
+        try:
+            tid = int(body.get("target_id", 0))
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "Invalid target_id"}, status=400)
+        msg_txt = str(body.get("text", "")).strip()
+        if not tid or not msg_txt:
+            return web.json_response({"ok": False, "error": "Empty message or target"}, status=400)
+        try:
+            await bot.send_message(tid, f"📩 <b>Admin:</b>\n\n{html.escape(msg_txt)}", parse_mode="HTML")
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True})
 
     async def handle_admin_settings(request: web.Request) -> web.Response:
         if not _require_admin(request):
             return web.json_response({"ok": False, "error": "Admin only"}, status=403)
-        body = await request.json()
+        body = await _safe_json(request)
         for k in ("tg_lock_enabled", "tg_lock_channel", "tg_lock_text", "yt_lock_enabled", "yt_lock_url", "yt_lock_text", "auto_scan_enabled", "maintenance_mode", "support_username", "webapp_url"):
             if k in body:
                 store.data["settings"][k] = body[k]
@@ -627,7 +669,9 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
             return web.json_response({"ok": False, "error": "Admin only"}, status=403)
         if bot is None:
             return web.json_response({"ok": False, "error": "Bot unavailable"}, status=503)
-        txt = str((await request.json()).get("text", "")).strip()
+        txt = str((await _safe_json(request)).get("text", "")).strip()
+        if not txt:
+            return web.json_response({"ok": False, "error": "Empty broadcast text"}, status=400)
         sent, failed = 0, 0
         for uid_s in list(store.data.get("users", {}).keys()):
             try:
