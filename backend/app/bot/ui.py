@@ -49,7 +49,7 @@ def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "f
         top = [btn("🎛️ My Panel (VLESS • Trojan • XHTTP)", callback_data="m:mypanel", style="success")] if has_panel else [btn("🚀 Create Free Panel (VLESS + Trojan)", callback_data="m:turbo", style="success")]
         rows = [
             top,
-            [btn("✈️ Telegram Proxy (MTProto)", callback_data="m:mtproto", style="success"), btn("🛡️ WARP / WG", callback_data="m:warp", style="primary")],
+            [btn("✈️ Telegram Proxy (MTProto)", callback_data="m:mtproto", style="danger"), btn("🛡️ WARP / WG", callback_data="m:warp", style="danger")],
             [btn("📶 Clean IPs by Operator", callback_data="m:isp", style="primary")],
             [btn("📱 Apps", callback_data="m:apps", style="primary"), btn("📖 Guide", callback_data="m:guide", style="primary")],
             [btn("💬 Support", callback_data="m:support", style="primary"), btn("🇮🇷 فارسی", callback_data="m:lang", style="primary")],
@@ -63,7 +63,7 @@ def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "f
     top = [btn("🎛️ پنل من (VLESS • Trojan • XHTTP)", callback_data="m:mypanel", style="success")] if has_panel else [btn("🚀 ساخت پنل رایگان (VLESS + Trojan)", callback_data="m:turbo", style="success")]
     rows = [
         top,
-        [btn("✈️ پروکسی تلگرام (MTProto)", callback_data="m:mtproto", style="success"), btn("🛡️ کانفیگ WARP", callback_data="m:warp", style="primary")],
+        [btn("✈️ پروکسی تلگرام (MTProto)", callback_data="m:mtproto", style="danger"), btn("🛡️ کانفیگ WARP", callback_data="m:warp", style="danger")],
         [btn("📶 آی‌پی تمیز اپراتورها", callback_data="m:isp", style="primary")],
         [btn("📱 برنامه‌ها", callback_data="m:apps", style="primary"), btn("📖 آموزش اتصال", callback_data="m:guide", style="primary")],
         [btn("💬 پشتیبانی", callback_data="m:support", style="primary"), btn("🌐 English", callback_data="m:lang", style="primary")],
