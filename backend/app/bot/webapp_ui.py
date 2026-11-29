@@ -5,7 +5,7 @@ MINI_APP_HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
-<title>CFHub</title>
+<title>AutoVless</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root {
@@ -225,15 +225,126 @@ MINI_APP_HTML = r"""<!doctype html>
   }
   .hidden { display: none !important; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; direction: ltr; unicode-bidi: embed; }
+
+  /* ===== AutoVless V3.6 Motion Graphics & iOS 18 Polish ===== */
+  .ambient-glow {
+    position: fixed; top: -90px; left: 50%; transform: translateX(-50%);
+    width: 340px; height: 220px; border-radius: 50%; pointer-events: none; z-index: 0;
+    background: radial-gradient(circle, rgba(0,122,255,0.18) 0%, rgba(94,92,230,0.10) 45%, transparent 72%);
+    filter: blur(28px);
+    animation: floatGlow 7s ease-in-out infinite alternate;
+  }
+  [data-theme="dark"] .ambient-glow {
+    background: radial-gradient(circle, rgba(10,132,255,0.26) 0%, rgba(191,90,242,0.14) 45%, transparent 72%);
+  }
+  @keyframes floatGlow {
+    0% { transform: translateX(-50%) translateY(0) scale(1); opacity: 0.85; }
+    100% { transform: translateX(-46%) translateY(14px) scale(1.08); opacity: 1; }
+  }
+  @keyframes pulseRing {
+    0% { box-shadow: 0 0 0 0 rgba(52,199,89,0.55); }
+    70% { box-shadow: 0 0 0 7px rgba(52,199,89,0); }
+    100% { box-shadow: 0 0 0 0 rgba(52,199,89,0); }
+  }
+  .dot-live { animation: pulseRing 2.2s infinite; }
+  .wrap { position: relative; z-index: 1; }
+  .card, .strip {
+    box-shadow: 0 2px 12px rgba(0,0,0,0.035);
+    transition: transform .22s cubic-bezier(0.22,1,0.36,1), box-shadow .22s ease;
+    animation: cardIn .34s cubic-bezier(0.22,1,0.36,1) both;
+  }
+  [data-theme="dark"] .card, [data-theme="dark"] .strip {
+    box-shadow: 0 4px 18px rgba(0,0,0,0.35);
+  }
+  @keyframes cardIn {
+    from { opacity: 0; transform: translateY(10px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .btn-blue {
+    background: linear-gradient(135deg, #007AFF 0%, #5856D6 100%);
+    box-shadow: 0 3px 10px rgba(0,122,255,0.25);
+  }
+  .btn-green {
+    background: linear-gradient(135deg, #34C759 0%, #28A745 100%);
+    box-shadow: 0 3px 10px rgba(52,199,89,0.22);
+  }
+  .logo-badge {
+    width: 24px; height: 24px; border-radius: 7px;
+    background: linear-gradient(135deg, #007AFF 0%, #5E5CE6 100%);
+    display: inline-flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 8px rgba(0,122,255,0.35);
+  }
+  .logo-badge svg { width: 14px; height: 14px; stroke: #fff; fill: none; stroke-width: 2.3; }
+  .tbtn { transition: color .18s ease, transform .18s cubic-bezier(0.22,1,0.36,1); }
+  .tbtn.active { transform: translateY(-1px); }
+
+  /* ===== V3.6 Shimmer Skeleton Loader & Live Scan HUD ===== */
+  .skel {
+    height: 46px; border-radius: 10px; margin: 8px 12px;
+    background: linear-gradient(90deg, var(--seg-bg) 25%, rgba(150,150,165,0.22) 50%, var(--seg-bg) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.25s infinite linear;
+  }
+  @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+  .hud-box { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+  .ring-wrap { position: relative; width: 64px; height: 64px; flex-shrink: 0; }
+  .ring-wrap svg { width: 64px; height: 64px; transform: rotate(-90deg); }
+  .ring-bg { fill: none; stroke: var(--seg-bg); stroke-width: 5.5; }
+  .ring-fg {
+    fill: none; stroke: url(#ringGrad); stroke-width: 5.5; stroke-linecap: round;
+    stroke-dasharray: 169.6; stroke-dashoffset: 169.6;
+    transition: stroke-dashoffset .45s cubic-bezier(0.22,1,0.36,1);
+  }
+  .ring-txt {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 800; color: var(--text);
+  }
+  .hud-meta { flex: 1; min-width: 0; }
+  .hud-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+  .hud-sub { font-size: 11.5px; color: var(--text-2); margin-top: 3px; line-height: 1.4; }
+  .hud-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+
+  .stepper {
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px;
+    margin: 8px 0 10px; padding: 6px; border-radius: 11px; background: var(--surface-2);
+  }
+  .stp { text-align: center; font-size: 9.5px; font-weight: 600; color: var(--text-3); padding: 4px 2px; border-radius: 8px; transition: .2s; }
+  .stp.active { background: rgba(0,122,255,0.14); color: var(--blue); animation: pulseStep 1.2s infinite ease-in-out; }
+  .stp.done { color: var(--green); }
+  @keyframes pulseStep { 0%,100% { opacity: 1; } 50% { opacity: 0.55; } }
+  .spin-ic { display: inline-block; animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ===== V3.6 Protocol Hub Pills ===== */
+  .proto-bar {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;
+    margin-bottom: 10px;
+  }
+  .p-pill {
+    border: 0.5px solid var(--sep); background: var(--surface); color: var(--text-2);
+    border-radius: 11px; padding: 7px 3px; font-size: 10.5px; font-weight: 700;
+    cursor: pointer; text-align: center; transition: .18s cubic-bezier(0.22,1,0.36,1);
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+  }
+  .p-pill .p-ic { font-size: 14px; line-height: 1; }
+  .p-pill.active {
+    background: linear-gradient(135deg, #007AFF 0%, #5856D6 100%);
+    color: #fff; border-color: transparent;
+    box-shadow: 0 3px 10px rgba(0,122,255,0.28);
+    transform: translateY(-1px);
+  }
 </style>
 </head>
 <body>
+<div class="ambient-glow"></div>
 
 <div class="topbar">
   <div class="brand">
+    <span class="logo-badge"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>
+    <span>AutoVless</span>
     <span class="dot-live"></span>
-    <span>CFHub</span>
-    <span class="ver-chip">V24</span>
+    <span class="ver-chip">V3.6</span>
   </div>
   <div class="top-btns">
     <button class="pill-btn" id="btnLang" onclick="toggleLang()">EN</button>
@@ -283,10 +394,13 @@ MINI_APP_HTML = r"""<!doctype html>
       <div class="card">
         <div class="row">
           <div class="row-m">
-            <div class="row-t"><span data-i18n="active_panel"></span> <span id="pnlVerBadge" class="bdg b-g">V24</span></div>
+            <div class="row-t"><span data-i18n="active_panel"></span> <span id="pnlVerBadge" class="bdg b-g">V3.6</span></div>
             <div id="pnlHost" class="row-s mono">-</div>
           </div>
-          <button class="btn btn-blue btn-sm" onclick="copySubLink()" data-i18n="copy_sub"></button>
+          <div style="display:flex;gap:5px;">
+            <button class="btn btn-green btn-sm" onclick="copyFragSub()">⚡ Fragment</button>
+            <button class="btn btn-blue btn-sm" onclick="copySubLink()" data-i18n="copy_sub"></button>
+          </div>
         </div>
         <!-- Optional ProxyIP Switch (OFF by default!) -->
         <div class="row">
@@ -310,6 +424,12 @@ MINI_APP_HTML = r"""<!doctype html>
         <button class="seg-b" data-op="mkh" onclick="selectOperator('mkh', this)" data-i18n="op_mkh"></button>
       </div>
 
+      <div class="proto-bar" id="protoBar">
+        <button class="p-pill active" data-proto="vless" onclick="selectProto('vless', this)"><span class="p-ic">🔷</span><span>VLESS</span></button>
+        <button class="p-pill" data-proto="trojan" onclick="selectProto('trojan', this)"><span class="p-ic">🔐</span><span>Trojan</span></button>
+        <button class="p-pill" data-proto="xhttp" onclick="selectProto('xhttp', this)"><span class="p-ic">⚡</span><span>XHTTP</span></button>
+        <button class="p-pill" data-proto="all" onclick="selectProto('all', this)"><span class="p-ic">📦</span><span>همه</span></button>
+      </div>
       <div id="configsCard" class="card"></div>
 
       <div class="g2" style="margin-bottom:10px;">
@@ -329,13 +449,29 @@ MINI_APP_HTML = r"""<!doctype html>
         </div>
         <div class="row">
           <div class="row-m"><div class="row-t" data-i18n="frag_title"></div><div class="row-s" data-i18n="frag_sub"></div></div>
-          <button class="btn btn-soft btn-sm" onclick="copyFragSub()" data-i18n="copy_btn"></button>
+          <button class="btn btn-blue btn-sm" onclick="copyFragSub()" data-i18n="copy_btn"></button>
+        </div>
+        <div class="row">
+          <div class="row-m"><div class="row-t" data-i18n="dom_title"></div><div class="row-s" data-i18n="dom_sub"></div></div>
+          <button class="btn btn-soft btn-sm" onclick="openDomainSheet()" data-i18n="change_btn"></button>
         </div>
         <div class="row">
           <div class="row-m"><div class="row-t" style="color:var(--red);" data-i18n="delete_panel"></div><div class="row-s" data-i18n="delete_panel_sub"></div></div>
           <button class="btn btn-red btn-sm" onclick="disconnectPanel()" data-i18n="delete_btn"></button>
         </div>
       </div>
+    </div>
+  </div>
+
+
+  <!-- ==================== TAB 1.5: TELEGRAM MTPROTO PROXY ==================== -->
+  <div id="tab-mtproto" class="hidden">
+    <div class="sec-hdr">
+      <span>✈️ پروکسی پرسرعت تلگرام (MTProto)</span>
+      <button class="btn btn-blue btn-sm" id="btnRefreshMt" onclick="loadMtproto(true)">🔄 تست زنده</button>
+    </div>
+    <div id="mtprotoCard" class="card">
+      <div style="padding:6px 0;"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
     </div>
   </div>
 
@@ -411,14 +547,39 @@ MINI_APP_HTML = r"""<!doctype html>
     </div>
 
     <div class="card pad">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <span style="font-size:13.5px; font-weight:700;" data-i18n="adm_scanner"></span>
-        <span id="admScanState" class="bdg b-g">-</span>
+      <div class="hud-box">
+        <div class="ring-wrap">
+          <svg viewBox="0 0 64 64">
+            <defs><linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#007AFF"/><stop offset="100%" stop-color="#34C759"/></linearGradient></defs>
+            <circle class="ring-bg" cx="32" cy="32" r="27"/>
+            <circle class="ring-fg" id="admRingFg" cx="32" cy="32" r="27"/>
+          </svg>
+          <div class="ring-txt" id="admRingTxt">0%</div>
+        </div>
+        <div class="hud-meta">
+          <div class="hud-title">
+            <span data-i18n="adm_scanner"></span>
+            <span id="admScanState" class="bdg b-g">-</span>
+          </div>
+          <div id="admScanInfo" class="hud-sub">-</div>
+          <div class="hud-pills">
+            <span class="bdg b-b" id="hudProbed">0 IP</span>
+            <span class="bdg b-g" id="hudPing">- ms</span>
+            <span class="bdg b-o" id="hudSpeed">- Mbps</span>
+            <span class="bdg b-n" id="hudTime">0s</span>
+          </div>
+        </div>
       </div>
-      <div class="pwrap"><div id="admProgBar" class="pbar"></div></div>
-      <div id="admScanInfo" style="font-size:11.5px; color:var(--text-2); margin-bottom:8px;">-</div>
+      <div class="stepper" id="admStepper">
+        <div class="stp" data-st="github">GitHub</div>
+        <div class="stp" data-st="mci">MCI</div>
+        <div class="stp" data-st="mtn">MTN</div>
+        <div class="stp" data-st="mkh">MKH</div>
+        <div class="stp" data-st="warp">WARP</div>
+        <div class="stp" data-st="mount">Auto</div>
+      </div>
       <div class="g2">
-        <button class="btn btn-green btn-sm" onclick="adminStartScan('full')" data-i18n="adm_scan_full"></button>
+        <button class="btn btn-green btn-sm" id="btnRunFullScan" onclick="adminStartScan('full')" data-i18n="adm_scan_full"></button>
         <button class="btn btn-blue btn-sm" onclick="adminStartScan('warp')" data-i18n="adm_scan_warp"></button>
       </div>
     </div>
@@ -498,6 +659,10 @@ MINI_APP_HTML = r"""<!doctype html>
     <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
     <span data-i18n="tab_panel"></span>
   </button>
+  <button class="tbtn" data-tab="mtproto" onclick="switchTab('mtproto', this)">
+    <svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+    <span>پروکسی</span>
+  </button>
   <button class="tbtn" data-tab="warp" onclick="switchTab('warp', this)">
     <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
     <span>WARP</span>
@@ -529,7 +694,7 @@ const I18N = {
     create_title: 'ساخت پنل رایگان اختصاصی',
     create_desc: 'توکن کلودفلر را وارد کنید تا پنل VLESS و Trojan شما بدون ProxyIP (مستقیم و پرسرعت) ساخته شود.',
     get_token: '🔑 دریافت توکن', cf_signup: '🌐 ثبت‌نام کلودفلر',
-    token_ph: 'Cloudflare API Token را پیست کنید...', deploy_btn: '🚀 ساخت پنل V24',
+    token_ph: 'Cloudflare API Token را پیست کنید...', deploy_btn: '🚀 ساخت پنل V3.6',
     active_panel: 'پنل فعال', copy_sub: 'Auto-Sub',
     proxy_ip_title: 'ProxyIP اختیاری',
     proxy_off_bdg: 'خاموش', proxy_on_bdg: 'روشن',
@@ -537,10 +702,10 @@ const I18N = {
     proxy_auto_sub: 'خودکار (سریع‌ترین): ',
     proxy_list_sub: 'انتخاب‌شده: ',
     change_btn: 'تغییر',
-    copy_all: '📋 کپی همه ۶ کانفیگ', rotate_ips: '🔄 تعویض ۳ IP جدید',
+    copy_all: '📋 کپی هر ۸ کانفیگ', rotate_ips: '🔄 تعویض ۴ IP جدید',
     panel_tools: 'ابزارهای پنل',
     e2e_title: 'تست سرتاسری پنل', e2e_sub: 'بررسی Health، VLESS و Trojan', run_btn: 'اجرا',
-    update_core: 'هسته پنل (V24)', update_core_sub: 'به‌روزرسانی روی Cloudflare Pages',
+    update_core: 'هسته پنل (V3.6)', update_core_sub: 'به‌روزرسانی روی Cloudflare Pages',
     update_btn: 'آپدیت', updated_btn: 'آپدیت هستید',
     frag_title: 'Auto-Fragment (JSON)', frag_sub: 'ویژه فیلترینگ شدید', copy_btn: 'کپی',
     delete_panel: 'حذف پنل فعلی', delete_panel_sub: 'قطع اتصال و حذف توکن', delete_btn: 'حذف',
@@ -561,7 +726,7 @@ const I18N = {
     save_btn: '💾 ذخیره', adm_bc_sec: 'ارسال همگانی', adm_bc_ph: 'متن اطلاعیه برای همه کاربران...',
     adm_bc_btn: '📢 ارسال به همه', adm_tickets_sec: 'تیکت‌های اخیر',
     copied: '✅ کپی شد', loading: '⏳ در حال بارگذاری...',
-    c_turbo: 'پینگ فوری • اتصال پایدار', c_alt: 'ضد محدودیت سرعت', c_ech: 'ضد DPI با کلید زنده ECH',
+    c_turbo: 'پورت ۴۴۳ • سریع‌ترین IP ایران', c_alt: 'پورت جایگزین ۲۰۸۳/۸۴۴۳ (ضد محدودیت سرعت)', c_ech: 'DNS هوشمند اپراتور (همیشه تازه)', dom_title: 'دامنه اختصاصی کلودفلر', dom_sub: 'حذف محدودیت pages.dev • حداکثر سرعت',
     sheet_proxy_title: '🔀 انتخاب ProxyIP اختیاری',
     sheet_proxy_auto: '⚡ خودکار (سریع‌ترین تست‌شده)',
     sheet_proxy_custom: 'ذخیره آدرس دلخواه',
@@ -575,7 +740,7 @@ const I18N = {
     create_title: 'Create Free Private Panel',
     create_desc: 'Paste your Cloudflare API token to deploy your VLESS & Trojan panel (Direct mode, ProxyIP OFF by default).',
     get_token: '🔑 Get Token', cf_signup: '🌐 Sign Up',
-    token_ph: 'Paste Cloudflare API Token...', deploy_btn: '🚀 Deploy V24 Panel',
+    token_ph: 'Paste Cloudflare API Token...', deploy_btn: '🚀 Deploy V3.6 Panel',
     active_panel: 'Active Panel', copy_sub: 'Auto-Sub',
     proxy_ip_title: 'Optional ProxyIP',
     proxy_off_bdg: 'OFF', proxy_on_bdg: 'ON',
@@ -583,10 +748,10 @@ const I18N = {
     proxy_auto_sub: 'Auto (Fastest): ',
     proxy_list_sub: 'Selected: ',
     change_btn: 'Select',
-    copy_all: '📋 Copy All 6 Configs', rotate_ips: '🔄 Rotate 3 Fresh IPs',
+    copy_all: '📋 Copy All 8 Configs', rotate_ips: '🔄 Rotate 4 Fresh IPs',
     panel_tools: 'Panel Actions',
     e2e_title: 'End-to-End Test', e2e_sub: 'Check Health, VLESS & Trojan', run_btn: 'Run',
-    update_core: 'Panel Core (V24)', update_core_sub: 'Redeploy latest worker to Pages',
+    update_core: 'Panel Core (V3.6)', update_core_sub: 'Redeploy latest worker to Pages',
     update_btn: 'Update', updated_btn: 'Up to Date',
     frag_title: 'Auto-Fragment (JSON)', frag_sub: 'For heavy DPI filtering', copy_btn: 'Copy',
     delete_panel: 'Delete Panel', delete_panel_sub: 'Disconnect & remove token', delete_btn: 'Delete',
@@ -607,7 +772,7 @@ const I18N = {
     save_btn: '💾 Save', adm_bc_sec: 'Broadcast', adm_bc_ph: 'Message to all users...',
     adm_bc_btn: '📢 Send to All', adm_tickets_sec: 'Recent Tickets',
     copied: '✅ Copied', loading: '⏳ Loading...',
-    c_turbo: 'Instant ping • Universal TLS', c_alt: 'Bypasses port-443 throttling', c_ech: 'Anti-DPI with live ECH',
+    c_turbo: 'Port 443 • Top Iran IP', c_alt: 'Alt-Port 2083/8443 (Anti-Throttle)', c_ech: 'Smart Operator DNS (Self-Healing)', dom_title: 'Custom Cloudflare Domain', dom_sub: 'Bypass pages.dev SNI • Max speed',
     sheet_proxy_title: '🔀 Select Optional ProxyIP',
     sheet_proxy_auto: '⚡ Auto (Fastest Live-Tested)',
     sheet_proxy_custom: 'Save Custom ProxyIP',
@@ -627,7 +792,7 @@ if (tg) {
 
 let state = {
   op: 'mci', warpMode: 'ipv6', warpPlat: 'ios', admOp: 'mci',
-  configs: {}, subUrl: '', fragSubUrl: '',
+  proto: 'vless', vless_tls: [], vless_http: [], trojan_tls: [], trojan_http: [], xhttp: [], all_uris: [], subs: {}, http_ready: false, subUrl: '', fragSubUrl: '', mtLoaded: false,
   isAdmin: false, hasPanel: false, lang: 'fa',
   proxyEnabled: false, proxyMode: 'off', proxyVal: '', proxyList: [],
   scanTimer: null,
@@ -688,7 +853,8 @@ function escapeHtml(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'
 
 function switchTab(name, btnEl) {
   haptic();
-  ['panel','warp','tools','admin'].forEach(k => document.getElementById('tab-' + k).classList.toggle('hidden', k !== name));
+  ['panel','mtproto','warp','tools','admin'].forEach(k => document.getElementById('tab-' + k).classList.toggle('hidden', k !== name));
+  if (name === 'mtproto') loadMtproto(false);
   document.querySelectorAll('.tbtn').forEach(b => b.classList.remove('active'));
   if (btnEl) btnEl.classList.add('active');
   if (name === 'tools') loadCleanIps('mci');
@@ -699,7 +865,7 @@ async function toggleLang() {
   haptic();
   const nxt = state.lang === 'fa' ? 'en' : 'fa';
   applyLang(nxt);
-  try { await api('/api/v24/lang', 'POST', { lang: nxt }); } catch(_) {}
+  try { await api('/api/v3.6/lang', 'POST', { lang: nxt }); } catch(_) {}
   if (state.hasPanel) renderConfigsList();
 }
 
@@ -724,7 +890,7 @@ function renderProxyUI() {
 async function bootstrap() {
   applyLang(state.lang);
   try {
-    const d = await api('/api/v24/bootstrap');
+    const d = await api('/api/v3.6/bootstrap');
     if (d.lang) applyLang(d.lang);
     if (d.locked) {
       document.getElementById('appView').classList.add('hidden');
@@ -789,7 +955,7 @@ async function bootstrap() {
 async function verifyLock() {
   haptic();
   try {
-    const r = await api('/api/v24/lock/verify', 'POST', {});
+    const r = await api('/api/v3.6/lock/verify', 'POST', {});
     if (r.unlocked) { toast('✅'); bootstrap(); } else toast('⚠️');
   } catch (e) { toast('❌ ' + e.message); }
 }
@@ -798,7 +964,7 @@ async function toggleProxySwitch() {
   haptic('medium');
   const en = document.getElementById('swProxy').checked;
   try {
-    const r = await api('/api/v24/panel/proxyip', 'POST', { enabled: en, mode: en ? 'auto' : 'off' });
+    const r = await api('/api/v3.6/panel/proxyip', 'POST', { enabled: en, mode: en ? 'auto' : 'off' });
     state.proxyEnabled = !!r.proxy_ip_enabled;
     state.proxyMode = r.proxy_ip_mode || 'off';
     state.proxyVal = r.effective_proxy_ip || '';
@@ -834,7 +1000,7 @@ function openProxySheet() {
 async function setProxyChoice(mode, val) {
   if (mode === 'custom' && !val) return;
   try {
-    const r = await api('/api/v24/panel/proxyip', 'POST', { enabled: true, mode, proxy_ip: val });
+    const r = await api('/api/v3.6/panel/proxyip', 'POST', { enabled: true, mode, proxy_ip: val });
     state.proxyEnabled = !!r.proxy_ip_enabled;
     state.proxyMode = r.proxy_ip_mode;
     state.proxyVal = r.effective_proxy_ip;
@@ -854,34 +1020,65 @@ async function selectOperator(op, el) {
 
 async function rotateIps() { haptic('medium'); await loadConfigs(state.op, true); toast('🔄'); }
 
+function selectProto(p, el) {
+  haptic(); state.proto = p;
+  document.querySelectorAll('#protoBar .p-pill').forEach(b => b.classList.remove('active'));
+  if (el) el.classList.add('active');
+  renderConfigsList();
+}
+
 function renderConfigsList() {
   const box = document.getElementById('configsCard');
-  const list = [
-    { k: 'vless_1', t: 'VLESS #1', tag: 'Turbo', c: 'b-b', s: t('c_turbo') },
-    { k: 'vless_2', t: 'VLESS #2', tag: 'Fast', c: 'b-g', s: t('c_alt') },
-    { k: 'vless_3', t: 'VLESS #3', tag: 'ECH', c: 'b-o', s: t('c_ech') },
-    { k: 'trojan_1', t: 'Trojan #1', tag: 'Turbo', c: 'b-b', s: t('c_turbo') },
-    { k: 'trojan_2', t: 'Trojan #2', tag: 'Fast', c: 'b-g', s: t('c_alt') },
-    { k: 'trojan_3', t: 'Trojan #3', tag: 'ECH', c: 'b-o', s: t('c_ech') },
-  ];
   box.innerHTML = '';
-  list.forEach(it => {
-    const uri = state.configs[it.k];
-    if (!uri) return;
-    const r = document.createElement('div'); r.className = 'row';
-    const pxPill = state.proxyEnabled ? '<span class="bdg b-n">Px</span>' : '';
-    r.innerHTML = `<div class="row-m"><div class="row-t">${it.t} <span class="bdg ${it.c}">${it.tag}</span>${pxPill}</div><div class="row-s">${it.s}</div></div>`;
-    const btn = document.createElement('button'); btn.className = 'btn btn-soft btn-sm'; btn.textContent = t('copy_btn');
-    btn.onclick = () => copyText(uri, `✅ ${it.t}`);
-    r.appendChild(btn); box.appendChild(r);
-  });
+  const p = state.proto || 'vless';
+  const pxPill = state.proxyEnabled ? '<span class="bdg b-n">Px</span>' : '';
+
+  const appendGroup = (title, items, badgeCls, subUrl) => {
+    if (!items || !items.length) return;
+    const hdr = document.createElement('div'); hdr.className = 'row'; hdr.style.background = 'var(--surface-2)';
+    hdr.innerHTML = `<div class="row-m"><div class="row-t" style="font-size:12.5px;">${title}</div></div>`;
+    if (subUrl) {
+      const sb = document.createElement('button'); sb.className = 'btn btn-blue btn-sm'; sb.textContent = 'کپی ساب';
+      sb.onclick = () => copyText(subUrl, '✅ لینک ساب کپی شد');
+      hdr.appendChild(sb);
+    }
+    box.appendChild(hdr);
+    items.forEach(it => {
+      const r = document.createElement('div'); r.className = 'row';
+      r.innerHTML = `<div class="row-m"><div class="row-t">${escapeHtml(it.title)} <span class="bdg ${badgeCls}">${escapeHtml(it.badge)}</span>${pxPill}</div><div class="row-s">${escapeHtml(it.desc)}</div></div>`;
+      const btn = document.createElement('button'); btn.className = 'btn btn-soft btn-sm'; btn.textContent = t('copy_btn');
+      btn.onclick = () => copyText(it.uri, `✅ ${it.title}`);
+      r.appendChild(btn); box.appendChild(r);
+    });
+  };
+
+  if (p === 'vless' || p === 'all') {
+    appendGroup('🔷 VLESS — TLS (۴۴۳ • ۲۰۵۳ • ۲۰۸۳ • ۸۴۴۳)', state.vless_tls, 'b-b', (state.subs||{}).vless);
+    appendGroup('🔓 VLESS — HTTP بدون TLS (۸۰ • ۸۰۸۰ • ۸۸۸۰ • ۲۰۸۲)', state.vless_http, 'b-g', null);
+  }
+  if (p === 'trojan' || p === 'all') {
+    appendGroup('🔐 Trojan — TLS (۴۴۳ • ۲۰۸۷ • ۲۰۹۶ • ۸۴۴۳)', state.trojan_tls, 'b-b', (state.subs||{}).trojan);
+    appendGroup('🔓 Trojan — HTTP بدون TLS (۸۰ • ۸۰۸۰ • ۲۰۵۲ • ۲۰۸۶)', state.trojan_http, 'b-g', null);
+  }
+  if (p === 'xhttp' || p === 'all') {
+    appendGroup('⚡ XHTTP Packet-Up (HTTP/2)', state.xhttp, 'b-o', (state.subs||{}).xhttp);
+  }
 }
 
 async function loadConfigs(op, rotate=false) {
-  document.getElementById('configsCard').innerHTML = `<div class="pad" style="text-align:center;color:var(--text-2);font-size:12.5px;">${t('loading')}</div>`;
+  document.getElementById('configsCard').innerHTML = `<div style="padding:6px 0;"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`;
   try {
-    const d = await api(`/api/v24/panel/configs?op=${op}&rotate=${rotate ? 1 : 0}`);
-    state.configs = d.configs || {}; state.subUrl = d.sub_url || ''; state.fragSubUrl = d.frag_sub_url || '';
+    const d = await api(`/api/v3.6/panel/configs?op=${op}&rotate=${rotate ? 1 : 0}`);
+    state.vless_tls = d.vless_tls || [];
+    state.vless_http = d.vless_http || [];
+    state.trojan_tls = d.trojan_tls || [];
+    state.trojan_http = d.trojan_http || [];
+    state.xhttp = d.xhttp || [];
+    state.all_uris = d.all_uris || [];
+    state.subs = d.subs || {};
+    state.http_ready = !!d.http_ready;
+    state.subUrl = d.sub_url || '';
+    state.fragSubUrl = d.frag_sub_url || '';
     renderConfigsList();
   } catch (e) {
     document.getElementById('configsCard').innerHTML = `<div class="pad" style="text-align:center;color:var(--red);font-size:12.5px;">❌ ${e.message}</div>`;
@@ -889,8 +1086,43 @@ async function loadConfigs(op, rotate=false) {
 }
 
 function copyAllConfigs() {
-  const all = ['vless_1','vless_2','vless_3','trojan_1','trojan_2','trojan_3'].map(k => state.configs[k]).filter(Boolean).join('\n');
-  if (all) copyText(all);
+  const p = state.proto || 'vless';
+  let list = [];
+  if (p === 'vless') list = (state.vless_tls || []).concat(state.vless_http || []).map(x => x.uri);
+  else if (p === 'trojan') list = (state.trojan_tls || []).concat(state.trojan_http || []).map(x => x.uri);
+  else if (p === 'xhttp') list = (state.xhttp || []).map(x => x.uri);
+  else list = state.all_uris || [];
+  if (list.length) copyText(list.join('\n'), `✅ ${list.length} کانفیگ کپی شد`);
+}
+
+async function loadMtproto(force=false) {
+  if (!force && state.mtLoaded) return;
+  const box = document.getElementById('mtprotoCard');
+  const btn = document.getElementById('btnRefreshMt');
+  if (btn) btn.disabled = true;
+  box.innerHTML = `<div style="padding:6px 0;"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`;
+  try {
+    const d = await api(`/api/v3.6/mtproto?refresh=${force ? 1 : 0}`);
+    state.mtLoaded = true;
+    const list = d.proxies || [];
+    box.innerHTML = '';
+    if (!list.length) { box.innerHTML = `<div class="pad" style="text-align:center;color:var(--text-2);">پروکسی یافت نشد</div>`; return; }
+    list.forEach((p, idx) => {
+      const r = document.createElement('div'); r.className = 'row';
+      const ms = p.ms ? `<span class="bdg b-g">${Math.round(p.ms)}ms</span>` : `<span class="bdg b-b">Auto</span>`;
+      r.innerHTML = `<div class="row-m"><div class="row-t">پروکسی #${idx+1} ${ms}</div><div class="row-s mono">${escapeHtml(p.server)}:${p.port}</div></div>
+        <div style="display:flex;gap:5px;">
+          <a href="${escapeHtml(p.tg)}" class="btn btn-green btn-sm">اتصال</a>
+          <button class="btn btn-soft btn-sm" id="mtCp${idx}">کپی</button>
+        </div>`;
+      box.appendChild(r);
+      document.getElementById(`mtCp${idx}`).onclick = () => copyText(p.web, `✅ پروکسی #${idx+1} کپی شد`);
+    });
+  } catch (e) {
+    box.innerHTML = `<div class="pad" style="text-align:center;color:var(--red);font-size:12.5px;">❌ ${e.message}</div>`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 function copySubLink() { if (state.subUrl) copyText(state.subUrl); }
 function copyFragSub() { if (state.fragSubUrl) copyText(state.fragSubUrl); }
@@ -901,9 +1133,9 @@ async function deployPanel() {
   const btn = document.getElementById('btnDeployPanel');
   btn.disabled = true; btn.textContent = '⏳...';
   try {
-    await api('/api/v24/panel/deploy', 'POST', { api_token: token });
+    await api('/api/v3.6/panel/deploy', 'POST', { api_token: token });
     document.getElementById('inpCfToken').value = '';
-    toast('🎉 V24 Ready!');
+    toast('🎉 V3.6 Ready!');
     await bootstrap();
   } catch (e) { toast('❌ ' + e.message); }
   finally { btn.disabled = false; btn.textContent = t('deploy_btn'); }
@@ -913,8 +1145,8 @@ async function redeployPanel() {
   const btn = document.getElementById('btnRedeploy');
   btn.disabled = true; btn.textContent = '⏳...';
   try {
-    await api('/api/v24/panel/redeploy', 'POST', {});
-    toast('✅ V24 Updated!');
+    await api('/api/v3.6/panel/redeploy', 'POST', {});
+    toast('✅ V3.6 Updated!');
     await bootstrap();
   } catch (e) { toast('❌ ' + e.message); }
   finally { btn.disabled = false; }
@@ -924,18 +1156,55 @@ async function runE2ETest() {
   const btn = document.getElementById('btnE2E');
   btn.disabled = true; btn.textContent = '⏳';
   try {
-    const d = await api('/api/v24/panel/test', 'POST', {});
+    const d = await api('/api/v3.6/panel/test', 'POST', {});
     openSheet(`
       <div style="font-size:16px;font-weight:700;margin-bottom:10px;">🩺 ${t('e2e_title')}</div>
       <div class="card">
         <div class="row"><div class="row-t">Clean IP Health</div><span class="bdg ${d.health.ok?'b-g':'b-r'}">${d.health.ok ? d.health.ms+'ms' : 'ERR'}</span></div>
         <div class="row"><div class="row-t">VLESS Tunnel</div><span class="bdg ${d.vless.ok?'b-g':'b-r'}">${d.vless.ok ? d.vless.ms+'ms' : 'ERR'}</span></div>
         <div class="row"><div class="row-t">Trojan Tunnel</div><span class="bdg ${d.trojan.ok?'b-g':'b-r'}">${d.trojan.ok ? d.trojan.ms+'ms' : 'ERR'}</span></div>
+        <div class="row"><div class="row-t">Port 80 (No-TLS)</div><span class="bdg ${d.port80&&d.port80.ok?'b-g':'b-o'}">${d.port80&&d.port80.ok ? d.port80.ms+'ms' : (d.port80?d.port80.msg:'Update V3.6')}</span></div>
       </div>
       <button class="btn btn-blue" onclick="closeSheet()">${t('sheet_close')}</button>
     `);
   } catch (e) { toast('❌ ' + e.message); }
   finally { btn.disabled = false; btn.textContent = t('run_btn'); }
+}
+
+
+async function openDomainSheet() {
+  haptic();
+  openSheet(`<div style="font-size:16px;font-weight:700;margin-bottom:10px;">🌐 ${t('dom_title')}</div><div style="text-align:center;color:var(--text-2);padding:12px;">${t('loading')}</div>`);
+  try {
+    const d = await api('/api/v3.6/panel/zones');
+    let zHtml = '';
+    (d.zones || []).forEach(z => {
+      const sug = 'edge.' + z.name;
+      zHtml += `<div class="row" style="cursor:pointer;" onclick="document.getElementById('inpCustDom').value='${escapeHtml(sug)}'">
+        <div class="row-m"><div class="row-t mono">${escapeHtml(z.name)}</div><div class="row-s mono">${escapeHtml(sug)}</div></div>
+        <span class="bdg b-g">Active</span>
+      </div>`;
+    });
+    openSheet(`
+      <div style="font-size:16px;font-weight:700;margin-bottom:6px;">🌐 ${t('dom_title')}</div>
+      <div style="font-size:12px;color:var(--text-2);margin-bottom:10px;">${t('dom_sub')}</div>
+      ${zHtml ? `<div class="card">${zHtml}</div>` : ''}
+      <input id="inpCustDom" class="inp mono" placeholder="edge.yourdomain.com" style="margin-bottom:8px;"/>
+      <div class="g2">
+        <button class="btn btn-blue btn-sm" onclick="bindCustomDomain(document.getElementById('inpCustDom').value.trim())">${t('save_btn')}</button>
+        <button class="btn btn-soft btn-sm" onclick="bindCustomDomain('__revert__')">pages.dev</button>
+      </div>
+    `);
+  } catch (e) { closeSheet(); toast('❌ ' + e.message); }
+}
+async function bindCustomDomain(dom) {
+  if (!dom) return;
+  try {
+    await api('/api/v3.6/panel/domain', 'POST', { domain: dom });
+    closeSheet();
+    toast('✅ Domain Updated!');
+    await bootstrap();
+  } catch (e) { toast('❌ ' + e.message); }
 }
 
 function disconnectPanel() {
@@ -948,7 +1217,7 @@ function disconnectPanel() {
   `);
 }
 async function confirmDisconnect() {
-  try { await api('/api/v24/panel/disconnect', 'POST', {}); closeSheet(); toast('🗑️'); bootstrap(); }
+  try { await api('/api/v3.6/panel/disconnect', 'POST', {}); closeSheet(); toast('🗑️'); bootstrap(); }
   catch (e) { toast('❌ ' + e.message); }
 }
 
@@ -960,7 +1229,7 @@ async function generateWarp() {
   const btn = document.getElementById('btnGenWarp');
   btn.disabled = true; btn.textContent = '⏳...';
   try {
-    const b = await api('/api/v24/warp/generate', 'POST', { ip_mode: state.warpMode, platform: state.warpPlat });
+    const b = await api('/api/v3.6/warp/generate', 'POST', { ip_mode: state.warpMode, platform: state.warpPlat });
     const card = document.getElementById('warpResultCard');
     card.classList.remove('hidden');
     card.innerHTML = `
@@ -983,7 +1252,7 @@ async function generateWarp() {
 
 async function scanWarpLive() {
   haptic();
-  try { await api('/api/v24/warp/scan', 'POST', {}); toast('🔍 Scanning...'); setTimeout(bootstrap, 6000); }
+  try { await api('/api/v3.6/warp/scan', 'POST', {}); toast('🔍 Scanning...'); setTimeout(bootstrap, 6000); }
   catch (e) { toast('❌ ' + e.message); }
 }
 
@@ -991,15 +1260,18 @@ async function scanWarpLive() {
 async function loadCleanIps(op, el) {
   if (el) { el.parentElement.querySelectorAll('.seg-b').forEach(b => b.classList.remove('active')); el.classList.add('active'); }
   const box = document.getElementById('cleanIpsCard');
-  box.innerHTML = `<div class="pad" style="text-align:center;color:var(--text-2);font-size:12px;">${t('loading')}</div>`;
+  box.innerHTML = `<div style="padding:6px 0;"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`;
   try {
-    const d = await api(`/api/v24/ips?op=${op}`);
+    const d = await api(`/api/v3.6/ips?op=${op}`);
     box.innerHTML = '';
     if (!d.ips.length) { box.innerHTML = `<div class="pad" style="text-align:center;color:var(--text-2);">${t('empty')}</div>`; return; }
-    d.ips.forEach((x, i) => {
+    const allIps = (d.ips || []).concat(d.ipv6 || []);
+    allIps.forEach((x, i) => {
       const r = document.createElement('div'); r.className = 'row'; r.style.cursor = 'pointer';
-      const spd = x.speed_mbps ? ` • ${Math.round(x.speed_mbps)}M` : '';
-      r.innerHTML = `<div class="row-m"><div class="row-t mono">${i+1}. ${x.ip}</div><div class="row-s">${x.colo||'CF'}${spd}</div></div><span class="bdg b-g">${x.latency_ms ? Math.round(x.latency_ms)+'ms' : 'Auto'}</span>`;
+      const dl = x.speed_mbps ? ` ↓${Math.round(x.speed_mbps)}M` : '';
+      const ul = x.upload_mbps ? ` ↑${Math.round(x.upload_mbps)}M` : '';
+      const vBdg = (x.ip_version === 6 || String(x.ip).includes(':')) ? '<span class="bdg b-o">v6</span>' : '<span class="bdg b-b">v4</span>';
+      r.innerHTML = `<div class="row-m"><div class="row-t mono" style="font-size:12.5px;">${vBdg} ${x.ip}</div><div class="row-s">${x.colo||'CF'}${dl}${ul}</div></div><span class="bdg b-g">${x.latency_ms ? Math.round(x.latency_ms)+'ms' : 'Auto'}</span>`;
       r.onclick = () => copyText(x.ip, `✅ ${x.ip}`);
       box.appendChild(r);
     });
@@ -1009,7 +1281,7 @@ async function loadCleanIps(op, el) {
 async function sendSupportTicket() {
   const txt = document.getElementById('inpTicket').value.trim();
   if (!txt) return;
-  try { const r = await api('/api/v24/support/ticket', 'POST', { text: txt }); document.getElementById('inpTicket').value = ''; toast(`✅ #${r.ticket_id}`); }
+  try { const r = await api('/api/v3.6/support/ticket', 'POST', { text: txt }); document.getElementById('inpTicket').value = ''; toast(`✅ #${r.ticket_id}`); }
   catch (e) { toast('❌ ' + e.message); }
 }
 
@@ -1017,7 +1289,7 @@ async function sendSupportTicket() {
 async function loadAdminDashboard() {
   if (!state.isAdmin) return;
   try {
-    const d = await api('/api/v24/admin/overview');
+    const d = await api('/api/v3.6/admin/overview');
     document.getElementById('admCpu').textContent = d.sys.cpu_percent + '%';
     document.getElementById('admRam').textContent = d.sys.memory_percent + '%';
     document.getElementById('admUsersCnt').textContent = d.counts.users;
@@ -1050,23 +1322,52 @@ async function loadAdminDashboard() {
 }
 
 function updateScanUI(sc) {
-  document.getElementById('admProgBar').style.width = (sc.progress_pct || 0) + '%';
+  const pct = sc.is_scanning ? (sc.progress_pct || 5) : (sc.last_scan_at ? 100 : 0);
+  const circ = 169.6;
+  const fg = document.getElementById('admRingFg');
+  if (fg) fg.style.strokeDashoffset = (circ - (circ * pct / 100)).toFixed(1);
+  const rtxt = document.getElementById('admRingTxt');
+  if (rtxt) rtxt.textContent = pct + '%';
+
   const st = document.getElementById('admScanState');
-  if (sc.is_scanning) { st.className = 'bdg b-o'; st.textContent = sc.progress_pct + '%'; document.getElementById('admScanInfo').textContent = sc.stage; }
-  else { st.className = 'bdg b-g'; st.textContent = t('ready'); document.getElementById('admScanInfo').textContent = sc.last_scan_at ? sc.last_scan_at.slice(0,16).replace('T',' ') : t('ready'); }
+  const inf = document.getElementById('admScanInfo');
+  if (sc.is_scanning) {
+    st.className = 'bdg b-o'; st.innerHTML = '<span class="spin-ic">⟳</span> ' + pct + '%';
+    inf.textContent = sc.stage_label || sc.stage || '...';
+  } else {
+    st.className = 'bdg b-g'; st.textContent = t('ready');
+    inf.textContent = sc.stage_label && sc.last_scan_at ? sc.stage_label : (sc.last_scan_at ? sc.last_scan_at.slice(0,16).replace('T',' ') : t('ready'));
+  }
+
+  const pEl = document.getElementById('hudProbed');
+  if (pEl) pEl.textContent = (sc.probed || 0) + ' IP';
+  const msEl = document.getElementById('hudPing');
+  if (msEl) msEl.textContent = sc.best_ping_ms ? (Math.round(sc.best_ping_ms) + 'ms') : '- ms';
+  const spEl = document.getElementById('hudSpeed');
+  if (spEl) spEl.textContent = sc.peak_dl_mbps ? ('↓' + sc.peak_dl_mbps + 'M') : '- Mbps';
+  const tmEl = document.getElementById('hudTime');
+  if (tmEl) tmEl.textContent = (sc.elapsed_sec || 0) + 's';
+
+  const steps = sc.steps || {};
+  document.querySelectorAll('#admStepper .stp').forEach(el => {
+    const k = el.dataset.st;
+    el.classList.remove('active', 'done');
+    if (steps[k] === 'active') el.classList.add('active');
+    else if (steps[k] === 'done') el.classList.add('done');
+  });
 }
 function pollScanStatus() {
   clearInterval(state.scanTimer);
   state.scanTimer = setInterval(async () => {
-    try { const d = await api('/api/v24/admin/overview'); updateScanUI(d.scanner); if (!d.scanner.is_scanning) { clearInterval(state.scanTimer); toast('✅'); bootstrap(); } }
+    try { const d = await api('/api/v3.6/admin/overview'); updateScanUI(d.scanner); if (!d.scanner.is_scanning) { clearInterval(state.scanTimer); toast('✅'); bootstrap(); } }
     catch(_) { clearInterval(state.scanTimer); }
-  }, 2000);
+  }, 1200);
 }
-async function adminStartScan(mode) { haptic('medium'); try { await api('/api/v24/admin/scan', 'POST', { mode }); toast('🚀'); pollScanStatus(); } catch (e) { toast('❌ ' + e.message); } }
+async function adminStartScan(mode) { haptic('medium'); try { await api('/api/v3.6/admin/scan', 'POST', { mode }); toast('🚀'); pollScanStatus(); } catch (e) { toast('❌ ' + e.message); } }
 function setAdmOp(op, el) { haptic(); state.admOp = op; el.parentElement.querySelectorAll('.seg-b').forEach(b => b.classList.remove('active')); el.classList.add('active'); }
 async function adminAddIps() {
   const raw = document.getElementById('inpAdmIps').value.trim(); if (!raw) return;
-  try { const r = await api('/api/v24/admin/ips', 'POST', { operator: state.admOp, ips: raw }); document.getElementById('inpAdmIps').value = ''; toast(`✅ +${r.added}`); }
+  try { const r = await api('/api/v3.6/admin/ips', 'POST', { operator: state.admOp, ips: raw }); document.getElementById('inpAdmIps').value = ''; toast(`✅ +${r.added}`); }
   catch (e) { toast('❌ ' + e.message); }
 }
 
@@ -1074,7 +1375,7 @@ async function loadAdminUsers(page=0) {
   const q = document.getElementById('inpUserSearch').value.trim();
   const box = document.getElementById('admUsersList');
   try {
-    const d = await api(`/api/v24/admin/users?page=${page}&q=${encodeURIComponent(q)}`);
+    const d = await api(`/api/v3.6/admin/users?page=${page}&q=${encodeURIComponent(q)}`);
     box.innerHTML = '';
     if (!d.users.length) { box.innerHTML = `<div style="text-align:center;color:var(--text-2);font-size:12px;padding:8px;">${t('empty')}</div>`; return; }
     d.users.forEach(u => {
@@ -1102,7 +1403,7 @@ function openUserModal(u) {
     ${u.has_panel ? `<button class="btn btn-red" onclick="adminUserAction(${u.telegram_id}, 'reset_panel')">Delete User Panel</button>` : ''}
   `);
 }
-async function adminUserAction(uid, action) { try { await api('/api/v24/admin/user/action', 'POST', { target_id: uid, action }); closeSheet(); toast('✅'); loadAdminUsers(0); } catch (e) { toast('❌ ' + e.message); } }
+async function adminUserAction(uid, action) { try { await api('/api/v3.6/admin/user/action', 'POST', { target_id: uid, action }); closeSheet(); toast('✅'); loadAdminUsers(0); } catch (e) { toast('❌ ' + e.message); } }
 function openDmModal(uid) {
   openSheet(`
     <div style="font-size:16px;font-weight:700;margin-bottom:8px;">✉️ DM <span class="mono">${uid}</span></div>
@@ -1110,10 +1411,10 @@ function openDmModal(uid) {
     <button class="btn btn-blue" onclick="sendDm(${uid})">Send</button>
   `);
 }
-async function sendDm(uid) { const txt = document.getElementById('inpDmMsg').value.trim(); if (!txt) return; try { await api('/api/v24/admin/user/dm', 'POST', { target_id: uid, text: txt }); closeSheet(); toast('✅'); } catch (e) { toast('❌ ' + e.message); } }
+async function sendDm(uid) { const txt = document.getElementById('inpDmMsg').value.trim(); if (!txt) return; try { await api('/api/v3.6/admin/user/dm', 'POST', { target_id: uid, text: txt }); closeSheet(); toast('✅'); } catch (e) { toast('❌ ' + e.message); } }
 async function saveAdminSettings() {
   try {
-    await api('/api/v24/admin/settings', 'POST', {
+    await api('/api/v3.6/admin/settings', 'POST', {
       tg_lock_enabled: document.getElementById('swTgLock').checked,
       tg_lock_channel: document.getElementById('inpTgChan').value.trim(),
       tg_lock_text: document.getElementById('inpTgText').value.trim(),
@@ -1130,7 +1431,7 @@ async function saveAdminSettings() {
 }
 async function adminBroadcast() {
   const txt = document.getElementById('inpBroadcast').value.trim(); if (!txt) return;
-  try { const r = await api('/api/v24/admin/broadcast', 'POST', { text: txt }); document.getElementById('inpBroadcast').value = ''; toast(`✅ ${r.sent} / ❌ ${r.failed}`); }
+  try { const r = await api('/api/v3.6/admin/broadcast', 'POST', { text: txt }); document.getElementById('inpBroadcast').value = ''; toast(`✅ ${r.sent} / ❌ ${r.failed}`); }
   catch (e) { toast('❌ ' + e.message); }
 }
 

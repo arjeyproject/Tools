@@ -40,6 +40,7 @@ class PersistentHubStore:
         return {
             "users": {}, "cf_accounts": {}, "panels": {},
             "operator_pools": {"mci": [], "mtn": [], "mkh": []},
+            "operator_v6_pools": {"mci": [], "mtn": [], "mkh": []},
             "manual_operator_ips": {"mci": [], "mtn": [], "mkh": []},
             "warp_v4_pool": [], "warp_v6_pool": [], "warp_probe_device": None, "proxy_ip_pool": [],
             "support_tickets": [],
@@ -74,6 +75,7 @@ class PersistentHubStore:
                 loaded.setdefault(k, v)
             for op in ("mci", "mtn", "mkh"):
                 loaded["operator_pools"].setdefault(op, [])
+                loaded["operator_v6_pools"].setdefault(op, [])
                 loaded["manual_operator_ips"].setdefault(op, [])
             for sk, sv in default["settings"].items():
                 loaded["settings"].setdefault(sk, sv)

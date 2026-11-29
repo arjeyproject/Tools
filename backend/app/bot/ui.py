@@ -16,7 +16,7 @@ CLOUDFLARE_DIRECT_TOKEN_URL = (
     "%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C"
     "%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C"
     "%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D"
-    "%5D&accountId=*&zoneId=all&name=CFHubV24"
+    "%5D&accountId=*&zoneId=all&name=AutoVlessV36"
 )
 CLOUDFLARE_SIGNUP_URL = "https://dash.cloudflare.com/sign-up"
 
@@ -46,10 +46,10 @@ def kb(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
 
 def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "fa", webapp_url: str = "") -> InlineKeyboardMarkup:
     if lang == "en":
-        top = [btn("🎛️ My Panel (3 VLESS + 3 Trojan)", callback_data="m:mypanel", style="success")] if has_panel else [btn("🚀 Create Free Panel (VLESS + Trojan)", callback_data="m:turbo", style="success")]
+        top = [btn("🎛️ My Panel (VLESS • Trojan • XHTTP)", callback_data="m:mypanel", style="success")] if has_panel else [btn("🚀 Create Free Panel (VLESS + Trojan)", callback_data="m:turbo", style="success")]
         rows = [
             top,
-            [btn("🛡️ WARP / WireGuard (IPv4 + IPv6)", callback_data="m:warp", style="primary")],
+            [btn("✈️ Telegram Proxy (MTProto)", callback_data="m:mtproto", style="success"), btn("🛡️ WARP / WG", callback_data="m:warp", style="primary")],
             [btn("📶 Clean IPs by Operator", callback_data="m:isp", style="primary")],
             [btn("📱 Apps", callback_data="m:apps", style="primary"), btn("📖 Guide", callback_data="m:guide", style="primary")],
             [btn("💬 Support", callback_data="m:support", style="primary"), btn("🇮🇷 فارسی", callback_data="m:lang", style="primary")],
@@ -60,10 +60,10 @@ def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "f
             rows.append([btn("🛠️ Admin Panel", callback_data="adm:home", style="danger")])
         return kb(rows)
 
-    top = [btn("🎛️ پنل من (VLESS + Trojan)", callback_data="m:mypanel", style="success")] if has_panel else [btn("🚀 ساخت پنل رایگان (VLESS + Trojan)", callback_data="m:turbo", style="success")]
+    top = [btn("🎛️ پنل من (VLESS • Trojan • XHTTP)", callback_data="m:mypanel", style="success")] if has_panel else [btn("🚀 ساخت پنل رایگان (VLESS + Trojan)", callback_data="m:turbo", style="success")]
     rows = [
         top,
-        [btn("🛡️ کانفیگ WARP و WireGuard (IPv4 + IPv6)", callback_data="m:warp", style="primary")],
+        [btn("✈️ پروکسی تلگرام (MTProto)", callback_data="m:mtproto", style="success"), btn("🛡️ کانفیگ WARP", callback_data="m:warp", style="primary")],
         [btn("📶 آی‌پی تمیز اپراتورها", callback_data="m:isp", style="primary")],
         [btn("📱 برنامه‌ها", callback_data="m:apps", style="primary"), btn("📖 آموزش اتصال", callback_data="m:guide", style="primary")],
         [btn("💬 پشتیبانی", callback_data="m:support", style="primary"), btn("🌐 English", callback_data="m:lang", style="primary")],

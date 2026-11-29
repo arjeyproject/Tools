@@ -129,7 +129,7 @@ def format_beautiful_name(prefix: str, proto: str, ping_ms: float | None = None,
 
 def build_warp_bundle(
     reg: WarpRegistration, ep_v4: str, ep_v6: str, platform: PlatformType,
-    ip_mode: IPMode = "ipv6", ping_ms: float | None = None, brand: str = "CFHub",
+    ip_mode: IPMode = "ipv6", ping_ms: float | None = None, brand: str = "AutoVless",
 ) -> dict:
     """
     V19 Iran / Tehran Anti-DPI WARP & WireGuard Bundle:
@@ -211,6 +211,6 @@ def build_warp_bundle(
         "warp_auto_uri": warp_auto_uri,
         "wow_uri": wow_uri,
         "amnezia_conf": amnezia_conf,
-        "amnezia_filename": f"cfhub_awg_iran_{ip_mode}_{platform}.conf",
+        "amnezia_filename": f"autovless_awg_iran_{ip_mode}_{platform}.conf",
         "reserved": reserved,
     }

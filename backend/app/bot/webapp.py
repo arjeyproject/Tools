@@ -14,13 +14,14 @@ from urllib.parse import parse_qsl
 
 from aiohttp import web
 
-from app.bot.cf_manager import _new_neutral_name, fetch_live_cloudflare_ech_b64
+from app.bot.cf_manager import _new_neutral_name
+from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
 from app.bot.operator_scanner import is_restricted_1034_ip
 from app.bot.ui import CLOUDFLARE_DIRECT_TOKEN_URL
 from app.bot.warp_builder import build_warp_bundle, register_real_warp_device
 from app.bot.webapp_ui import MINI_APP_HTML
 from app.bot.worker_template import CURRENT_WORKER_VERSION
-from app.bot.ws_tester import check_ip_routes_worker, test_worker_tunnel_e2e
+from app.bot.ws_tester import check_http_port80_routes_worker, check_ip_routes_worker, test_worker_tunnel_e2e, test_worker_xhttp_e2e
 from app.core.config import get_settings
 from app.services.monitoring import collect_system_health
 
@@ -104,7 +105,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         return web.Response(text=MINI_APP_HTML, content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"})
 
     async def handle_health(request: web.Request) -> web.Response:
-        return web.json_response({"ok": True, "service": "cfhub_miniapp", "v": CURRENT_WORKER_VERSION})
+        return web.json_response({"ok": True, "service": "autovless_miniapp", "v": CURRENT_WORKER_VERSION})
 
     async def handle_sub(request: web.Request) -> web.Response:
         uid = request.match_info.get("uid", "").strip()
@@ -118,26 +119,42 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
             return web.Response(status=404, text="Subscription not found")
 
         eff_proxy, _ = cf_service.resolve_panel_proxy_ip(panel, bg_engine.get_best_proxy_ip())
-        ips = await cf_service.pick_best_verified_worker_ips(panel["host"], bg_engine.get_best_operator_ips(op, 10), operator=op, count=3)
+        ips = await cf_service.pick_best_verified_worker_ips(panel["host"], bg_engine.get_best_operator_ips(op, 12), operator=op, count=4)
         if fmt == "json":
             arr = cf_service.build_fragment_json_bundle(panel, ips, operator=op, effective_proxy_ip=eff_proxy)
             return web.Response(
                 text=json.dumps(arr, ensure_ascii=False, indent=2),
                 content_type="application/json",
-                headers={"Profile-Update-Interval": "2", "Cache-Control": "no-store"},
+                headers={"Profile-Title": "AutoVless V3.6 Fragment", "Profile-Update-Interval": "2", "Cache-Control": "no-store"},
             )
 
-        ech_b64 = await fetch_live_cloudflare_ech_b64()
-        p_v, p_t = await _probe_alt_ports(panel["host"], ips[1]["ip"], ips[1]["ip"])
-        c6 = cf_service.build_six_ech_configs(
-            panel, ips, operator=op, ech_b64=ech_b64,
-            alt_port_vless=p_v, alt_port_trojan=p_t, effective_proxy_ip=eff_proxy,
+        proto_f = request.query.get("proto", request.query.get("port", "all")).strip().lower()
+        suite = cf_service.build_v36_protocol_suite(
+            panel, ips, operator=op, effective_proxy_ip=eff_proxy,
         )
-        raw_lines = "\n".join(c6[k] for k in ("vless_1", "vless_2", "vless_3", "trojan_1", "trojan_2", "trojan_3"))
+        if proto_f in ("vless", "vl"):
+            lines = [x["uri"] for x in suite["vless_all"]]
+            title = "AutoVless V3.6 VLESS"
+        elif proto_f in ("trojan", "tr"):
+            lines = [x["uri"] for x in suite["trojan_all"]]
+            title = "AutoVless V3.6 Trojan"
+        elif proto_f == "xhttp":
+            lines = [x["uri"] for x in suite["xhttp"]]
+            title = "AutoVless V3.6 XHTTP"
+        elif proto_f in ("443", "tls"):
+            lines = [x["uri"] for x in suite["vless_tls"]] + [x["uri"] for x in suite["trojan_tls"]]
+            title = "AutoVless V3.6 TLS"
+        elif proto_f in ("80", "http", "http80"):
+            lines = [x["uri"] for x in suite["vless_http"]] + [x["uri"] for x in suite["trojan_http"]]
+            title = "AutoVless V3.6 HTTP"
+        else:
+            lines = suite["all_uris"]
+            title = "AutoVless V3.6 All-in-One"
+        raw_lines = "\n".join(lines)
         b64_payload = base64.b64encode(raw_lines.encode("utf-8")).decode("ascii")
         return web.Response(
             text=b64_payload, content_type="text/plain",
-            headers={"Profile-Title": "CFHub V24", "Profile-Update-Interval": "2", "Cache-Control": "no-store"},
+            headers={"Profile-Title": title, "Profile-Update-Interval": "2", "Cache-Control": "no-store"},
         )
 
     async def handle_bootstrap(request: web.Request) -> web.Response:
@@ -181,7 +198,8 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
                 "proxy_ip_enabled": bool(panel.get("proxy_ip_enabled", False)),
                 "proxy_ip_mode": px_mode,
                 "effective_proxy_ip": eff_px,
-                "version": panel.get("worker_version", "v23"),
+                "version": panel.get("worker_version", "v30"),
+                "last_auto_ip_at": panel.get("last_auto_ip_at", ""),
                 "is_updated": bool(panel.get("worker_version") == CURRENT_WORKER_VERSION and panel.get("last_health_ok", False)),
             }
 
@@ -237,7 +255,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
             panel[f"rot_{op}"] = offset
         rotated = pool[offset:] + pool[:offset]
 
-        ips = await cf_service.pick_best_verified_worker_ips(panel["host"], rotated, operator=op, count=3)
+        ips = await cf_service.pick_best_verified_worker_ips(panel["host"], rotated, operator=op, count=4)
         panel["operator"] = op
         panel["clean_ip"] = ips[0]["ip"]
         sub_tok = _ensure_sub_token(store, panel)
@@ -245,17 +263,30 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         store.increment_stat(u["id"], "configs_generated")
 
         eff_proxy, _ = cf_service.resolve_panel_proxy_ip(panel, bg_engine.get_best_proxy_ip())
-        ech_b64 = await fetch_live_cloudflare_ech_b64()
-        p_v, p_t = await _probe_alt_ports(panel["host"], ips[1]["ip"], ips[1]["ip"])
-        c6 = cf_service.build_six_ech_configs(
-            panel, ips, operator=op, ech_b64=ech_b64,
-            alt_port_vless=p_v, alt_port_trojan=p_t, effective_proxy_ip=eff_proxy,
+        suite = cf_service.build_v36_protocol_suite(
+            panel, ips, operator=op, effective_proxy_ip=eff_proxy,
         )
         base_url = (store.data["settings"].get("webapp_url") or f"https://{request.host}").rstrip("/")
+        sub_base = f"{base_url}/sub/{uid}?op={op}&t={sub_tok}"
         return web.json_response({
-            "ok": True, "configs": c6,
-            "sub_url": f"{base_url}/sub/{uid}?op={op}&t={sub_tok}",
-            "frag_sub_url": f"{base_url}/sub/{uid}?op={op}&t={sub_tok}&fmt=json",
+            "ok": True,
+            "vless_tls": suite["vless_tls"],
+            "vless_http": suite["vless_http"],
+            "trojan_tls": suite["trojan_tls"],
+            "trojan_http": suite["trojan_http"],
+            "xhttp": suite["xhttp"],
+            "all_uris": suite["all_uris"],
+            "http_ready": suite["http_ready"],
+            "http_host": suite["http_host"],
+            "subs": {
+                "all": f"{sub_base}&proto=all",
+                "vless": f"{sub_base}&proto=vless",
+                "trojan": f"{sub_base}&proto=trojan",
+                "xhttp": f"{sub_base}&proto=xhttp",
+                "fragment": f"{sub_base}&fmt=json",
+            },
+            "sub_url": f"{sub_base}&proto=all",
+            "frag_sub_url": f"{sub_base}&fmt=json",
         })
 
     async def handle_panel_deploy(request: web.Request) -> web.Response:
@@ -291,7 +322,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         store.data["panels"][uid_s] = {
             "engine": dep.engine, "uuid": panel_uuid, "trojan_password": trojan_pass,
             "project_name": dep.project_name, "host": dep.worker_host, "sni": dep.worker_host,
-            "fallback_host": dep.fallback_host, "operator": op, "clean_ip": pair[0]["ip"],
+            "fallback_host": dep.fallback_host, "http_host": dep.http_host or "", "operator": op, "clean_ip": pair[0]["ip"],
             "proxy_ip_enabled": False, "proxy_ip_mode": "off", "proxy_ip": "",
             "auto_ip": True, "worker_version": CURRENT_WORKER_VERSION,
             "last_health_ok": bool(dep.health_ok and (dep.vless_verified or dep.trojan_verified)),
@@ -322,6 +353,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         panel["project_name"] = dep.project_name
         panel["host"] = dep.worker_host
         panel["sni"] = dep.worker_host
+        if dep.http_host: panel["http_host"] = dep.http_host
         panel["worker_version"] = CURRENT_WORKER_VERSION
         panel["last_health_ok"] = bool(dep.health_ok and (dep.vless_verified or dep.trojan_verified))
         panel["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -335,11 +367,17 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         panel = store.data["panels"].get(str(u["id"]))
         if not panel:
             return web.json_response({"ok": False, "error": "Panel not found"}, status=404)
-        (h_ok, h_ms, h_m), (v_ok, v_ms, v_m), (t_ok, t_ms, t_m) = await asyncio.gather(
+        http_h = panel.get("http_host") or (panel["host"] if cf_service.is_custom_domain(panel["host"]) else "")
+        tasks = [
             check_ip_routes_worker(panel["host"], panel["clean_ip"], 443),
-            test_worker_tunnel_e2e(panel["host"], None, "vless", panel["uuid"], target_host="www.gstatic.com"),
-            test_worker_tunnel_e2e(panel["host"], None, "trojan", panel["trojan_password"], target_host="www.gstatic.com"),
-        )
+            test_worker_tunnel_e2e(panel["host"], panel["clean_ip"], "vless", panel["uuid"], target_host="www.gstatic.com", ws_path="/?ed=2048", use_early_data=True),
+            test_worker_tunnel_e2e(panel["host"], panel["clean_ip"], "trojan", panel["trojan_password"], target_host="www.gstatic.com", ws_path="/?ed=2048", use_early_data=True),
+        ]
+        if http_h:
+            tasks.append(check_http_port80_routes_worker(http_h, panel["clean_ip"], 80))
+        res_t = await asyncio.gather(*tasks)
+        (h_ok, h_ms, h_m), (v_ok, v_ms, v_m), (t_ok, t_ms, t_m) = res_t[:3]
+        p80_ok, p80_ms, p80_m = res_t[3] if len(res_t) > 3 else (False, None, "Update V3.6")
         panel["last_health_ok"] = bool(h_ok and (v_ok or t_ok))
         store.save()
         return web.json_response({
@@ -347,6 +385,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
             "health": {"ok": h_ok, "ms": h_ms, "msg": h_m},
             "vless": {"ok": v_ok, "ms": v_ms, "msg": v_m},
             "trojan": {"ok": t_ok, "ms": t_ms, "msg": t_m},
+            "port80": {"ok": p80_ok, "ms": p80_ms, "msg": p80_m},
         })
 
     async def handle_panel_proxyip(request: web.Request) -> web.Response:
@@ -381,6 +420,47 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
             "effective_proxy_ip": eff,
         })
 
+    async def handle_panel_zones(request: web.Request) -> web.Response:
+        u = _auth_user(request)
+        if not u:
+            return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        uid_s = str(u["id"])
+        cf = store.data["cf_accounts"].get(uid_s)
+        if not cf:
+            return web.json_response({"ok": True, "zones": []})
+        token = store.decrypt_secret(cf["encrypted_token"])
+        zones = await cf_service.list_account_zones(token, cf["account_id"])
+        return web.json_response({"ok": True, "zones": zones})
+
+    async def handle_panel_domain(request: web.Request) -> web.Response:
+        u = _auth_user(request)
+        if not u:
+            return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        uid_s = str(u["id"])
+        cf = store.data["cf_accounts"].get(uid_s)
+        panel = store.data["panels"].get(uid_s)
+        if not cf or not panel:
+            return web.json_response({"ok": False, "error": "Panel not found"}, status=404)
+        body = await request.json()
+        dom = str(body.get("domain", "")).strip().lower()
+        if dom == "__revert__":
+            fb = panel.get("fallback_host") or f"{panel.get('project_name', '')}.pages.dev"
+            panel["host"] = fb
+            panel["sni"] = fb
+            panel["custom_domain"] = ""
+            store.save()
+            return web.json_response({"ok": True, "host": fb})
+        token = store.decrypt_secret(cf["encrypted_token"])
+        pages_host = panel.get("fallback_host") or f"{panel.get('project_name', '')}.pages.dev"
+        ok, res = await cf_service.bind_custom_domain(token, cf["account_id"], panel["project_name"], pages_host, dom)
+        if not ok:
+            return web.json_response({"ok": False, "error": res}, status=400)
+        panel["host"] = res
+        panel["sni"] = res
+        panel["custom_domain"] = res
+        store.save()
+        return web.json_response({"ok": True, "host": res})
+
     async def handle_panel_disconnect(request: web.Request) -> web.Response:
         u = _auth_user(request)
         if not u:
@@ -406,7 +486,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         if not reg.ok:
             return web.json_response({"ok": False, "error": reg.error or "WARP registration failed"}, status=502)
         ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
-        bundle = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping, brand="CFHub")
+        bundle = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping, brand="AutoVless")
         store.increment_stat(u["id"], "warp_generated")
         return web.json_response({"ok": True, **bundle})
 
@@ -418,11 +498,17 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
             asyncio.create_task(bg_engine.run_warp_only_scan())
         return web.json_response({"ok": True})
 
+
+    async def handle_mtproto(request: web.Request) -> web.Response:
+        force = request.query.get("refresh", "0") == "1"
+        proxies = await fetch_and_test_mtproto_proxies(force=force, limit=12)
+        return web.json_response({"ok": True, "proxies": proxies, "count": len(proxies)})
+
     async def handle_ips(request: web.Request) -> web.Response:
         op = request.query.get("op", "mci").strip().lower()
         if op not in ("mci", "mtn", "mkh"):
             op = "mci"
-        return web.json_response({"ok": True, "ips": bg_engine.get_best_operator_ips(op, 12)})
+        return web.json_response({"ok": True, "ips": bg_engine.get_best_operator_ips(op, 12), "ipv6": bg_engine.get_best_operator_ipv6(op, 6)})
 
     async def handle_support_ticket(request: web.Request) -> web.Response:
         u = _auth_user(request)
@@ -453,10 +539,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         return web.json_response({
             "ok": True, "sys": collect_system_health(),
             "counts": {"users": len(store.data.get("users", {})), "panels": len(store.data.get("panels", {}))},
-            "scanner": {
-                "is_scanning": bg_engine.is_scanning, "stage": bg_engine.current_stage,
-                "progress_pct": bg_engine.progress_pct, "last_scan_at": bg_engine.last_scan_at,
-            },
+            "scanner": bg_engine.get_scanner_telemetry(),
             "settings": store.data.get("settings", {}),
             "tickets": store.data.get("support_tickets", [])[-20:],
         })
@@ -558,7 +641,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
     app.router.add_get("/", handle_index)
     app.router.add_get("/health", handle_health)
     app.router.add_get("/sub/{uid}", handle_sub)
-    for pref in ("/api/v24", "/api/v23"):
+    for pref in ("/api/v3.6", "/api/v36", "/api/v3.5", "/api/v35", "/api/v3.4", "/api/v34"):
         app.router.add_get(f"{pref}/bootstrap", handle_bootstrap)
         app.router.add_post(f"{pref}/lock/verify", handle_lock_verify)
         app.router.add_post(f"{pref}/lang", handle_lang)
@@ -567,10 +650,13 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         app.router.add_post(f"{pref}/panel/redeploy", handle_panel_redeploy)
         app.router.add_post(f"{pref}/panel/test", handle_panel_test)
         app.router.add_post(f"{pref}/panel/proxyip", handle_panel_proxyip)
+        app.router.add_get(f"{pref}/panel/zones", handle_panel_zones)
+        app.router.add_post(f"{pref}/panel/domain", handle_panel_domain)
         app.router.add_post(f"{pref}/panel/disconnect", handle_panel_disconnect)
         app.router.add_post(f"{pref}/warp/generate", handle_warp_generate)
         app.router.add_post(f"{pref}/warp/scan", handle_warp_scan)
         app.router.add_get(f"{pref}/ips", handle_ips)
+        app.router.add_get(f"{pref}/mtproto", handle_mtproto)
         app.router.add_post(f"{pref}/support/ticket", handle_support_ticket)
         app.router.add_get(f"{pref}/admin/overview", handle_admin_overview)
         app.router.add_post(f"{pref}/admin/scan", handle_admin_scan)
@@ -585,5 +671,5 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
-    logger.info("V24 iOS Minimalist Mini App listening on http://0.0.0.0:%s", port)
+    logger.info("V3.6 iOS Minimalist Mini App listening on http://0.0.0.0:%s", port)
     return runner

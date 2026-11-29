@@ -7,16 +7,22 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
+from app.bot.cf_manager import CloudflarePanelService, fetch_live_cloudflare_ech_b64
 from app.bot.operator_scanner import (
     FALLBACK_EDGE_IPS,
-    OPERATOR_DNS_SOURCES,
+    SILENCE_PROVEN_IPS,
+    FALLBACK_EDGE_IPV6,
+    IRAN_TIER1_DNS,
+    IRAN_TIER2_DNS,
+    check_vps_ipv6_capable,
+    fetch_github_cidr_ranges,
+    fetch_live_https_ip_feeds,
     is_restricted_1034_ip,
-    resolve_doh_records,
-    sample_operator_cidr_ips,
     probe_proxy_ip,
-    verify_cloudflare_edge_ip,
+    resolve_doh_records,
+    run_turbo_funnel_scan,
+    sample_operator_range_ips,
 )
-from app.bot.worker_template import CURATED_PROXY_IPS
 from app.bot.warp_builder import (
     OFFICIAL_WARP_IPV6_ENDPOINTS,
     OFFICIAL_WARP_PEER_PUBKEY,
@@ -25,6 +31,7 @@ from app.bot.warp_builder import (
     split_endpoint,
 )
 from app.bot.wg_handshake import probe_real_warp_handshake
+from app.bot.worker_template import CURATED_PROXY_IPS
 
 logger = logging.getLogger(__name__)
 
@@ -49,14 +56,12 @@ def generate_warp_v4_candidates(count: int = 24) -> list[tuple[str, int]]:
     return base
 
 
-async def _fallback_tcp_rtt(host: str, timeout_sec: float = 2.0) -> tuple[bool, float | None]:
-    """Fallback reachability probe when VPS blocks outbound UDP WireGuard handshakes."""
+async def _fallback_tcp_rtt(host: str, timeout_sec: float = 1.6) -> tuple[bool, float | None]:
     writer = None
     try:
         t0 = time.perf_counter()
         _, writer = await asyncio.wait_for(asyncio.open_connection(host.strip("[]"), 443), timeout=timeout_sec)
-        ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        return True, ms
+        return True, round((time.perf_counter() - t0) * 1000.0, 1)
     except Exception:
         return False, None
     finally:
@@ -75,15 +80,28 @@ class BackgroundScannerEngine:
         self._scan_lock = asyncio.Lock()
         self.is_scanning: bool = False
         self.current_stage: str = "idle"
+        self.stage_label: str = "آماده"
         self.progress_pct: int = 0
         self.last_scan_at: str | None = None
+        self.scan_started_ts: float = 0.0
+        self.live_stats: dict[str, Any] = {
+            "probed": 0, "found_v4": 0, "found_v6": 0,
+            "best_ping_ms": 0, "peak_dl_mbps": 0, "peak_ul_mbps": 0,
+            "panels_mounted": 0, "elapsed_sec": 0,
+            "steps": {
+                "github": "pending", "mci": "pending", "mtn": "pending",
+                "mkh": "pending", "warp": "pending", "mount": "pending",
+            },
+        }
         self._purge_restricted_ips()
 
     def _purge_restricted_ips(self) -> None:
         changed = False
+        self.store.data.setdefault("operator_v6_pools", {"mci": [], "mtn": [], "mkh": []})
         for op in ("mci", "mtn", "mkh"):
+            self.store.data["operator_v6_pools"].setdefault(op, [])
             old = self.store.data.get("operator_pools", {}).get(op, [])
-            cleaned = [x for x in old if not is_restricted_1034_ip(x.get("ip", ""))]
+            cleaned = [x for x in old if not is_restricted_1034_ip(x.get("ip", "")) and x.get("source") not in ("cidr_scan", "ircf_range", "vfarid_api")]
             if len(cleaned) != len(old):
                 self.store.data["operator_pools"][op] = cleaned
                 changed = True
@@ -97,7 +115,7 @@ class BackgroundScannerEngine:
 
     def start(self) -> None:
         if self._loop_task is None or self._loop_task.done():
-            self._loop_task = asyncio.create_task(self._scheduler_loop(), name="cfhub_bg_v24")
+            self._loop_task = asyncio.create_task(self._scheduler_loop(), name="autovless_bg_v36")
 
     async def stop(self) -> None:
         if self._loop_task and not self._loop_task.done():
@@ -107,11 +125,23 @@ class BackgroundScannerEngine:
             except asyncio.CancelledError:
                 pass
 
+    def get_scanner_telemetry(self) -> dict[str, Any]:
+        elapsed = round(time.time() - self.scan_started_ts, 1) if (self.is_scanning and self.scan_started_ts) else self.live_stats.get("elapsed_sec", 0)
+        return {
+            "is_scanning": self.is_scanning,
+            "stage": self.current_stage,
+            "stage_label": self.stage_label,
+            "progress_pct": self.progress_pct,
+            "last_scan_at": self.last_scan_at,
+            "elapsed_sec": elapsed,
+            **self.live_stats,
+        }
+
     async def _ensure_probe_device(self) -> dict:
         dev = self.store.data.get("warp_probe_device")
         if dev and dev.get("private_key"):
             return dev
-        reg = await register_real_warp_device(timeout_sec=10.0)
+        reg = await register_real_warp_device(timeout_sec=8.0)
         if reg.ok:
             dev = {
                 "private_key": reg.private_key,
@@ -121,7 +151,6 @@ class BackgroundScannerEngine:
             self.store.data["warp_probe_device"] = dev
             self.store.save()
             return dev
-        # Local X25519 fallback so WARP scanner NEVER gets skipped!
         priv, _ = generate_x25519_keypair()
         return {"private_key": priv, "peer_public_key": OFFICIAL_WARP_PEER_PUBKEY, "reserved": [0, 0, 0]}
 
@@ -134,17 +163,17 @@ class BackgroundScannerEngine:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.exception("V24 background scan error: %s", exc)
+                logger.exception("V3.6 background scan error: %s", exc)
             hours = max(1, int(self.store.data["settings"].get("auto_scan_interval_hours", 6)))
             await asyncio.sleep(hours * 3600)
 
     async def run_warp_only_scan(self, on_progress: ProgressCallback | None = None) -> dict[str, Any]:
-        """Dedicated WARP Endpoint scanner (IPv4 + IPv6) with live progress bar."""
         if self._scan_lock.locked():
             return {"status": "already_running"}
 
         async def _rep(pct: int, msg: str) -> None:
             self.progress_pct = pct
+            self.stage_label = msg
             if on_progress:
                 try:
                     await on_progress(pct, msg)
@@ -153,22 +182,23 @@ class BackgroundScannerEngine:
 
         async with self._scan_lock:
             self.is_scanning = True
+            self.scan_started_ts = time.time()
             self.current_stage = "warp_udp"
-            timeout_sec = float(self.store.data["settings"].get("scan_timeout_sec", 2.6))
             try:
                 await _rep(15, "آماده‌سازی کلید تست WireGuard / WARP...")
                 probe_dev = await self._ensure_probe_device()
+                has_v6 = await check_vps_ipv6_capable()
                 now = datetime.now(timezone.utc)
-                sem = asyncio.Semaphore(12)
+                sem = asyncio.Semaphore(16)
 
                 async def _test_pair(host: str, port: int, version: int):
                     async with sem:
                         ok, rtt = await probe_real_warp_handshake(
                             host, port, probe_dev["private_key"], probe_dev["peer_public_key"],
-                            reserved=probe_dev["reserved"], timeout_sec=timeout_sec,
+                            reserved=probe_dev["reserved"], timeout_sec=1.6,
                         )
                         if not ok or rtt is None:
-                            ok, rtt = await _fallback_tcp_rtt(host, timeout_sec=timeout_sec)
+                            ok, rtt = await _fallback_tcp_rtt(host, timeout_sec=1.6)
                         if not ok or rtt is None:
                             return None
                         return {
@@ -176,19 +206,26 @@ class BackgroundScannerEngine:
                             "ip_version": version, "latency_ms": rtt, "tested_at": now.isoformat(),
                         }
 
-                await _rep(40, "در حال اسکن ۲۴ رله IPv4 کلودفلر WARP...")
+                await _rep(45, "در حال اسکن سریع ۲۴ رله IPv4 کلودفلر WARP...")
                 v4_res = await asyncio.gather(*(_test_pair(h, p, 4) for h, p in generate_warp_v4_candidates(24)))
                 v4_ok = sorted([x for x in v4_res if x], key=lambda x: x["latency_ms"])[:20]
                 if v4_ok:
                     self.store.data["warp_v4_pool"] = v4_ok
 
-                await _rep(75, "در حال اسکن رله‌های IPv6 کلودفلر WARP...")
-                v6_res = await asyncio.gather(*(_test_pair(*split_endpoint(ep), 6) for ep in OFFICIAL_WARP_IPV6_ENDPOINTS))
-                v6_ok = sorted([x for x in v6_res if x], key=lambda x: x["latency_ms"])[:10]
-                if v6_ok:
-                    self.store.data["warp_v6_pool"] = v6_ok
+                if has_v6:
+                    await _rep(78, "در حال اسکن رله‌های IPv6 کلودفلر WARP...")
+                    v6_res = await asyncio.gather(*(_test_pair(*split_endpoint(ep), 6) for ep in OFFICIAL_WARP_IPV6_ENDPOINTS))
+                    v6_ok = sorted([x for x in v6_res if x], key=lambda x: x["latency_ms"])[:10]
+                    if v6_ok:
+                        self.store.data["warp_v6_pool"] = v6_ok
+                else:
+                    self.store.data["warp_v6_pool"] = [
+                        {"endpoint": ep, "ip_version": 6, "latency_ms": None, "tested_at": now.isoformat()}
+                        for ep in OFFICIAL_WARP_IPV6_ENDPOINTS
+                    ]
 
                 self.last_scan_at = now.isoformat()
+                self.live_stats["elapsed_sec"] = round(time.time() - self.scan_started_ts, 1)
                 self.store.save()
                 await _rep(100, "✅ اسکن اندپوینت‌های WARP تکمیل شد!")
                 return {
@@ -198,6 +235,37 @@ class BackgroundScannerEngine:
             finally:
                 self.is_scanning = False
                 self.current_stage = "idle"
+
+    async def _auto_mount_configs_to_all_panels(self) -> int:
+        """
+        Automatically mounts the newly scanned top IPv4 + IPv6 clean IPs and pre-builds fresh 6+2 configs
+        directly onto EVERY active user panel so users immediately get peak speed with 0 wait!
+        """
+        panels = self.store.data.get("panels", {})
+        if not panels:
+            return 0
+        ech_b64 = await fetch_live_cloudflare_ech_b64()
+        best_px = self.get_best_proxy_ip()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        mounted = 0
+        for panel in panels.values():
+            op = panel.get("operator", "mci")
+            top_v4 = self.get_best_operator_ips(op, 4)
+            top_v6 = self.get_best_operator_ipv6(op, 2)
+            if not top_v4:
+                continue
+            panel["clean_ip"] = top_v4[0]["ip"]
+            panel["clean_ips_top4"] = [x["ip"] for x in top_v4]
+            panel["clean_ipv6"] = top_v6[0]["ip"] if top_v6 else ""
+            panel["last_auto_ip_at"] = now_iso
+            eff_px, _ = CloudflarePanelService.resolve_panel_proxy_ip(panel, best_px)
+            use_ech = "" if CloudflarePanelService.is_custom_domain(panel.get("host", "")) else ech_b64
+            panel["cached_configs"] = CloudflarePanelService.build_six_ech_configs(
+                panel, top_v4, operator=op, ech_b64=use_ech,
+                effective_proxy_ip=eff_px, ipv6_list=top_v6,
+            )
+            mounted += 1
+        return mounted
 
     async def run_full_cycle(
         self,
@@ -209,6 +277,8 @@ class BackgroundScannerEngine:
 
         async def _report(pct: int, msg: str) -> None:
             self.progress_pct = pct
+            self.stage_label = msg
+            self.live_stats["elapsed_sec"] = round(time.time() - self.scan_started_ts, 1)
             if on_progress:
                 try:
                     await on_progress(pct, msg)
@@ -217,75 +287,134 @@ class BackgroundScannerEngine:
 
         async with self._scan_lock:
             self.is_scanning = True
-            timeout_sec = float(self.store.data["settings"].get("scan_timeout_sec", 2.6))
+            self.scan_started_ts = time.time()
+            self.live_stats = {
+                "probed": 0, "found_v4": 0, "found_v6": 0,
+                "best_ping_ms": 0, "peak_dl_mbps": 0, "peak_ul_mbps": 0,
+                "panels_mounted": 0, "elapsed_sec": 0,
+                "steps": {
+                    "github": "active", "mci": "pending", "mtn": "pending",
+                    "mkh": "pending", "warp": "pending", "mount": "pending",
+                },
+            }
             try:
+                self.current_stage = "github_sync"
+                await _report(8, "دریافت رنج‌های زنده IPv4 و IPv6 کلودفلر از گیت‌هاب...")
+                (gh_v4, gh_v6), has_v6 = await asyncio.gather(
+                    fetch_github_cidr_ranges(),
+                    check_vps_ipv6_capable(),
+                )
+                self.live_stats["steps"]["github"] = "done"
+
                 manual = self.store.data.get("manual_operator_ips", {})
-                sem = asyncio.Semaphore(18)
-
-                async def _probe(ip: str, source: str):
-                    async with sem:
-                        res = await verify_cloudflare_edge_ip(ip, 443, timeout_sec=timeout_sec)
-                        if res:
-                            res["source"] = source
-                        return res
-
                 op_steps = [
-                    ("mci", "🔵 همراه اول", 15, 35),
-                    ("mtn", "🟡 ایرانسل", 40, 58),
-                    ("mkh", "🟢 مخابرات", 62, 78),
+                    ("mci", "🔵 همراه اول", 18, 38),
+                    ("mtn", "🟡 ایرانسل", 42, 60),
+                    ("mkh", "🟢 مخابرات", 64, 78),
                 ]
+
+                best_ping = 9999.0
+                peak_dl = 0.0
+                peak_ul = 0.0
+
                 for op, op_fa, p_start, p_end in op_steps:
                     self.current_stage = f"scan_{op}"
-                    await _report(p_start, f"در حال دریافت و تست IPهای تمیز {op_fa}...")
-                    cand_map: dict[str, str] = {}
+                    self.live_stats["steps"][op] = "active"
+                    await _report(p_start, f"اسکن قیف سه‌مرحله‌ای IPv4 + IPv6 برای {op_fa}...")
+
+                    cand_v4: dict[str, str] = {}
+                    cand_v6: dict[str, str] = {}
                     for mip in manual.get(op, []):
                         if not is_restricted_1034_ip(mip):
-                            cand_map[mip.strip()] = "admin_manual"
-                    dns_domains = OPERATOR_DNS_SOURCES.get(op, [])
-                    resolved = await asyncio.gather(*(resolve_doh_records(d, "A") for d in dns_domains))
-                    for dom, ips in zip(dns_domains, resolved):
-                        for ip in ips:
-                            cand_map.setdefault(ip, dom)
-                    for cip in sample_operator_cidr_ips(op, 8):
-                        cand_map.setdefault(cip, "cidr_scan")
-                    for fb in FALLBACK_EDGE_IPS.get(op, []):
-                        cand_map.setdefault(fb, "cf_edge_clean")
+                            if ":" in mip:
+                                cand_v6[mip.strip()] = "admin_manual"
+                            else:
+                                cand_v4[mip.strip()] = "admin_manual"
 
-                    probed = await asyncio.gather(*(_probe(ip, src) for ip, src in cand_map.items()))
-                    valid = [p for p in probed if p is not None]
-                    valid.sort(
-                        key=lambda x: (
-                            2 if x["source"] == "admin_manual" else (1 if "ircf" in x["source"] or "vfarid" in x["source"] else 0),
-                            x["score"],
-                            -(x["latency_ms"] or 9999),
-                        ),
-                        reverse=True,
+                    t1 = IRAN_TIER1_DNS.get(op, [])
+                    t2 = IRAN_TIER2_DNS.get(op, [])
+                    all_dom = t1 + t2
+                    res_v4, res_v6, live_feeds = await asyncio.gather(
+                        asyncio.gather(*(resolve_doh_records(d, "A") for d in all_dom)),
+                        asyncio.gather(*(resolve_doh_records(d, "AAAA") for d in all_dom[:5])),
+                        fetch_live_https_ip_feeds(op),
                     )
-                    if valid:
-                        self.store.data["operator_pools"][op] = valid[:25]
-                    await _report(p_end, f"تست {op_fa} تکمیل شد ({len(valid)} IP سالم)")
+                    for dom, ips in zip(all_dom, res_v4):
+                        for ip in ips:
+                            cand_v4.setdefault(ip, dom)
+                    for dom, ips6 in zip(all_dom[:5], res_v6):
+                        for ip6 in ips6:
+                            cand_v6.setdefault(ip6, dom)
+                    for ip, src in live_feeds:
+                        cand_v4.setdefault(ip, src)
 
-                if self.store.data["settings"].get("auto_apply_ip", True):
-                    for panel in self.store.data.get("panels", {}).values():
-                        if panel.get("auto_ip", True):
-                            best = self.get_best_operator_ips(panel.get("operator", "mci"), 1)
-                            if best:
-                                panel["clean_ip"] = best[0]["ip"]
+                    # Sample 72 diverse /24 IPv4 + 24 IPv6 from Iran operator & GitHub ranges!
+                    for r_ip, r_src, ver in sample_operator_range_ips(op, count_v4=72, count_v6=24, extra_v4_cidrs=gh_v4, extra_v6_cidrs=gh_v6):
+                        if ver == 4:
+                            cand_v4.setdefault(r_ip, r_src)
+                        else:
+                            cand_v6.setdefault(r_ip, r_src)
 
-                self.current_stage = "warp_udp"
-                await _report(85, "در حال اسکن رله‌های WARP (IPv4 + IPv6)...")
+                    for sp in SILENCE_PROVEN_IPS:
+                        cand_v4.setdefault(sp, "autovless_proven")
+                    for fb in FALLBACK_EDGE_IPS.get(op, []):
+                        cand_v4.setdefault(fb, "cf_edge_clean")
+
+                    valid_v4, probed_v4 = await run_turbo_funnel_scan(cand_v4, max_trace=24, max_speed=8)
+                    self.live_stats["probed"] += probed_v4
+                    if valid_v4:
+                        self.store.data["operator_pools"][op] = valid_v4
+                        self.live_stats["found_v4"] += len(valid_v4)
+                        for x in valid_v4:
+                            if x.get("latency_ms") and x["latency_ms"] < best_ping:
+                                best_ping = x["latency_ms"]
+                            if x.get("speed_mbps", 0) > peak_dl:
+                                peak_dl = x["speed_mbps"]
+                            if x.get("upload_mbps", 0) > peak_ul:
+                                peak_ul = x["upload_mbps"]
+
+                    if has_v6 and cand_v6:
+                        valid_v6, probed_v6 = await run_turbo_funnel_scan(cand_v6, max_trace=12, max_speed=4)
+                        self.live_stats["probed"] += probed_v6
+                        if valid_v6:
+                            self.store.data["operator_v6_pools"][op] = valid_v6
+                            self.live_stats["found_v6"] += len(valid_v6)
+                    else:
+                        # VPS lacks IPv6 routing -> keep DoH AAAA + curated IPv6 clean pool for Iran IPv6 users!
+                        v6_items = [
+                            {"ip": ip6, "port": 443, "ip_version": 6, "latency_ms": None, "colo": "CF", "source": src, "score": 65.0}
+                            for ip6, src in list(cand_v6.items())[:8]
+                        ]
+                        if not v6_items:
+                            v6_items = [
+                                {"ip": ip6, "port": 443, "ip_version": 6, "latency_ms": None, "colo": "CF", "source": "cf_v6", "score": 60.0}
+                                for ip6 in FALLBACK_EDGE_IPV6.get(op, [])
+                            ]
+                        self.store.data["operator_v6_pools"][op] = v6_items
+                        self.live_stats["found_v6"] += len(v6_items)
+
+                    self.live_stats["best_ping_ms"] = round(best_ping, 1) if best_ping < 9999 else 0
+                    self.live_stats["peak_dl_mbps"] = round(peak_dl, 1)
+                    self.live_stats["peak_ul_mbps"] = round(peak_ul, 1)
+                    self.live_stats["steps"][op] = "done"
+                    await _report(p_end, f"{op_fa} تکمیل شد ({len(valid_v4)} IPv4 سالم • اوج {round(peak_dl,1)} Mbps)")
+
+                # WARP + ProxyIP quick parallel sweep
+                self.current_stage = "warp_proxy"
+                self.live_stats["steps"]["warp"] = "active"
+                await _report(84, "اسکن رله‌های WARP (IPv4/IPv6) و ProxyIPهای اختیاری...")
                 probe_dev = await self._ensure_probe_device()
                 now = datetime.now(timezone.utc)
-                wsem = asyncio.Semaphore(12)
+                wsem = asyncio.Semaphore(16)
 
                 async def _test_pair(host: str, port: int, version: int):
                     async with wsem:
                         ok, rtt = await probe_real_warp_handshake(
                             host, port, probe_dev["private_key"], probe_dev["peer_public_key"],
-                            reserved=probe_dev["reserved"], timeout_sec=timeout_sec,
+                            reserved=probe_dev["reserved"], timeout_sec=1.5,
                         )
                         if not ok or rtt is None:
-                            ok, rtt = await _fallback_tcp_rtt(host, timeout_sec=timeout_sec)
+                            ok, rtt = await _fallback_tcp_rtt(host, timeout_sec=1.5)
                         if not ok or rtt is None:
                             return None
                         return {
@@ -293,32 +422,49 @@ class BackgroundScannerEngine:
                             "ip_version": version, "latency_ms": rtt, "tested_at": now.isoformat(),
                         }
 
-                v4_res, v6_res = await asyncio.gather(
-                    asyncio.gather(*(_test_pair(h, p, 4) for h, p in generate_warp_v4_candidates(24))),
-                    asyncio.gather(*(_test_pair(*split_endpoint(ep), 6) for ep in OFFICIAL_WARP_IPV6_ENDPOINTS)),
-                )
-                v4_ok = sorted([x for x in v4_res if x], key=lambda x: x["latency_ms"])[:20]
-                v6_ok = sorted([x for x in v6_res if x], key=lambda x: x["latency_ms"])[:10]
+                w_tasks = [asyncio.gather(*(_test_pair(h, p, 4) for h, p in generate_warp_v4_candidates(20)))]
+                w_tasks.append(asyncio.gather(*(probe_proxy_ip(p, timeout_sec=1.8) for p in CURATED_PROXY_IPS)))
+                if has_v6:
+                    w_tasks.append(asyncio.gather(*(_test_pair(*split_endpoint(ep), 6) for ep in OFFICIAL_WARP_IPV6_ENDPOINTS)))
+                w_out = await asyncio.gather(*w_tasks)
+                v4_ok = sorted([x for x in w_out[0] if x], key=lambda x: x["latency_ms"])[:18]
+                p_ok = sorted([x for x in w_out[1] if x], key=lambda x: x["latency_ms"])
                 if v4_ok:
                     self.store.data["warp_v4_pool"] = v4_ok
-                if v6_ok:
-                    self.store.data["warp_v6_pool"] = v6_ok
-
-                self.current_stage = "proxy_ips"
-                await _report(93, "در حال تست زنده لیست ProxyIPهای اختیاری...")
-                p_res = await asyncio.gather(*(probe_proxy_ip(p, timeout_sec=timeout_sec) for p in CURATED_PROXY_IPS))
-                p_ok = sorted([x for x in p_res if x], key=lambda x: x["latency_ms"])
                 if p_ok:
                     self.store.data["proxy_ip_pool"] = p_ok
+                if has_v6 and len(w_out) > 2:
+                    v6_ok = sorted([x for x in w_out[2] if x], key=lambda x: x["latency_ms"])[:10]
+                    if v6_ok:
+                        self.store.data["warp_v6_pool"] = v6_ok
+                elif not self.store.data.get("warp_v6_pool"):
+                    self.store.data["warp_v6_pool"] = [
+                        {"endpoint": ep, "ip_version": 6, "latency_ms": None, "tested_at": now.isoformat()}
+                        for ep in OFFICIAL_WARP_IPV6_ENDPOINTS
+                    ]
+                self.live_stats["steps"]["warp"] = "done"
+
+                # Auto-mount fresh scanned IPs & configs directly onto ALL user panels!
+                self.current_stage = "auto_mount"
+                self.live_stats["steps"]["mount"] = "active"
+                await _report(94, "سوار کردن خودکار کانفیگ‌ها و بهترین IPها روی پنل کاربران...")
+                mounted = await self._auto_mount_configs_to_all_panels()
+                self.live_stats["panels_mounted"] = mounted
+                self.live_stats["steps"]["mount"] = "done"
+
                 self.last_scan_at = now.isoformat()
+                self.live_stats["elapsed_sec"] = round(time.time() - self.scan_started_ts, 1)
                 self.store.save()
-                await _report(100, "✅ اسکن کامل انجام شد و برترین IPها روی پنل کاربران سوار شد!")
+                await _report(100, f"✅ اسکن در {self.live_stats['elapsed_sec']} ثانیه کامل شد و روی {mounted} پنل کاربر سوار شد!")
                 return {
                     "mci": len(self.store.data["operator_pools"].get("mci", [])),
                     "mtn": len(self.store.data["operator_pools"].get("mtn", [])),
                     "mkh": len(self.store.data["operator_pools"].get("mkh", [])),
+                    "v6_total": self.live_stats["found_v6"],
                     "warp_v4": len(self.store.data.get("warp_v4_pool", [])),
                     "warp_v6": len(self.store.data.get("warp_v6_pool", [])),
+                    "panels_mounted": mounted,
+                    "elapsed_sec": self.live_stats["elapsed_sec"],
                 }
             finally:
                 self.is_scanning = False
@@ -327,11 +473,17 @@ class BackgroundScannerEngine:
     def get_best_operator_ips(self, op: str = "mci", count: int = 8) -> list[dict[str, Any]]:
         raw = [x for x in self.store.data.get("operator_pools", {}).get(op, []) if not is_restricted_1034_ip(x.get("ip", ""))]
         if not raw:
-            raw = [{"ip": ip, "latency_ms": None, "colo": "CF"} for ip in FALLBACK_EDGE_IPS.get(op, ["104.16.132.229"])]
+            raw = [{"ip": ip, "ip_version": 4, "latency_ms": None, "colo": "CF"} for ip in FALLBACK_EDGE_IPS.get(op, ["104.16.132.229"])]
         items = list(raw)[:count]
         for it in items:
             it["operator"] = op
         return items
+
+    def get_best_operator_ipv6(self, op: str = "mci", count: int = 4) -> list[dict[str, Any]]:
+        raw = list(self.store.data.get("operator_v6_pools", {}).get(op, []))
+        if not raw:
+            raw = [{"ip": ip6, "ip_version": 6, "latency_ms": None, "colo": "CF"} for ip6 in FALLBACK_EDGE_IPV6.get(op, [])]
+        return raw[:count]
 
     def get_best_warp_endpoints(self) -> tuple[str, str, float | None]:
         v4 = self.store.data.get("warp_v4_pool", [])

@@ -16,7 +16,8 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 from app.bot.bg_engine import BackgroundScannerEngine
-from app.bot.cf_manager import CloudflarePanelService, _new_neutral_name, fetch_live_cloudflare_ech_b64
+from app.bot.cf_manager import CloudflarePanelService, _new_neutral_name
+from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
 from app.bot.i18n import op_label, tr
 from app.bot.operator_scanner import OPERATOR_LABELS, is_restricted_1034_ip
 from app.bot.store import PersistentHubStore
@@ -31,7 +32,7 @@ from app.bot.ui import (
 from app.bot.warp_builder import build_warp_bundle, register_real_warp_device
 from app.bot.webapp import start_mini_app_server
 from app.bot.worker_template import CURRENT_WORKER_VERSION
-from app.bot.ws_tester import check_ip_routes_worker, test_worker_tunnel_e2e
+from app.bot.ws_tester import check_http_port80_routes_worker, check_ip_routes_worker, test_worker_tunnel_e2e, test_worker_xhttp_e2e
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.services.monitoring import collect_system_health
@@ -49,6 +50,7 @@ _webapp_runner = None
 class Flow(StatesGroup):
     waiting_cf_token = State()
     waiting_panel_proxyip = State()
+    waiting_custom_domain = State()
     waiting_support_msg = State()
     adm_import_op_ips = State()
     adm_user_search = State()
@@ -304,7 +306,7 @@ async def handle_cf_token(message: Message, state: FSMContext) -> None:
     store.data["panels"][str(uid)] = {
         "engine": dep.engine, "uuid": panel_uuid, "trojan_password": trojan_pass,
         "project_name": dep.project_name, "host": dep.worker_host, "sni": dep.worker_host,
-        "fallback_host": dep.fallback_host, "operator": op, "clean_ip": pair[0]["ip"],
+        "fallback_host": dep.fallback_host, "http_host": dep.http_host or "", "operator": op, "clean_ip": pair[0]["ip"],
         "proxy_ip_enabled": False, "proxy_ip_mode": "off", "proxy_ip": "",
         "auto_ip": True, "worker_version": CURRENT_WORKER_VERSION, "last_health_ok": is_healthy,
         "sub_token": old.get("sub_token") or secrets.token_urlsafe(12),
@@ -379,6 +381,9 @@ def _render_personal_panel(uid: int) -> tuple[str, object]:
         ],
         [
             btn(tr(lang, "btn_proxy_menu", st=px_st), callback_data="cf:proxy_menu", style="primary"),
+            btn(tr(lang, "btn_custom_dom"), callback_data="cf:domain_menu", style="success"),
+        ],
+        [
             btn(tr(lang, "btn_disconnect"), callback_data="cf:disconnect", style="danger"),
         ],
         [btn(tr(lang, "btn_home"), callback_data="m:home", style="primary")],
@@ -477,68 +482,120 @@ async def cb_cf_up_to_date(cb: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("cf:getop:"))
 async def cb_cf_get_by_op(cb: CallbackQuery) -> None:
-    op = cb.data.split(":")[2]
+    parts = cb.data.split(":")
+    op = parts[2]
+    proto_tab = parts[3] if len(parts) > 3 else "menu"
     uid = cb.from_user.id
     lang = store.get_lang(uid)
     panel = store.data["panels"].get(str(uid))
     if not panel or not cb.message:
         await _safe_answer(cb)
         return
-    await _safe_answer(cb, "⏳...")
 
     if not panel.get("trojan_password"):
         panel["trojan_password"] = secrets.token_urlsafe(12)
     if not panel.get("sub_token"):
         panel["sub_token"] = secrets.token_urlsafe(12)
 
-    pool = bg_engine.get_best_operator_ips(op, 8)
+    op_lbl = op_label(op, lang)
+    wurl = (store.data["settings"].get("webapp_url") or "https://app.prostoreshop.site").rstrip("/")
+    sub_base = f"{wurl}/sub/{uid}?op={op}&amp;t={panel['sub_token']}"
+
+    if proto_tab == "menu":
+        await _safe_answer(cb)
+        panel["operator"] = op
+        store.save()
+        txt = (
+            f"🎛️ <b>پروتکل‌های AutoVless V3.6 — {op_lbl}</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"🔷 <b>VLESS (۸ کانفیگ چندپورتی):</b> ۴ TLS (۴۴۳، ۲۰۵۳، ۲۰۸۳، ۸۴۴۳) + ۴ HTTP (۸۰، ۸۰۸۰، ۸۸۸۰، ۲۰۸۲)\n"
+            f"🔐 <b>Trojan (۸ کانفیگ چندپورتی):</b> ۴ TLS (۴۴۳، ۲۰۸۷، ۲۰۹۶، ۸۴۴۳) + ۴ HTTP (۸۰، ۸۰۸۰، ۲۰۵۲، ۲۰۸۶)\n"
+            f"⚡ <b>XHTTP (Packet-Up):</b> ۴ کانفیگ VLESS و Trojan روی HTTP/2\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"🔗 <b>لینک ساب یکپارچه (همه ۲۰ کانفیگ):</b>\n<code>{sub_base}&amp;proto=all</code>\n\n"
+            f"👇 پروتکل دلخواه را با ۱ کلیک انتخاب کنید:"
+        )
+        await _edit(
+            cb, txt,
+            kb([
+                [btn("🔷 VLESS (۴ TLS + ۴ HTTP)", callback_data=f"cf:getop:{op}:vless", style="success")],
+                [btn("🔐 Trojan (۴ TLS + ۴ HTTP)", callback_data=f"cf:getop:{op}:trojan", style="success")],
+                [btn("⚡ XHTTP (Packet-Up)", callback_data=f"cf:getop:{op}:xhttp", style="primary"),
+                 btn("✈️ پروکسی تلگرام", callback_data="m:mtproto", style="primary")],
+                [btn("🔙 پنل من", callback_data="m:mypanel", style="danger")],
+            ]),
+        )
+        return
+
+    await _safe_answer(cb, "⏳...")
+    pool = bg_engine.get_best_operator_ips(op, 12)
     offset = int(panel.get(f"rot_{op}", 0)) % max(1, len(pool))
     rotated = pool[offset:] + pool[:offset]
-    panel[f"rot_{op}"] = offset + 2
+    panel[f"rot_{op}"] = offset + 4
 
-    verified_ips = await cf_service.pick_best_verified_worker_ips(panel["host"], rotated, operator=op, count=3)
+    verified_ips = await cf_service.pick_best_verified_worker_ips(panel["host"], rotated, operator=op, count=4)
     panel["operator"] = op
     panel["clean_ip"] = verified_ips[0]["ip"]
     store.save()
     store.increment_stat(uid, "configs_generated")
 
     eff_px, px_mode = cf_service.resolve_panel_proxy_ip(panel, bg_engine.get_best_proxy_ip())
-    ech_b64 = await fetch_live_cloudflare_ech_b64()
-    (ok_v2, _, _), (ok_t2, _, _) = await asyncio.gather(
-        check_ip_routes_worker(panel["host"], verified_ips[1]["ip"], 2083, timeout_sec=2.5),
-        check_ip_routes_worker(panel["host"], verified_ips[1]["ip"], 8443, timeout_sec=2.5),
-    )
-    c6 = cf_service.build_six_ech_configs(
-        panel, verified_ips, operator=op, ech_b64=ech_b64,
-        alt_port_vless=(2083 if ok_v2 else 443), alt_port_trojan=(8443 if ok_t2 else 443),
-        effective_proxy_ip=eff_px,
-    )
-    op_lbl = op_label(op, lang)
-    px_desc = tr(lang, "st_off") if not eff_px else f"{eff_px} ({px_mode})"
-    wurl = (store.data["settings"].get("webapp_url") or "https://app.prostoreshop.site").rstrip("/")
-    sub_line = f"\n{tr(lang, 'cfg_sub_title')}\n<code>{wurl}/sub/{uid}?op={op}&amp;t={panel['sub_token']}</code>\n" if wurl.startswith("https://") else ""
+    suite = cf_service.build_v36_protocol_suite(panel, verified_ips, operator=op, effective_proxy_ip=eff_px)
 
-    msg = (
-        f"{tr(lang, 'cfg_title', op=op_lbl)}\n"
-        f"{tr(lang, 'cfg_proxy_line', mode=html.escape(px_desc))}\n"
+    nav_kb = kb([
+        [btn(tr(lang, "btn_rotate_ips", op=op_lbl), callback_data=f"cf:getop:{op}:{proto_tab}", style="success")],
+        [btn("🔷 VLESS", callback_data=f"cf:getop:{op}:vless", style="primary"),
+         btn("🔐 Trojan", callback_data=f"cf:getop:{op}:trojan", style="primary"),
+         btn("⚡ XHTTP", callback_data=f"cf:getop:{op}:xhttp", style="primary")],
+        [btn(tr(lang, "btn_my_panel"), callback_data="m:mypanel", style="danger")],
+    ])
+
+    if proto_tab == "xhttp":
+        blocks = "\n\n".join(
+            f"⚡ <b>{html.escape(it['title'])} ({html.escape(it['badge'])})</b>\n<blockquote><code>{html.escape(it['uri'])}</code></blockquote>"
+            for it in suite["xhttp"]
+        )
+        msg = (
+            f"⚡ <b>۴ کانفیگ XHTTP (Packet-Up) — {op_lbl}</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"{blocks}\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"🔗 <b>ساب اختصاصی XHTTP:</b>\n<code>{sub_base}&amp;proto=xhttp</code>"
+        )
+        await _edit(cb, msg, nav_kb)
+        return
+
+    is_tr = proto_tab == "trojan"
+    tls_list = suite["trojan_tls"] if is_tr else suite["vless_tls"]
+    http_list = suite["trojan_http"] if is_tr else suite["vless_http"]
+    p_name = "Trojan" if is_tr else "VLESS"
+    ic = "🔐" if is_tr else "🔷"
+
+    b_tls = "\n\n".join(
+        f"{ic} <b>{html.escape(it['title'])} ({html.escape(it['badge'])})</b>\n<blockquote><code>{html.escape(it['uri'])}</code></blockquote>"
+        for it in tls_list
+    )
+    b_http = "\n\n".join(
+        f"🔓 <b>{html.escape(it['title'])} ({html.escape(it['badge'])})</b>\n<blockquote><code>{html.escape(it['uri'])}</code></blockquote>"
+        for it in http_list
+    )
+
+    msg_tls = (
+        f"{ic} <b>۴ کانفیگ {p_name} TLS چندپورتی — {op_lbl}</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"🔷 <b>VLESS #1 (Turbo-TLS)</b>\n<blockquote><code>{html.escape(c6['vless_1'])}</code></blockquote>\n\n"
-        f"🔷 <b>VLESS #2 (Fast-Alt)</b>\n<blockquote><code>{html.escape(c6['vless_2'])}</code></blockquote>\n\n"
-        f"🔷 <b>VLESS #3 (ECH-Shield)</b>\n<blockquote><code>{html.escape(c6['vless_3'])}</code></blockquote>\n\n"
-        f"🔐 <b>Trojan #1 (Turbo-TLS)</b>\n<blockquote><code>{html.escape(c6['trojan_1'])}</code></blockquote>\n\n"
-        f"🔐 <b>Trojan #2 (Fast-Alt)</b>\n<blockquote><code>{html.escape(c6['trojan_2'])}</code></blockquote>\n\n"
-        f"🔐 <b>Trojan #3 (ECH-Shield)</b>\n<blockquote><code>{html.escape(c6['trojan_3'])}</code></blockquote>\n"
-        f"━━━━━━━━━━━━━━━━━━━━{sub_line}"
-        f"{tr(lang, 'cfg_note')}"
+        f"{b_tls}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🔗 <b>ساب اختصاصی {p_name} (هر ۸ کانفیگ):</b>\n<code>{sub_base}&amp;proto={proto_tab}</code>"
     )
-    await _edit(
-        cb, msg,
-        kb([
-            [btn(tr(lang, "btn_rotate_ips", op=op_lbl), callback_data=f"cf:getop:{op}", style="success")],
-            [btn(tr(lang, "btn_proxy_menu", st=tr(lang, "st_on") if eff_px else tr(lang, "st_off")), callback_data="cf:proxy_menu", style="primary")],
-            [btn(tr(lang, "btn_my_panel"), callback_data="m:mypanel", style="primary")],
-        ]),
+    msg_http = (
+        f"🔓 <b>۴ کانفیگ {p_name} HTTP چندپورتی (بدون TLS) — {op_lbl}</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"{b_http}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🔗 <b>ساب یکپارچه (همه پروتکل‌ها):</b>\n<code>{sub_base}&amp;proto=all</code>"
     )
+    await _edit(cb, msg_tls, kb([[btn("🔄 تعویض ۴ IP جدید", callback_data=f"cf:getop:{op}:{proto_tab}", style="success")]]))
+    await cb.message.answer(msg_http, parse_mode="HTML", disable_web_page_preview=True, reply_markup=nav_kb)
 
 
 @router.callback_query(F.data == "cf:e2e_test")
@@ -562,8 +619,8 @@ async def cb_cf_e2e_test(cb: CallbackQuery) -> None:
 
     (h_ok, h_ms, h_msg), (v_ok, v_ms, v_msg), (t_ok, t_ms, t_msg) = await asyncio.gather(
         check_ip_routes_worker(panel["host"], panel["clean_ip"], 443),
-        test_worker_tunnel_e2e(panel["host"], None, "vless", panel["uuid"], target_host="www.gstatic.com"),
-        test_worker_tunnel_e2e(panel["host"], None, "trojan", panel["trojan_password"], target_host="www.gstatic.com"),
+        test_worker_tunnel_e2e(panel["host"], panel["clean_ip"], "vless", panel["uuid"], target_host="www.gstatic.com", ws_path="/?ed=2048", use_early_data=True),
+        test_worker_tunnel_e2e(panel["host"], panel["clean_ip"], "trojan", panel["trojan_password"], target_host="www.gstatic.com", ws_path="/?ed=2048", use_early_data=True),
     )
     all_good = bool(h_ok and v_ok and t_ok)
     panel["last_health_ok"] = all_good
@@ -604,7 +661,7 @@ async def cb_cf_redeploy(cb: CallbackQuery) -> None:
 
     _redeploy_locks.add(uid)
     try:
-        await _safe_answer(cb, "🔄 Updating to V24...")
+        await _safe_answer(cb, "🔄 Updating to V3.6...")
         await _edit(cb, tr(lang, "deploying"), kb([[btn("⏳...", callback_data="cf:noop", style="primary")]]))
         try:
             token = store.decrypt_secret(cf["encrypted_token"])
@@ -627,6 +684,7 @@ async def cb_cf_redeploy(cb: CallbackQuery) -> None:
             panel["host"] = dep.worker_host
             panel["sni"] = dep.worker_host
             panel["fallback_host"] = dep.fallback_host
+            if dep.http_host: panel["http_host"] = dep.http_host
             panel["clean_ip"] = pair[0]["ip"]
             panel["worker_version"] = CURRENT_WORKER_VERSION
             panel["last_health_ok"] = bool(dep.health_ok and (dep.vless_verified or dep.trojan_verified))
@@ -669,6 +727,94 @@ async def handle_panel_proxyip(message: Message, state: FSMContext) -> None:
     await message.answer(f"{tr(lang, 'proxy_saved_val', val=html.escape(pip))}\n\n{t}", parse_mode="HTML", reply_markup=m)
 
 
+@router.callback_query(F.data == "cf:domain_menu")
+async def cb_cf_domain_menu(cb: CallbackQuery, state: FSMContext) -> None:
+    uid = cb.from_user.id
+    lang = store.get_lang(uid)
+    cf = store.data["cf_accounts"].get(str(uid))
+    panel = store.data["panels"].get(str(uid))
+    if not cf or not panel:
+        await _safe_answer(cb)
+        return
+    await _safe_answer(cb, "🔍...")
+    await state.set_state(Flow.waiting_custom_domain)
+    zones = []
+    try:
+        token = store.decrypt_secret(cf["encrypted_token"])
+        zones = await cf_service.list_account_zones(token, cf["account_id"])
+    except Exception:
+        pass
+    rows = []
+    for z in zones[:6]:
+        sug = f"edge.{z['name']}"
+        rows.append([btn(f"🌐 {sug}", callback_data=f"cf:binddom:{sug}", style="success")])
+    if cf_service.is_custom_domain(panel.get("host", "")):
+        rows.append([btn(tr(lang, "dom_revert"), callback_data="cf:binddom:__revert__", style="primary")])
+    rows.append([btn(tr(lang, "btn_back"), callback_data="m:mypanel", style="danger")])
+    body = tr(lang, "dom_desc") if zones else tr(lang, "dom_none")
+    await _edit(cb, f"{tr(lang, 'dom_title')}\n━━━━━━━━━━━━━━━━━━━━\n{body}", kb(rows))
+
+
+@router.callback_query(F.data.startswith("cf:binddom:"))
+async def cb_cf_binddom_btn(cb: CallbackQuery, state: FSMContext) -> None:
+    uid = cb.from_user.id
+    lang = store.get_lang(uid)
+    dom = cb.data.split(":", 2)[2]
+    cf = store.data["cf_accounts"].get(str(uid))
+    panel = store.data["panels"].get(str(uid))
+    if not cf or not panel:
+        await _safe_answer(cb)
+        return
+    await state.clear()
+    if dom == "__revert__":
+        fb = panel.get("fallback_host") or f"{panel.get('project_name', '')}.pages.dev"
+        panel["host"] = fb
+        panel["sni"] = fb
+        panel["custom_domain"] = ""
+        store.save()
+        await _safe_answer(cb, "✅", show_alert=True)
+        t, m = _render_personal_panel(uid)
+        await _edit(cb, t, m)
+        return
+    await _safe_answer(cb, "⏳...")
+    token = store.decrypt_secret(cf["encrypted_token"])
+    pages_host = panel.get("fallback_host") or f"{panel.get('project_name', '')}.pages.dev"
+    ok, res = await cf_service.bind_custom_domain(token, cf["account_id"], panel["project_name"], pages_host, dom)
+    if not ok:
+        await _edit(cb, f"❌ {html.escape(res)}", back_home_kb("m:mypanel", lang))
+        return
+    panel["host"] = res
+    panel["sni"] = res
+    panel["custom_domain"] = res
+    store.save()
+    t, m = _render_personal_panel(uid)
+    await _edit(cb, f"{tr(lang, 'dom_ok', dom=html.escape(res))}\n\n{t}", m)
+
+
+@router.message(Flow.waiting_custom_domain)
+async def handle_custom_domain_msg(message: Message, state: FSMContext) -> None:
+    uid = message.from_user.id
+    lang = store.get_lang(uid)
+    dom = (message.text or "").strip().lower()
+    cf = store.data["cf_accounts"].get(str(uid))
+    panel = store.data["panels"].get(str(uid))
+    await state.clear()
+    if not cf or not panel:
+        return
+    token = store.decrypt_secret(cf["encrypted_token"])
+    pages_host = panel.get("fallback_host") or f"{panel.get('project_name', '')}.pages.dev"
+    ok, res = await cf_service.bind_custom_domain(token, cf["account_id"], panel["project_name"], pages_host, dom)
+    if not ok:
+        await message.answer(f"❌ {html.escape(res)}", parse_mode="HTML", reply_markup=back_home_kb("m:mypanel", lang))
+        return
+    panel["host"] = res
+    panel["sni"] = res
+    panel["custom_domain"] = res
+    store.save()
+    t, m = _render_personal_panel(uid)
+    await message.answer(f"{tr(lang, 'dom_ok', dom=html.escape(res))}\n\n{t}", parse_mode="HTML", reply_markup=m)
+
+
 @router.callback_query(F.data == "cf:disconnect")
 async def cb_cf_disconnect(cb: CallbackQuery) -> None:
     uid = cb.from_user.id
@@ -678,6 +824,37 @@ async def cb_cf_disconnect(cb: CallbackQuery) -> None:
     store.save()
     await _safe_answer(cb, tr(lang, "disconnect_ok"), show_alert=True)
     await _edit(cb, _home_text(uid), main_menu_kb(_is_admin(uid), False, lang, store.data["settings"].get("webapp_url", "")))
+
+
+
+# ==================== 2.5. TELEGRAM MTPROTO PROXIES (AutoVless) ====================
+@router.callback_query(F.data.in_({"m:mtproto", "m:mtproto:refresh"}))
+async def cb_mtproto_proxies(cb: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    uid = cb.from_user.id
+    lang = store.get_lang(uid)
+    force = cb.data.endswith(":refresh")
+    await _safe_answer(cb, "🔍 در حال تست زنده پروکسی‌ها..." if force else "⏳...")
+    if force:
+        await _edit(cb, "⏳ <b>در حال دریافت و تست پینگ زنده پروکسی‌های MTProto...</b>", kb([[btn("⏳...", callback_data="cf:noop", style="primary")]]))
+
+    proxies = await fetch_and_test_mtproto_proxies(force=force, limit=8)
+    lines = []
+    rows = []
+    for idx, p in enumerate(proxies, start=1):
+        ms_txt = f"🟢 {int(round(p['ms']))}ms" if p.get("ms") is not None else "⚡ Auto"
+        lines.append(f"{idx}. <code>{html.escape(p['server'])}:{p['port']}</code> — <b>{ms_txt}</b>")
+        rows.append([btn(f"✈️ اتصال پروکسی #{idx} ({ms_txt})", url=p["web"], style="success")])
+
+    rows.append([btn("🔄 تست و بروزرسانی زنده", callback_data="m:mtproto:refresh", style="primary")])
+    rows.append([btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")])
+    text = (
+        f"{tr(lang, 'mtproto_title')}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"{tr(lang, 'mtproto_desc')}\n\n"
+        + ("\n".join(lines) or "⚠️ پروکسی یافت نشد.")
+    )
+    await _edit(cb, text, kb(rows))
 
 
 # ==================== 3. WARP / WIREGUARD ====================
@@ -757,7 +934,7 @@ async def cb_warp_go(cb: CallbackQuery) -> None:
         return
 
     ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
-    b = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping, brand="CFHub")  # type: ignore[arg-type]
+    b = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping, brand="AutoVless")  # type: ignore[arg-type]
     store.increment_stat(uid, "warp_generated")
     try:
         await wait.delete()
@@ -941,10 +1118,14 @@ async def cb_adm_scan(cb: CallbackQuery) -> None:
         await _edit(cb, f"🔍 <b>اسکن زنده</b>\n<code>{_progress_bar(pct)}</code>\n{html.escape(stage_msg)}", kb([[btn(f"⏳ {pct}%", callback_data="cf:noop", style="primary")]]))
 
     res = await bg_engine.run_full_cycle(trigger="admin_live", on_progress=_on_prog)
+    st = bg_engine.get_scanner_telemetry()
     await _edit(
         cb,
-        f"✅ <b>اسکن کامل شد!</b>\n<code>{_progress_bar(100)}</code>\n"
-        f"🔵 {res.get('mci', 0)} | 🟡 {res.get('mtn', 0)} | 🟢 {res.get('mkh', 0)} | 🛡️ {res.get('warp_v4', 0)}+{res.get('warp_v6', 0)}",
+        f"✅ <b>اسکن توربو V3.6 کامل شد ({res.get('elapsed_sec', 0)}s)</b>\n"
+        f"<code>{_progress_bar(100)}</code>\n"
+        f"🔵 همراه اول: <b>{res.get('mci', 0)}</b> | 🟡 ایرانسل: <b>{res.get('mtn', 0)}</b> | 🟢 مخابرات: <b>{res.get('mkh', 0)}</b>\n"
+        f"🌐 IPv6: <b>{res.get('v6_total', 0)}</b> | ⚡ بهترین پینگ: <b>{st.get('best_ping_ms', 0)}ms</b> | 🚀 اوج سرعت: <b>{st.get('peak_dl_mbps', 0)}M</b>\n"
+        f"🎛️ خودکار روی <b>{res.get('panels_mounted', 0)}</b> پنل کاربر سوار شد!",
         kb([[btn("🔄 اسکن مجدد", callback_data="adm:scan_now", style="success")], [btn("🔙 پنل مدیریت", callback_data="adm:home", style="primary")]]),
     )
 
@@ -1357,7 +1538,7 @@ async def run_polling() -> None:
     try:
         while True:
             try:
-                logger.info("Starting Cloudflare Config Hub V24 Pro Bot (Always-Alive).")
+                logger.info("Starting AutoVless V3.6 Pro Bot (Always-Alive).")
                 await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types(), handle_signals=False)
                 backoff = 3
             except asyncio.CancelledError:

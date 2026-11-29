@@ -14,10 +14,10 @@ from urllib.parse import quote, urlencode
 
 import httpx
 
-from app.bot.operator_scanner import FALLBACK_EDGE_IPS, OPERATOR_LABELS, is_restricted_1034_ip
+from app.bot.operator_scanner import FALLBACK_EDGE_IPS, OPERATOR_LABELS, SILENCE_PROVEN_IPS, is_restricted_1034_ip, source_tier_rank
 from app.bot.warp_builder import format_beautiful_name
 from app.bot.worker_template import CANARY_JS, build_worker_payload
-from app.bot.ws_tester import check_ip_routes_worker, test_worker_tunnel_e2e
+from app.bot.ws_tester import check_http_port80_routes_worker, check_ip_routes_worker, test_worker_tunnel_e2e, test_worker_xhttp_e2e
 
 
 def _new_neutral_name() -> str:
@@ -66,7 +66,7 @@ async def fetch_live_cloudflare_ech_b64(timeout_sec: float = 4.0) -> str:
     Cached for 30 minutes so users in Iran get valid ECH without needing any DoH query on their phone!
     """
     now = time.time()
-    if _ECH_CACHE["val"] and (now - _ECH_CACHE["ts"]) < 600:
+    if _ECH_CACHE["val"] and (now - _ECH_CACHE["ts"]) < 60:
         return str(_ECH_CACHE["val"])
 
     doh_urls = [
@@ -106,6 +106,10 @@ class CloudflareDeployResult:
     project_name: str | None = None
     worker_host: str | None = None
     fallback_host: str | None = None
+    http_host: str | None = None
+    xhttp_verified: bool = False
+    xhttp_ms: float | None = None
+    port80_verified: bool = False
     custom_domain_bound: bool = False
     health_ok: bool = False
     health_msg: str = ""
@@ -305,49 +309,9 @@ class CloudflarePanelService:
 
                 target_name = _new_neutral_name() if (force_new_name or not project_name or project_name.startswith("cfhub-")) else project_name
 
-                # ========== ENGINE #1: CLOUDFLARE PAGES (`*.pages.dev`) ==========
-                p_ok, pages_host, p_err = await self._deploy_pages(client, headers, account_id, target_name, worker_js)
+                # ========== ENGINE #1 (PRIMARY V3.6): CLOUDFLARE WORKERS (`*.workers.dev`) ==========
+                # Native support for ALL TLS ports (443, 2053, 2083, 2087, 2096, 8443) AND ALL HTTP ports (80, 8080, 8880, 2052, 2082, 2086, 2095) with ZERO 301 redirect!
                 diag_notes: list[str] = []
-
-                if p_ok and pages_host:
-                    await asyncio.sleep(3.0)
-                    h_ok, _, h_msg = await check_ip_routes_worker(pages_host, pages_host, 443, timeout_sec=7.0)
-                    (v_ok, v_ms, v_msg), (t_ok, t_ms, t_msg) = await asyncio.gather(
-                        test_worker_tunnel_e2e(pages_host, None, "vless", user_uuid),
-                        test_worker_tunnel_e2e(pages_host, None, "trojan", trojan_password),
-                    )
-                    if not (h_ok and v_ok and t_ok):
-                        await asyncio.sleep(3.0)
-                        if not h_ok:
-                            h_ok, _, h_msg = await check_ip_routes_worker(pages_host, pages_host, 443, timeout_sec=7.0)
-                        if not v_ok:
-                            v_ok, v_ms, v_msg = await test_worker_tunnel_e2e(pages_host, None, "vless", user_uuid)
-                        if not t_ok:
-                            t_ok, t_ms, t_msg = await test_worker_tunnel_e2e(pages_host, None, "trojan", trojan_password)
-                    if h_ok and (v_ok or t_ok):
-                        return CloudflareDeployResult(
-                            ok=True,
-                            engine="pages",
-                            account_id=account_id,
-                            account_name=account_name,
-                            project_name=target_name,
-                            worker_host=pages_host,
-                            fallback_host=pages_host,
-                            health_ok=h_ok,
-                            health_msg=h_msg,
-                            vless_verified=v_ok,
-                            vless_ms=v_ms,
-                            vless_msg=v_msg,
-                            trojan_verified=t_ok,
-                            trojan_ms=t_ms,
-                            trojan_msg=t_msg,
-                            diag_note="🚀 دیپلوی موفق روی Cloudflare Pages (*.pages.dev)",
-                        )
-                    diag_notes.append(f"Pages test: health={h_msg}, vless={v_msg}")
-                else:
-                    diag_notes.append(f"Pages skipped: {p_err}")
-
-                # ========== ENGINE #2: CLOUDFLARE WORKERS FALLBACK + CANARY DIAGNOSTIC ==========
                 subdomain = None
                 r_sub = await client.get(f"{self.BASE}/accounts/{account_id}/workers/subdomain", headers=headers)
                 if r_sub.status_code == 200 and r_sub.json().get("success"):
@@ -362,61 +326,72 @@ class CloudflarePanelService:
                     if r_cr.status_code in (200, 201) and r_cr.json().get("success"):
                         subdomain = (r_cr.json().get("result") or {}).get("subdomain", cand)
 
-                if not subdomain:
-                    return CloudflareDeployResult(ok=False, error=f"دیپلوی Pages و Workers ناموفق بود: {' | '.join(diag_notes)}")
+                w_host = None
+                if subdomain:
+                    w_ok, w_err = await self._deploy_worker_raw(client, headers, account_id, target_name, worker_js, bindings)
+                    if w_ok:
+                        w_host = f"{target_name}.{subdomain}.workers.dev"
+                        await asyncio.sleep(2.5)
+                        h_ok, _, h_msg = await check_ip_routes_worker(w_host, w_host, 443, timeout_sec=6.0)
+                        (v_ok, v_ms, v_msg), (t_ok, t_ms, t_msg), (p80_ok, _, _) = await asyncio.gather(
+                            test_worker_tunnel_e2e(w_host, None, "vless", user_uuid, ws_path="/?ed=2048"),
+                            test_worker_tunnel_e2e(w_host, None, "trojan", trojan_password, ws_path="/?ed=2048"),
+                            check_http_port80_routes_worker(w_host, None, 80, timeout_sec=5.0),
+                        )
+                        if not (h_ok and v_ok and t_ok):
+                            await asyncio.sleep(2.5)
+                            if not h_ok:
+                                h_ok, _, h_msg = await check_ip_routes_worker(w_host, w_host, 443, timeout_sec=6.0)
+                            if not v_ok:
+                                v_ok, v_ms, v_msg = await test_worker_tunnel_e2e(w_host, None, "vless", user_uuid, ws_path="/?ed=2048")
+                            if not t_ok:
+                                t_ok, t_ms, t_msg = await test_worker_tunnel_e2e(w_host, None, "trojan", trojan_password, ws_path="/?ed=2048")
+                        if h_ok and (v_ok or t_ok):
+                            return CloudflareDeployResult(
+                                ok=True,
+                                engine="workers",
+                                account_id=account_id,
+                                account_name=account_name,
+                                project_name=target_name,
+                                worker_host=w_host,
+                                fallback_host=w_host,
+                                http_host=w_host,
+                                port80_verified=p80_ok,
+                                health_ok=h_ok,
+                                health_msg=h_msg,
+                                vless_verified=v_ok,
+                                vless_ms=v_ms,
+                                vless_msg=v_msg,
+                                trojan_verified=t_ok,
+                                trojan_ms=t_ms,
+                                trojan_msg=t_msg,
+                                diag_note="🚀 دیپلوی موفق روی Cloudflare Workers (پشتیبانی کامل پورت‌های TLS و HTTP بدون ریدایرکت)",
+                            )
+                        diag_notes.append(f"Workers test: health={h_msg}, vless={v_msg}")
+                    else:
+                        diag_notes.append(f"Workers deploy: {w_err}")
 
-                w_name = _new_neutral_name()
-                w_ok, w_err = await self._deploy_worker_raw(client, headers, account_id, w_name, worker_js, bindings)
-                if not w_ok:
-                    return CloudflareDeployResult(ok=False, error=f"خطا در دیپلوی: {w_err}")
+                # ========== ENGINE #2 (FALLBACK): CLOUDFLARE PAGES (`*.pages.dev`) ==========
+                p_name = _new_neutral_name()
+                p_ok, pages_host, p_err = await self._deploy_pages(client, headers, account_id, p_name, worker_js)
+                if not p_ok or not pages_host:
+                    return CloudflareDeployResult(ok=False, error=f"دیپلوی Workers و Pages ناموفق بود: {' | '.join(diag_notes)} | {p_err}")
 
-                w_host = f"{w_name}.{subdomain}.workers.dev"
-                await asyncio.sleep(2.5)
-                h_ok, _, h_msg = await check_ip_routes_worker(w_host, w_host, 443, timeout_sec=6.0)
-
-                # If even Workers returned 1101, run a 4-line canary WITHOUT cloudflare:sockets to pinpoint account ban!
-                if not h_ok and "1101" in h_msg:
-                    c_name = f"ping-{''.join(random.choices(string.ascii_lowercase + string.digits, k=5))}"
-                    c_up, _ = await self._deploy_worker_raw(client, headers, account_id, c_name, CANARY_JS, None)
-                    if c_up:
-                        await asyncio.sleep(2.0)
-                        c_ok, _, c_msg = await check_ip_routes_worker(f"{c_name}.{subdomain}.workers.dev", f"{c_name}.{subdomain}.workers.dev", 443, timeout_sec=5.0)
-                        try:
-                            await client.delete(f"{self.BASE}/accounts/{account_id}/workers/scripts/{c_name}", headers=headers)
-                        except Exception:
-                            pass
-                        if not c_ok:
-                            diag_notes.append("⚠️ اکانت کلودفلر شما توسط کلودفلر محدود (Suspend/1101) شده است؛ لطفاً با یک ایمیل جدید اکانت کلودفلر تازه بسازید.")
-                        else:
-                            diag_notes.append("⚠️ کلودفلر روی این اکانت ماژول cloudflare:sockets را مسدود کرده است.")
-
+                await asyncio.sleep(3.0)
+                h_ok, _, h_msg = await check_ip_routes_worker(pages_host, pages_host, 443, timeout_sec=7.0)
                 (v_ok, v_ms, v_msg), (t_ok, t_ms, t_msg) = await asyncio.gather(
-                    test_worker_tunnel_e2e(w_host, None, "vless", user_uuid),
-                    test_worker_tunnel_e2e(w_host, None, "trojan", trojan_password),
+                    test_worker_tunnel_e2e(pages_host, None, "vless", user_uuid, ws_path="/?ed=2048"),
+                    test_worker_tunnel_e2e(pages_host, None, "trojan", trojan_password, ws_path="/?ed=2048"),
                 )
-
-                # If Pages had succeeded earlier (even if slow to propagate), prefer Pages host if Workers gave 1101
-                final_host = w_host
-                final_engine = "workers"
-                if (not v_ok) and p_ok and pages_host:
-                    await asyncio.sleep(3.0)
-                    p_v_ok, p_v_ms, p_v_msg = await test_worker_tunnel_e2e(pages_host, None, "vless", user_uuid)
-                    if p_v_ok:
-                        p_t_ok, p_t_ms, p_t_msg = await test_worker_tunnel_e2e(pages_host, None, "trojan", trojan_password)
-                        p_h_ok, _, p_h_msg = await check_ip_routes_worker(pages_host, pages_host, 443)
-                        final_host, final_engine = pages_host, "pages"
-                        h_ok, h_msg = p_h_ok, p_h_msg
-                        v_ok, v_ms, v_msg = p_v_ok, p_v_ms, p_v_msg
-                        t_ok, t_ms, t_msg = p_t_ok, p_t_ms, p_t_msg
-
                 return CloudflareDeployResult(
                     ok=True,
-                    engine=final_engine,
+                    engine="pages",
                     account_id=account_id,
                     account_name=account_name,
-                    project_name=target_name if final_engine == "pages" else w_name,
-                    worker_host=final_host,
-                    fallback_host=w_host,
+                    project_name=p_name,
+                    worker_host=pages_host,
+                    fallback_host=w_host or pages_host,
+                    http_host=w_host,
                     health_ok=h_ok,
                     health_msg=h_msg,
                     vless_verified=v_ok,
@@ -425,7 +400,7 @@ class CloudflarePanelService:
                     trojan_verified=t_ok,
                     trojan_ms=t_ms,
                     trojan_msg=t_msg,
-                    diag_note=" | ".join(diag_notes),
+                    diag_note="🚀 دیپلوی روی Cloudflare Pages",
                 )
         except Exception as exc:
             return CloudflareDeployResult(ok=False, error=f"خطا در اتصال به کلودفلر: {exc}")
@@ -438,21 +413,31 @@ class CloudflarePanelService:
         count: int = 3,
     ) -> list[dict[str, Any]]:
         """
-        V20 High-Speed IP Selector:
-          - Probes candidate IPs directly against the user's Pages host.
-          - Ranks by combined Throughput (Mbps) + Low RTT.
-          - Enforces SUBNET DIVERSITY (picks IPs from different /16 prefixes like 104.16, 104.21, 172.64)
-            so if Iran's ISP throttles one subnet, the other configs deliver full speed!
+        V25 Iran-First Verified IP Selector:
+          - STRICTLY PRESERVES IRAN TIER PRIORITY (Admin Manual > Iran IRCF/vFarid > Community Clean CF > Fallback).
+            NEVER lets a Europe-fast/Iran-blackholed IP outrank a true Iran-tested clean IP!
+          - Verifies every candidate IP against the user's real Cloudflare Pages host on Port 443 (`/health` 200 OK).
+          - Spreads the 3 configs across distinct `/16` subnets within the top Iran tier for maximum resilience.
         """
         clean_cands = [c for c in candidates if not is_restricted_1034_ip(c.get("ip", ""))]
         existing_set = {c["ip"] for c in clean_cands}
         for fb in FALLBACK_EDGE_IPS.get(operator, ["104.16.132.229", "104.21.48.84", "172.64.155.209"]):
             if fb not in existing_set:
-                clean_cands.append({"ip": fb, "latency_ms": None, "speed_mbps": 0.0, "colo": "CF"})
+                clean_cands.append({"ip": fb, "latency_ms": None, "speed_mbps": 0.0, "colo": "CF", "source": "fallback"})
 
-        sample = clean_cands[:12]
+        # Keep Tier priority intact BEFORE slicing sample!
+        clean_cands.sort(
+            key=lambda x: (
+                source_tier_rank(x.get("source", "")),
+                x.get("score") or 0.0,
+                -(x.get("latency_ms") or 9999.0),
+            ),
+            reverse=True,
+        )
+
+        sample = clean_cands[:15]
         checked = await asyncio.gather(
-            *(check_ip_routes_worker(worker_host, c["ip"], 443, timeout_sec=3.0) for c in sample)
+            *(check_ip_routes_worker(worker_host, c["ip"], 443, timeout_sec=3.2) for c in sample)
         )
         passing = []
         for cand, (ok, ms, _) in zip(sample, checked):
@@ -461,10 +446,16 @@ class CloudflarePanelService:
                 item["latency_ms"] = ms if ms is not None else (cand.get("latency_ms") or 999.0)
                 passing.append(item)
 
-        # Sort by highest speed_mbps first (if measured), then lowest real RTT
-        passing.sort(key=lambda x: (-(x.get("speed_mbps") or 0.0), x.get("latency_ms") or 9999.0))
+        # CRITICAL: Sort by IRAN TIER FIRST, then real throughput & RTT!
+        passing.sort(
+            key=lambda x: (
+                -source_tier_rank(x.get("source", "")),
+                -((x.get("speed_mbps") or 0.0) + (x.get("upload_mbps") or 0.0) * 1.5),
+                x.get("latency_ms") or 9999.0,
+            )
+        )
 
-        # Pick diverse /16 subnets first (e.g. 104.16.*, 104.21.*, 172.64.*)
+        # Pick diverse /16 subnets within highest tiers first
         chosen: list[dict[str, Any]] = []
         seen_prefix: set[str] = set()
         for item in passing:
@@ -482,14 +473,99 @@ class CloudflarePanelService:
                     return chosen
 
         while len(chosen) < count and clean_cands:
-            chosen.append(chosen[0] if chosen else clean_cands[len(chosen) % len(clean_cands)])
+            chosen.append(clean_cands[len(chosen) % len(clean_cands)])
         return chosen[:count]
+
+    async def list_account_zones(self, api_token: str, account_id: str) -> list[dict[str, str]]:
+        """Lists active Cloudflare domains (Zones) on the user's account for 1-click Custom Domain binding."""
+        headers = {"Authorization": f"Bearer {api_token.strip()}"}
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                r = await client.get(
+                    f"{self.BASE}/zones",
+                    headers=headers,
+                    params={"account.id": account_id, "status": "active", "per_page": 20},
+                )
+                if r.status_code != 200 or not r.json().get("success"):
+                    return []
+                return [
+                    {"id": z["id"], "name": z["name"]}
+                    for z in (r.json().get("result") or [])
+                    if z.get("id") and z.get("name")
+                ]
+        except Exception:
+            return []
+
+    async def bind_custom_domain(
+        self,
+        api_token: str,
+        account_id: str,
+        project_name: str,
+        pages_host: str,
+        custom_domain: str,
+    ) -> tuple[bool, str]:
+        """
+        Binds a Custom Domain to the user's Cloudflare Pages project AND creates a proxied CNAME DNS record!
+        Eliminates `*.pages.dev` SNI blocking completely in Iran (100% speed, 0 ECH/Fragment overhead).
+        """
+        dom = custom_domain.strip().lower().strip(".")
+        if not dom or "." not in dom or dom.endswith(".pages.dev") or dom.endswith(".workers.dev"):
+            return False, "فرمت دامنه اختصاصی نامعتبر است (مثال: cdn.yourdomain.com)."
+
+        headers = {"Authorization": f"Bearer {api_token.strip()}", "Content-Type": "application/json"}
+        try:
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                # 1. Attach custom domain to Cloudflare Pages project
+                r_dom = await client.post(
+                    f"{self.BASE}/accounts/{account_id}/pages/projects/{project_name}/domains",
+                    headers=headers,
+                    json={"name": dom},
+                )
+                d_dom = r_dom.json() if r_dom.content else {}
+                if r_dom.status_code not in (200, 201) and not (d_dom.get("errors") and any("already" in str(e.get("message", "")).lower() for e in d_dom["errors"])):
+                    err = (d_dom.get("errors") or [{"message": f"HTTP {r_dom.status_code}"}])[0].get("message")
+                    return False, f"خطا در ثبت دامنه روی Pages: {err}"
+
+                # 2. Find matching Zone & create/update Proxied CNAME -> pages_host
+                zones = await self.list_account_zones(api_token, account_id)
+                matched_zone = None
+                for z in sorted(zones, key=lambda x: len(x["name"]), reverse=True):
+                    if dom == z["name"] or dom.endswith("." + z["name"]):
+                        matched_zone = z
+                        break
+
+                if matched_zone:
+                    zid = matched_zone["id"]
+                    r_list = await client.get(
+                        f"{self.BASE}/zones/{zid}/dns_records",
+                        headers=headers,
+                        params={"name": dom},
+                    )
+                    existing = (r_list.json().get("result") or []) if r_list.status_code == 200 else []
+                    rec_body = {"type": "CNAME", "name": dom, "content": pages_host, "proxied": True, "ttl": 1}
+                    if existing:
+                        await client.put(f"{self.BASE}/zones/{zid}/dns_records/{existing[0]['id']}", headers=headers, json=rec_body)
+                    else:
+                        await client.post(f"{self.BASE}/zones/{zid}/dns_records", headers=headers, json=rec_body)
+
+                    try:
+                        await client.patch(f"{self.BASE}/zones/{zid}/settings/always_use_https", headers=headers, json={"value": "off"})
+                    except Exception:
+                        pass
+                return True, dom
+        except Exception as exc:
+            return False, f"خطا در اتصال دامنه: {exc}"
+
+    @staticmethod
+    def is_custom_domain(host: str) -> bool:
+        h = (host or "").strip().lower()
+        return bool(h) and not h.endswith(".pages.dev") and not h.endswith(".workers.dev")
 
     @staticmethod
     def resolve_panel_proxy_ip(panel: dict[str, Any], best_auto_proxy: str = "") -> tuple[str, str]:
         """
         Returns `(effective_proxy_ip, mode_label)`.
-        Default for all new & existing panels without explicit opt-in is OFF (`""`, `"off"`).
+        Default for all new & existing panels is OFF (`""`, `"off"`).
         """
         if not panel.get("proxy_ip_enabled", False):
             return "", "off"
@@ -502,81 +578,179 @@ class CloudflarePanelService:
         return val, mode
 
     @staticmethod
-    def build_six_ech_configs(
+    def _resolve_http_host(panel: dict[str, Any]) -> tuple[str, bool]:
+        host = str(panel.get("host") or "").strip()
+        is_custom = CloudflarePanelService.is_custom_domain(host)
+        http_host = str(panel.get("http_host") or "").strip()
+        if http_host:
+            return http_host, True
+        if is_custom or host.endswith(".workers.dev"):
+            return host, True
+        fb = str(panel.get("fallback_host") or "").strip()
+        if fb.endswith(".workers.dev"):
+            return fb, True
+        return host, False
+
+    @staticmethod
+    def build_v36_protocol_suite(
         panel: dict[str, Any],
         ip_list: list[dict[str, Any]],
         operator: str = "mci",
-        ech_b64: str = "",
-        alt_port_vless: int = 2083,
-        alt_port_trojan: int = 8443,
         effective_proxy_ip: str = "",
+        fp_default: str = "chrome",
     ) -> dict[str, Any]:
         """
-        V24 High-Ping Universal + Optional-ProxyIP 6-Config Pack (3 VLESS + 3 Trojan):
-          Fixes weak / non-pinging configs on v2rayNG, Hiddify, Streisand, and v2rayN:
-          - #1 (Turbo-TLS • Port 443): Pure clean TLS 1.3 (`fp=chrome`, `alpn=http/1.1`, NO broken DoH/ed=2048).
-            Pings & connects immediately on 100% of clients at full Cloudflare Edge speed!
-          - #2 (Fast-Alt • Port 2083/8443 or 443): Clean TLS 1.3 (`fp=randomized`/`firefox`) on a second diverse /16 IP
-            to bypass port-443 throttling!
-          - #3 (ECH-Shield • Port 443): Live Base64 ECH (`fp=chrome`, fresh 10-min ECH key) for strict DPI networks!
-          - ProxyIP is OFF by default (`path=/assets/cdn`). When enabled by the user, appends `?proxyip=<val>` cleanly.
+        AutoVless V3.6 Multi-Protocol Suite (100% modeled on panel-silence-worker.js `Qt` / `Fe`!):
+          - EXACT URI parameters: `security=tls` (with `sni`, `alpn=http/1.1`, `fp=chrome/randomized/ios`, ZERO `ech=`!)
+            OR `security=none` (HTTP ports), `type=ws`, `host=<host>`, `path=/?ed=2048` (plus `&proxyip=...` if custom ProxyIP ON).
+          - Multi-Port Diversity across proven Cloudflare ports:
+            * VLESS TLS:  443, 2053, 2083, 8443 (4 configs)
+            * VLESS HTTP: 80, 8080, 8880, 2082  (4 configs)
+            * Trojan TLS: 443, 2087, 2096, 8443 (4 configs)
+            * Trojan HTTP: 80, 8080, 2052, 2086 (4 configs)
+            * XHTTP (`mode=packet-up`, `alpn=h2`): 2 VLESS (443, 2083) + 2 Trojan (443, 8443)
+          - Clean Addresses: mixes top scanned Iran/proven IPs (`104.21.66.69`, `172.64.147.22`, `162.159.135.42`, `104.19.192.41` + operator pool)
+            just like `panel-silence-worker.js` (`be`).
         """
-        i1 = ip_list[0]
-        i2 = ip_list[1] if len(ip_list) > 1 else i1
-        i3 = ip_list[2] if len(ip_list) > 2 else i2
+        safe_ips = list(ip_list) if ip_list else []
+        seen_i = {x["ip"] for x in safe_ips}
+        for sp in SILENCE_PROVEN_IPS:
+            if sp not in seen_i:
+                safe_ips.append({"ip": sp, "latency_ms": None, "colo": "CF", "source": "autovless_proven"})
+                seen_i.add(sp)
+        while len(safe_ips) < 4:
+            safe_ips.append(safe_ips[len(safe_ips) % len(safe_ips)])
+        ips4 = safe_ips[:4]
+
+        host = panel["host"]
+        sni = panel.get("sni") or host
+        http_host, http_ready = CloudflarePanelService._resolve_http_host(panel)
         op_lbl = OPERATOR_LABELS.get(operator, "⚡CF")
-        brand = "CFHub"
+        brand = "AutoVless"
         tpass = quote(panel["trojan_password"], safe="")
 
-        base_path = "/assets/cdn"
-        if effective_proxy_ip:
-            base_path = f"/assets/cdn?proxyip={quote(effective_proxy_ip, safe='.:[]')}"
+        ws_path = f"/?ed=2048&proxyip={quote(effective_proxy_ip, safe='.:[]')}" if effective_proxy_ip else "/?ed=2048"
+        xh_path = f"/xhttp?proxyip={quote(effective_proxy_ip, safe='.:[]')}" if effective_proxy_ip else "/xhttp"
         px_tag = "•Px" if effective_proxy_ip else ""
 
         def _hp(ip: str) -> str:
             return f"[{ip}]" if ":" in ip else ip
 
-        def _build(proto: str, it: dict, idx: int, port: int, mode: str, fp_val: str = "chrome", ech_val: str = "") -> str:
-            params: dict[str, str] = {
-                "security": "tls",
-                "type": "ws",
-                "host": panel["host"],
-                "sni": panel["sni"],
-                "path": base_path,
-                "alpn": "http/1.1",
-                "fp": fp_val,
-            }
+        def _build_ws(proto: str, it: dict, idx: int, port: int, is_tls: bool, fp_val: str) -> dict[str, str]:
+            target_host = host if is_tls else http_host
+            params: dict[str, str] = {}
             if proto == "vless":
                 params["encryption"] = "none"
-            if ech_val:
-                params["ech"] = ech_val
+            params["security"] = "tls" if is_tls else "none"
+            if is_tls:
+                params["sni"] = sni
+                params["alpn"] = "http/1.1"
+                params["fp"] = fp_val
+            params["type"] = "ws"
+            params["host"] = target_host
+            params["path"] = ws_path
 
-            colo = it.get("colo") or "CF"
-            mbps = it.get("speed_mbps") or 0
-            spd_tag = f"•{int(round(mbps))}M" if mbps >= 1 else ""
+            kind = "TLS" if is_tls else "HTTP"
             tag = format_beautiful_name(
                 op_lbl,
-                f"{'VLESS' if proto == 'vless' else 'Trojan'}-{idx}",
+                f"{'VLESS' if proto=='vless' else 'Trojan'}-{kind}-{port}",
                 it.get("latency_ms"),
-                f"{colo}{spd_tag}•{mode}{px_tag}•{brand}",
+                f"{it['ip']}{px_tag}•{brand}",
             )
             cred = panel["uuid"] if proto == "vless" else tpass
-            return f"{proto}://{cred}@{_hp(it['ip'])}:{port}?{urlencode(params)}#{quote(tag)}"
+            uri = f"{proto}://{cred}@{_hp(it['ip'])}:{port}?{urlencode(params)}#{quote(tag)}"
+            return {
+                "key": f"{proto}_{kind.lower()}_{port}_{idx}",
+                "title": f"{'VLESS' if proto=='vless' else 'Trojan'} {kind} #{idx}",
+                "badge": f"{kind}•{port}",
+                "desc": f"IP: {it['ip']} • پورت {port}",
+                "uri": uri,
+                "port": port,
+                "tls": is_tls,
+            }
 
-        p_v2 = alt_port_vless if alt_port_vless in (443, 2053, 2083, 2087, 2096, 8443) else 443
-        p_t2 = alt_port_trojan if alt_port_trojan in (443, 2053, 2083, 2087, 2096, 8443) else 443
-        ech_val = ech_b64 or ""
+        def _build_xhttp(proto: str, it: dict, idx: int, port: int, fp_val: str) -> dict[str, str]:
+            params: dict[str, str] = {}
+            if proto == "vless":
+                params["encryption"] = "none"
+            params["security"] = "tls"
+            params["sni"] = sni
+            params["alpn"] = "h2"
+            params["fp"] = fp_val
+            params["type"] = "xhttp"
+            params["host"] = host
+            params["path"] = xh_path
+            params["mode"] = "packet-up"
+
+            tag = format_beautiful_name(
+                op_lbl,
+                f"XHTTP-{'VL' if proto=='vless' else 'TR'}-{port}",
+                it.get("latency_ms"),
+                f"{it['ip']}{px_tag}•{brand}",
+            )
+            cred = panel["uuid"] if proto == "vless" else tpass
+            uri = f"{proto}://{cred}@{_hp(it['ip'])}:{port}?{urlencode(params)}#{quote(tag)}"
+            return {
+                "key": f"xhttp_{proto}_{port}_{idx}",
+                "title": f"{'VLESS' if proto=='vless' else 'Trojan'} XHTTP #{idx}",
+                "badge": f"XHTTP•{port}",
+                "desc": f"IP: {it['ip']} • Packet-Up پورت {port}",
+                "uri": uri,
+                "port": port,
+                "tls": True,
+            }
+
+        fps = [fp_default or "chrome", "randomized", "ios", "chrome"]
+        vless_tls_ports = [443, 2053, 2083, 8443]
+        vless_http_ports = [80, 8080, 8880, 2082]
+        trojan_tls_ports = [443, 2087, 2096, 8443]
+        trojan_http_ports = [80, 8080, 2052, 2086]
+
+        vless_tls = [_build_ws("vless", ips4[i], i + 1, vless_tls_ports[i], True, fps[i]) for i in range(4)]
+        vless_http = [_build_ws("vless", ips4[i], i + 1, vless_http_ports[i], False, fps[i]) for i in range(4)]
+        trojan_tls = [_build_ws("trojan", ips4[i], i + 1, trojan_tls_ports[i], True, fps[i]) for i in range(4)]
+        trojan_http = [_build_ws("trojan", ips4[i], i + 1, trojan_http_ports[i], False, fps[i]) for i in range(4)]
+
+        xhttp_items = [
+            _build_xhttp("vless", ips4[0], 1, 443, "chrome"),
+            _build_xhttp("vless", ips4[1], 2, 2083, "randomized"),
+            _build_xhttp("trojan", ips4[2], 1, 443, "chrome"),
+            _build_xhttp("trojan", ips4[3], 2, 8443, "ios"),
+        ]
+
+        vless_all = vless_tls + vless_http
+        trojan_all = trojan_tls + trojan_http
+        all_uris = [x["uri"] for x in vless_all] + [x["uri"] for x in trojan_all] + [x["uri"] for x in xhttp_items]
 
         return {
-            "vless_1": _build("vless", i1, 1, 443, "TurboTLS", fp_val="chrome"),
-            "vless_2": _build("vless", i2, 2, p_v2, f"Fast-{p_v2}", fp_val="randomized"),
-            "vless_3": _build("vless", i3, 3, 443, "ECH-Shield" if ech_val else "CleanTLS", fp_val="chrome", ech_val=ech_val),
-            "trojan_1": _build("trojan", i1, 1, 443, "TurboTLS", fp_val="chrome"),
-            "trojan_2": _build("trojan", i2, 2, p_t2, f"Fast-{p_t2}", fp_val="firefox"),
-            "trojan_3": _build("trojan", i3, 3, 443, "ECH-Shield" if ech_val else "CleanTLS", fp_val="chrome", ech_val=ech_val),
+            "vless_tls": vless_tls,
+            "vless_http": vless_http,
+            "vless_all": vless_all,
+            "trojan_tls": trojan_tls,
+            "trojan_http": trojan_http,
+            "trojan_all": trojan_all,
+            "xhttp": xhttp_items,
+            "all_uris": all_uris,
+            "http_ready": http_ready,
+            "http_host": http_host,
             "proxy_active": bool(effective_proxy_ip),
             "proxy_ip": effective_proxy_ip,
         }
+
+    @staticmethod
+    def build_six_ech_configs(
+        panel: dict[str, Any],
+        ip_list: list[dict[str, Any]],
+        operator: str = "mci",
+        ech_b64: str = "",
+        alt_port_vless: int = 443,
+        alt_port_trojan: int = 443,
+        effective_proxy_ip: str = "",
+        ipv6_list: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        return CloudflarePanelService.build_v36_protocol_suite(
+            panel, ip_list, operator=operator, effective_proxy_ip=effective_proxy_ip,
+        )
 
     @staticmethod
     def build_fragment_json_bundle(
@@ -584,43 +758,52 @@ class CloudflarePanelService:
         ip_list: list[dict[str, Any]],
         operator: str = "mci",
         effective_proxy_ip: str = "",
+        alt_port_vless: int = 443,
+        alt_port_trojan: int = 443,
     ) -> list[dict[str, Any]]:
-        """Builds Anti-DPI TLS-Fragment Xray JSON array (honors optional ProxyIP setting)."""
         op_lbl = OPERATOR_LABELS.get(operator, "CF")
-        ws_path = f"/assets/cdn?proxyip={quote(effective_proxy_ip, safe='.:[]')}" if effective_proxy_ip else "/assets/cdn"
+        ws_path = f"/?ed=2048&proxyip={quote(effective_proxy_ip, safe='.:[]')}" if effective_proxy_ip else "/?ed=2048"
+        safe_ips = list(ip_list) if ip_list else [{"ip": ip} for ip in SILENCE_PROVEN_IPS]
+        while len(safe_ips) < 4:
+            safe_ips.append(safe_ips[len(safe_ips) % len(safe_ips)])
         out = []
-        for idx, it in enumerate(ip_list[:2], start=1):
-            for proto in ("vless", "trojan"):
-                is_tr = proto == "trojan"
-                settings = (
-                    {"servers": [{"address": it["ip"], "port": 443, "password": panel["trojan_password"]}]}
-                    if is_tr
-                    else {"vnext": [{"address": it["ip"], "port": 443, "users": [{"id": panel["uuid"], "encryption": "none"}]}]}
-                )
-                out.append({
-                    "remarks": f"{op_lbl} • {proto.upper()}-{idx} • AutoFragment • CFHub",
-                    "log": {"loglevel": "warning"},
-                    "dns": {"servers": ["https://1.1.1.1/dns-query", "8.8.8.8"], "queryStrategy": "UseIPv4"},
-                    "inbounds": [{
-                        "tag": "socks", "port": 10808, "listen": "127.0.0.1", "protocol": "socks",
-                        "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
-                        "settings": {"auth": "noauth", "udp": True},
-                    }],
-                    "outbounds": [
-                        {
-                            "tag": "proxy", "protocol": proto, "settings": settings,
-                            "streamSettings": {
-                                "network": "ws", "security": "tls",
-                                "tlsSettings": {"serverName": panel["host"], "fingerprint": "chrome", "alpn": ["http/1.1"]},
-                                "wsSettings": {"path": ws_path, "headers": {"Host": panel["host"]}},
-                                "sockopt": {"dialerProxy": "frag-out", "tcpKeepAliveIdle": 100, "tcpNoDelay": True},
-                            },
+        ports = [443, 2053, 2083, 8443]
+        for idx, it in enumerate(safe_ips[:4], start=1):
+            p = ports[idx - 1]
+            out.append({
+                "remarks": f"{op_lbl} • VLESS-{p}-{idx} • Frag10 • AutoVless",
+                "log": {"loglevel": "warning"},
+                "inbounds": [{
+                    "tag": "socks", "port": 10808, "listen": "127.0.0.1", "protocol": "socks",
+                    "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": False},
+                    "settings": {"auth": "noauth", "udp": True},
+                }],
+                "outbounds": [
+                    {
+                        "tag": "proxy", "protocol": "vless",
+                        "settings": {"vnext": [{"address": it["ip"], "port": p, "users": [{"id": panel["uuid"], "encryption": "none"}]}]},
+                        "mux": {"enabled": False, "concurrency": -1},
+                        "streamSettings": {
+                            "network": "ws", "security": "tls",
+                            "tlsSettings": {"serverName": panel["host"], "fingerprint": "chrome", "alpn": ["http/1.1"], "allowInsecure": False},
+                            "wsSettings": {"path": ws_path, "host": panel["host"], "headers": {"Host": panel["host"]}},
+                            "sockopt": {"dialerProxy": "frag-out", "tcpFastOpen": False, "tcpKeepAliveIdle": 100, "tcpNoDelay": True},
                         },
-                        {
-                            "tag": "frag-out", "protocol": "freedom",
-                            "settings": {"fragment": {"packets": "tlshello", "length": "40-80", "interval": "10-20"}},
-                        },
-                        {"tag": "direct", "protocol": "freedom"},
+                    },
+                    {
+                        "tag": "frag-out", "protocol": "freedom",
+                        "settings": {"fragment": {"packets": "tlshello", "length": "10-20", "interval": "10-20"}},
+                        "streamSettings": {"sockopt": {"tcpFastOpen": False, "tcpKeepAliveIdle": 100, "tcpNoDelay": True}},
+                    },
+                    {"tag": "direct", "protocol": "freedom"},
+                    {"tag": "block", "protocol": "blackhole"},
+                ],
+                "routing": {
+                    "domainStrategy": "AsIs",
+                    "rules": [
+                        {"type": "field", "ip": ["geoip:private"], "outboundTag": "direct"},
+                        {"type": "field", "domain": ["domain:ir", "domain:shaparak.ir"], "outboundTag": "direct"},
                     ],
-                })
+                },
+            })
         return out

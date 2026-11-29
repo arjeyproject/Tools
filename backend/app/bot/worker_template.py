@@ -4,40 +4,177 @@ import base64
 import hashlib
 import json
 
-CURRENT_WORKER_VERSION = "v24"
+CURRENT_WORKER_VERSION = "v3.6"
 
-# Curated ProxyIP pool (ONLY used when user explicitly enables ProxyIP!)
-CURATED_PROXY_IPS = [
-    "proxyip.cmliussss.net",
-    "proxyip.fxxk.dedyn.io",
-    "proxyip.oracle.fxxk.dedyn.io",
-    "proxyip.digitalocean.fxxk.dedyn.io",
-    "bpb.yousef.isegaro.com",
-    "cdn.xn--b6gac.eu.org",
-    "proxyip.sg.fxxk.dedyn.io",
-    "proxyip.us.fxxk.dedyn.io",
+# Exact ProxyIP Race Pool from panel-silence-worker.js (`he` / `gr`)
+DEFAULT_RACE_PROXY_IPS = [
+    "proxyip.nl.cmliussss.net",
+    "178.62.206.22",
+    "46.30.41.73",
+    "185.130.224.105",
 ]
 
-# Backward-compat alias
+CURATED_PROXY_IPS = [
+    "proxyip.nl.cmliussss.net",
+    "178.62.206.22",
+    "46.30.41.73",
+    "185.130.224.105",
+    "proxyip.cmliussss.net",
+    "proxyip.sg.cmliussss.net",
+]
+
 DEFAULT_PROXY_IPS = CURATED_PROXY_IPS
 
-# V24 Ultra-Clean Pure-ASCII ES Module for Cloudflare Pages (`_worker.js`) & Workers (`index.js`):
-#   1) DIRECT-FIRST & ZERO PUBLIC PROXY INTERFERENCE: By default (`r: []`), never hangs on dead public ProxyIPs!
-#   2) INSTANT OPTIONAL PROXYIP: If client WS URL passes `?proxyip=host[:port]` (or `?relay=...`), enables clean
-#      fast-failover relay ONLY for that request — zero redeploy needed when user toggles ProxyIP ON/OFF!
-#   3) ZERO-RACE UPLOAD QUEUE: Eliminates early-data / concurrent write corruption (`ready` gate after initData flush).
-#   4) Dual-DoH DNS (1.1.1.1 + dns.google fallback) + clean `allowHalfOpen: false` socket lifecycle.
+# AutoVless V3.6 Pure-ASCII ES Module (Cloudflare Workers & Pages):
+#   1) 100% faithful connection & routing architecture from panel-silence-worker.js:
+#      - Cloudflare IPv4 & IPv6 CIDR matcher + cached DoH lookup (`1.1.1.1/dns-query`).
+#      - Parallel ProxyIP Race (`raceDial`) across all relays (`gr`) -> fastest socket wins, losers closed immediately!
+#      - Dual-layer DoH UDP DNS (`POST https://1.1.1.1/dns-query` -> fallback `GET https://8.8.8.8/resolve?dns=<b64url>`).
+#      - Supports BOTH `/?ed=2048` (with optional `&proxyip=...`) AND `/px/<proxyip>` paths.
+#   2) Full Multi-Protocol Engine:
+#      - VLESS over WebSocket (TLS ports 443/2053/2083/8443 + HTTP ports 80/8080/8880/2082)
+#      - Trojan over WebSocket (TLS ports 443/2087/2096/8443 + HTTP ports 80/8080/2052/2086)
+#      - XHTTP `mode=packet-up` (`GET /xhttp/<sid>` downlink + `POST /xhttp/<sid>/<seq>` uplink — VLESS & Trojan)
 WORKER_JS_TEMPLATE = r"""
 import { connect } from 'cloudflare:sockets';
 
 const EMBEDDED_B64 = '__CFG_B64__';
 const WS_OPEN = 1;
 const WS_CLOSING = 2;
-const FIRST_BYTE_TIMEOUT_MS = 2400;
 
+const TD = new TextDecoder();
+const TE = new TextEncoder();
 const HEX = [];
 for (let i = 0; i < 256; i++) {
   HEX.push((i + 256).toString(16).slice(1));
+}
+
+const DEFAULT_RACE_RELAYS = [
+  'proxyip.nl.cmliussss.net',
+  '178.62.206.22',
+  '46.30.41.73',
+  '185.130.224.105',
+  'proxyip.cmliussss.net',
+  'proxyip.sg.cmliussss.net'
+];
+
+// Exact Cloudflare IPv4 & IPv6 CIDR ranges from panel-silence-worker.js
+const CF_V4_RAW = '162.158.0.0/15 172.64.0.0/13 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 131.0.72.0/22 104.16.0.0/13 104.24.0.0/14';
+const CF_V6_RAW = [
+  '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32',
+  '2405:b500::/32', '2405:8100::/32', '2a06:98c0::/29', '2c0f:f248::/32'
+];
+
+function ipv4ToInt(s) {
+  const parts = String(s || '').split('.');
+  if (parts.length !== 4) return null;
+  let v = 0;
+  for (let i = 0; i < 4; i++) {
+    const n = +parts[i];
+    if (!(n >= 0 && n <= 255)) return null;
+    v = v * 256 + n;
+  }
+  return v >>> 0;
+}
+
+function ipv6ToBigInt(s) {
+  s = String(s || '').trim().replace(/^\[|\]$/g, '');
+  if (s.includes('%')) s = s.split('%')[0];
+  if (!s.includes(':')) return null;
+  const hasDbl = s.includes('::');
+  let left = [], right = [];
+  if (hasDbl) {
+    const sp = s.split('::');
+    if (sp.length > 2) return null;
+    left = sp[0] ? sp[0].split(':') : [];
+    right = sp[1] ? sp[1].split(':') : [];
+  } else {
+    left = s.split(':');
+  }
+  const expandV4 = (arr) => {
+    if (arr.length && arr[arr.length - 1].includes('.')) {
+      const n = ipv4ToInt(arr[arr.length - 1]);
+      if (n === null) return null;
+      arr = arr.slice(0, -1);
+      arr.push(((n >>> 16) & 65535).toString(16), (n & 65535).toString(16));
+    }
+    return arr;
+  };
+  left = expandV4(left);
+  right = expandV4(right);
+  if (!left || !right) return null;
+  let full;
+  if (hasDbl) {
+    const miss = 8 - left.length - right.length;
+    if (miss < 1) return null;
+    full = left.concat(Array(miss).fill('0'), right);
+  } else {
+    if (left.length !== 8) return null;
+    full = left;
+  }
+  let res = 0n;
+  for (let i = 0; i < full.length; i++) {
+    if (!/^[0-9a-f]{1,4}$/i.test(full[i])) return null;
+    res = (res << 16n) | BigInt(parseInt(full[i], 16));
+  }
+  return res;
+}
+
+const CF_V4_NETS = CF_V4_RAW.split(' ').map((c) => {
+  const [ip, bits] = c.split('/');
+  return [ipv4ToInt(ip), 32 - (+bits)];
+});
+
+const CF_V6_NETS = CF_V6_RAW.map((c) => {
+  const [ip, bits] = c.split('/');
+  const shift = BigInt(128 - (+bits));
+  return [ipv6ToBigInt(ip) >> shift, shift];
+});
+
+function isCfIpv4(num) {
+  return CF_V4_NETS.some(([net, sh]) => (num >>> sh) === (net >>> sh));
+}
+
+function isCfIpv6(big) {
+  if ((big >> 32n) === 0xffffn) return isCfIpv4(Number(big & 0xffffffffn));
+  return CF_V6_NETS.some(([net, sh]) => (big >> sh) === net);
+}
+
+const CF_HOST_CACHE = new Map();
+async function isCloudflareHost(host) {
+  const v4 = ipv4ToInt(host);
+  if (v4 !== null) return isCfIpv4(v4);
+  if (host.includes(':')) {
+    const v6 = ipv6ToBigInt(host);
+    return v6 !== null && isCfIpv6(v6);
+  }
+  const now = Date.now();
+  const cached = CF_HOST_CACHE.get(host);
+  if (cached && cached.exp > now) return cached.v;
+  let isCf = false;
+  try {
+    for (const qtype of ['A', 'AAAA']) {
+      const r = await fetch(
+        'https://1.1.1.1/dns-query?name=' + encodeURIComponent(host) + '&type=' + qtype,
+        { headers: { accept: 'application/dns-json' }, signal: AbortSignal.timeout(2500) }
+      );
+      if (!r.ok) continue;
+      const ans = ((await r.json()).Answer || []).filter((x) => qtype === 'A' ? x.type === 1 : x.type === 28).map((x) => x.data);
+      for (const ip of ans) {
+        if (qtype === 'A') {
+          const n = ipv4ToInt(ip);
+          if (n !== null && isCfIpv4(n)) { isCf = true; break; }
+        } else {
+          const b = ipv6ToBigInt(ip);
+          if (b !== null && isCfIpv6(b)) { isCf = true; break; }
+        }
+      }
+      if (isCf || ans.length) break;
+    }
+  } catch (_) {}
+  if (CF_HOST_CACHE.size > 500) CF_HOST_CACHE.clear();
+  CF_HOST_CACHE.set(host, { v: isCf, exp: now + 300000 });
+  return isCf;
 }
 
 function loadConfig(env) {
@@ -47,10 +184,250 @@ function loadConfig(env) {
       const bin = atob(raw);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return JSON.parse(new TextDecoder().decode(bytes));
+      return JSON.parse(TD.decode(bytes));
     }
   } catch (_) {}
-  return { u: '', h: '', r: [], v: 'v24' };
+  return { u: '', h: '', r: [], v: 'v3.6' };
+}
+
+function extractProxyParam(url) {
+  if (url.pathname.startsWith('/px/')) {
+    try { return decodeURIComponent(url.pathname.slice(4)).replace(/^\/+|\/+$/g, '').trim(); }
+    catch (_) { return url.pathname.slice(4).replace(/^\/+|\/+$/g, '').trim(); }
+  }
+  return (url.searchParams.get('proxyip') || url.searchParams.get('relay') || url.searchParams.get('r') || '').trim();
+}
+
+function buildRelayList(cfg, rawProxy) {
+  const out = [];
+  const add = (item) => {
+    const t = String(item || '').trim();
+    if (t && t !== 'off' && t !== 'none' && !out.includes(t)) out.push(t);
+  };
+  if (rawProxy && rawProxy !== 'off' && rawProxy !== 'none') {
+    for (const x of rawProxy.split(',')) add(x);
+  }
+  if (Array.isArray(cfg.r) && cfg.r.length > 0 && rawProxy !== 'off') {
+    for (const x of cfg.r) add(x);
+  }
+  // Always keep the fast panel-silence race relays available for CF targets & failover unless explicitly 'off'
+  if (rawProxy !== 'off') {
+    for (const x of DEFAULT_RACE_RELAYS) add(x);
+  }
+  return out;
+}
+
+function parseHostPort(raw, defPort) {
+  const s = String(raw || '').trim();
+  if (!s) return { h: '', p: defPort };
+  if (s.charCodeAt(0) === 91) {
+    const end = s.indexOf(']');
+    if (end !== -1) {
+      const rest = s.slice(end + 1);
+      const p = rest.charCodeAt(0) === 58 ? Number(rest.slice(1)) : defPort;
+      return { h: s.slice(1, end), p: p || defPort };
+    }
+  }
+  if (s.includes('::')) return { h: s, p: defPort };
+  const idx = s.lastIndexOf(':');
+  if (idx !== -1 && /^\d+$/.test(s.slice(idx + 1))) {
+    return { h: s.slice(0, idx), p: Number(s.slice(idx + 1)) || defPort };
+  }
+  return { h: s, p: defPort };
+}
+
+function openOneSocket(hp, defaultPort) {
+  const sock = connect({ hostname: hp.h, port: hp.p || defaultPort }, { allowHalfOpen: false });
+  if (sock.closed && typeof sock.closed.catch === 'function') sock.closed.catch(() => {});
+  return sock.opened.then(() => sock).catch((err) => {
+    try { sock.close(); } catch (_) {}
+    throw err;
+  });
+}
+
+// Exact Parallel ProxyIP Race (`ke`) from panel-silence-worker.js: fastest open socket wins!
+function raceDial(candidates, defaultPort) {
+  return new Promise((resolve, reject) => {
+    let pending = candidates.length;
+    let settled = false;
+    const errs = [];
+    if (!pending) { reject(new Error('No relays')); return; }
+    for (const cand of candidates) {
+      openOneSocket(cand, defaultPort).then((sock) => {
+        if (settled) {
+          try { sock.close(); } catch (_) {}
+          return;
+        }
+        settled = true;
+        resolve(sock);
+      }).catch((e) => {
+        errs.push(cand.h + '(' + (e && e.message || e) + ')');
+        if (--pending === 0 && !settled) {
+          settled = true;
+          reject(new Error('ProxyIP race failed: ' + errs.join(', ')));
+        }
+      });
+    }
+  });
+}
+
+// Exact Smart Target Router (`Sr`) from panel-silence-worker.js
+async function smartDialUpstream(host, port, relayStrings) {
+  const relayObjs = [];
+  for (const r of relayStrings) {
+    const hp = parseHostPort(r, port);
+    if (hp.h) relayObjs.push(hp);
+  }
+  const directTarget = { h: host, p: port };
+  const isCf = await isCloudflareHost(host);
+  if (isCf) {
+    return await raceDial(relayObjs.concat([directTarget]), port);
+  }
+  try {
+    return await openOneSocket(directTarget, port);
+  } catch (err) {
+    if (!relayObjs.length) throw err;
+    return await raceDial(relayObjs, port);
+  }
+}
+
+// ==================== XHTTP `mode=packet-up` SESSION STORE ====================
+const XHTTP_SESSIONS = new Map();
+
+function cleanupXhttpSessions() {
+  const now = Date.now();
+  for (const [sid, s] of XHTTP_SESSIONS) {
+    if (now - s.ts > 90000) {
+      closeSession(sid);
+    }
+  }
+}
+
+function closeSession(sid) {
+  const s = XHTTP_SESSIONS.get(sid);
+  if (!s) return;
+  XHTTP_SESSIONS.delete(sid);
+  try { if (s.writer) s.writer.releaseLock(); } catch (_) {}
+  try { if (s.sock) s.sock.close(); } catch (_) {}
+  try { if (s.ctrl) s.ctrl.close(); } catch (_) {}
+}
+
+async function handleXhttpPacketUp(request, url, cfg, rawProxy) {
+  cleanupXhttpSessions();
+  const parts = url.pathname.replace(/^\/+/, '').split('/');
+  // /xhttp/<sid> (GET downlink) or /xhttp/<sid>/<seq> (POST uplink)
+  const sid = parts[1] || '';
+  if (!sid) return new Response('AutoVless XHTTP Ready', { status: 200 });
+
+  if (request.method === 'GET') {
+    let sess = XHTTP_SESSIONS.get(sid);
+    if (!sess) {
+      sess = { ts: Date.now(), sock: null, writer: null, ctrl: null, pendingOut: [], initialized: false, relays: buildRelayList(cfg, rawProxy) };
+      XHTTP_SESSIONS.set(sid, sess);
+    }
+    const stream = new ReadableStream({
+      start(controller) {
+        sess.ctrl = controller;
+        if (sess.pendingOut.length) {
+          for (const chunk of sess.pendingOut) {
+            try { controller.enqueue(chunk); } catch (_) {}
+          }
+          sess.pendingOut = [];
+        }
+      },
+      cancel() {
+        closeSession(sid);
+      }
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'content-type': 'application/octet-stream',
+        'cache-control': 'no-store',
+        'x-accel-buffering': 'no'
+      }
+    });
+  }
+
+  if (request.method === 'POST') {
+    const body = new Uint8Array(await request.arrayBuffer());
+    let sess = XHTTP_SESSIONS.get(sid);
+    if (!sess) {
+      sess = { ts: Date.now(), sock: null, writer: null, ctrl: null, pendingOut: [], initialized: false, relays: buildRelayList(cfg, rawProxy) };
+      XHTTP_SESSIONS.set(sid, sess);
+    }
+    sess.ts = Date.now();
+    const enqueueOut = (chunk) => {
+      if (sess.ctrl) {
+        try { sess.ctrl.enqueue(chunk); } catch (_) {}
+      } else {
+        sess.pendingOut.push(chunk);
+      }
+    };
+
+    if (!sess.initialized) {
+      sess.initialized = true;
+      const res = parseFirstPacket(body, cfg);
+      if (!res.ok) {
+        closeSession(sid);
+        return new Response('Forbidden', { status: 403 });
+      }
+      const { proto, parsed, respHead } = res;
+      const initData = body.subarray(parsed.idx);
+
+      if (parsed.udp) {
+        if (proto === 'vless' && parsed.port === 53) {
+          await processVlessDns(initData, respHead, enqueueOut);
+          return new Response('', { status: 200 });
+        }
+        if (proto === 'trojan') {
+          await processTrojanDns(initData, enqueueOut);
+          return new Response('', { status: 200 });
+        }
+        closeSession(sid);
+        return new Response('UDP Unsupported', { status: 400 });
+      }
+
+      try {
+        const sock = await smartDialUpstream(parsed.host, parsed.port, sess.relays);
+        sess.sock = sock;
+        sess.writer = sock.writable.getWriter();
+        if (initData.byteLength > 0) await sess.writer.write(initData);
+        (async () => {
+          let head = respHead;
+          let reader = null;
+          try {
+            reader = sock.readable.getReader();
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (!value || value.byteLength === 0) continue;
+              const d = toU8(value);
+              if (head) { enqueueOut(concatU8(head, d)); head = null; }
+              else { enqueueOut(d); }
+              sess.ts = Date.now();
+            }
+          } catch (_) {
+          } finally {
+            try { if (reader) reader.releaseLock(); } catch (_) {}
+            closeSession(sid);
+          }
+        })();
+        return new Response('', { status: 200 });
+      } catch (_) {
+        closeSession(sid);
+        return new Response('Bad Gateway', { status: 502 });
+      }
+    }
+
+    if (sess.writer && body.byteLength > 0) {
+      try { await sess.writer.write(body); }
+      catch (_) { closeSession(sid); return new Response('Closed', { status: 410 }); }
+    }
+    return new Response('', { status: 200 });
+  }
+
+  return new Response('Method Not Allowed', { status: 405 });
 }
 
 export default {
@@ -60,30 +437,33 @@ export default {
       const url = new URL(request.url);
       const upgrade = (request.headers.get('Upgrade') || '').toLowerCase();
 
-      if (upgrade !== 'websocket') {
-        if (url.pathname === '/health') {
-          return new Response(JSON.stringify({
-            ok: true,
-            v: cfg.v || 'v24',
-            direct_default: (cfg.r || []).length === 0,
-            ts: Date.now()
-          }), {
-            status: 200,
-            headers: {
-              'content-type': 'application/json; charset=utf-8',
-              'cache-control': 'no-store'
-            }
-          });
-        }
+      if (upgrade === 'websocket') {
+        const rawProxy = extractProxyParam(url);
+        return await handleWebSocket(request, cfg, rawProxy);
+      }
 
-        return new Response('<!doctype html><html><head><title>Cloud Edge</title></head><body><h1>200 OK</h1></body></html>', {
+      if (url.pathname.startsWith('/xhttp')) {
+        const rawProxy = extractProxyParam(url);
+        return await handleXhttpPacketUp(request, url, cfg, rawProxy);
+      }
+
+      if (url.pathname === '/health') {
+        return new Response(JSON.stringify({
+          ok: true,
+          brand: 'AutoVless',
+          v: cfg.v || 'v3.6',
+          protocols: ['vless-ws', 'trojan-ws', 'xhttp-packet-up'],
+          ts: Date.now()
+        }), {
           status: 200,
-          headers: { 'content-type': 'text/html; charset=utf-8' }
+          headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
         });
       }
 
-      const rawProxy = (url.searchParams.get('proxyip') || url.searchParams.get('relay') || url.searchParams.get('r') || '').trim();
-      return handleStream(request, cfg, rawProxy);
+      return new Response('<!doctype html><html><head><title>AutoVless Edge</title></head><body><h1>200 OK</h1></body></html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' }
+      });
     } catch (err) {
       return new Response(JSON.stringify({ ok: false, error: String(err && err.message || err) }), {
         status: 500,
@@ -93,41 +473,71 @@ export default {
   }
 };
 
-function parseHostPort(raw, defPort) {
-  const s = String(raw || '').trim();
-  if (!s) return [null, defPort];
-  if (s.charCodeAt(0) === 91) {
-    const end = s.indexOf(']');
-    if (end !== -1) {
-      const rest = s.slice(end + 1);
-      const p = rest.charCodeAt(0) === 58 ? Number(rest.slice(1)) : defPort;
-      return [s.slice(1, end), p || defPort];
-    }
-  }
-  const idx = s.lastIndexOf(':');
-  if (idx !== -1 && s.indexOf(':') === idx) {
-    return [s.slice(0, idx), Number(s.slice(idx + 1)) || defPort];
-  }
-  return [s, defPort];
-}
-
 function toU8(chunk) {
   if (chunk instanceof Uint8Array) return chunk;
   if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk);
   if (ArrayBuffer.isView(chunk)) return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-  return new TextEncoder().encode(String(chunk));
+  return TE.encode(String(chunk));
 }
 
-function b64ToU8(b64) {
+function concatU8(a, b) {
+  const out = new Uint8Array(a.byteLength + b.byteLength);
+  out.set(a, 0);
+  out.set(b, a.byteLength);
+  return out;
+}
+
+function b64UrlToU8(b64) {
   if (!b64) return null;
   try {
-    const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
+    let s = String(b64).split(',')[0].trim().replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    const bin = atob(s);
     const out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
   } catch (_) {
     return null;
   }
+}
+
+function u8ToB64Url(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function parseFirstPacket(chunk, cfg) {
+  const tr = decodeTrojan(chunk, cfg.h || '');
+  if (!tr.err) return { ok: true, proto: 'trojan', parsed: tr, respHead: null };
+  const vl = decodeVless(chunk, cfg.u || '');
+  if (!vl.err) return { ok: true, proto: 'vless', parsed: vl, respHead: new Uint8Array([vl.ver, 0]) };
+  return { ok: false };
+}
+
+function makeReadableWebSocketStream(ws, earlyHeader) {
+  let canceled = false;
+  return new ReadableStream({
+    start(controller) {
+      const early = b64UrlToU8(earlyHeader);
+      if (early && early.byteLength > 0) controller.enqueue(early);
+      ws.addEventListener('message', (event) => {
+        if (canceled) return;
+        try { controller.enqueue(toU8(event.data)); } catch (_) {}
+      });
+      ws.addEventListener('close', () => {
+        safeClose(ws);
+        if (!canceled) { canceled = true; try { controller.close(); } catch (_) {} }
+      });
+      ws.addEventListener('error', (err) => {
+        if (!canceled) { canceled = true; try { controller.error(err); } catch (_) {} }
+      });
+    },
+    cancel() {
+      canceled = true;
+      safeClose(ws);
+    }
+  });
 }
 
 function closeRemote(remoteBox) {
@@ -138,179 +548,106 @@ function closeRemote(remoteBox) {
   remoteBox.sock = null;
 }
 
-function handleStream(request, cfg, rawProxy) {
+async function handleWebSocket(request, cfg, rawProxy) {
   const pair = new WebSocketPair();
   const client = pair[0];
   const server = pair[1];
   server.accept();
 
+  const relays = buildRelayList(cfg, rawProxy);
   const remoteBox = { sock: null, writer: null, ready: false };
-  let isDns = false;
-  let dnsFn = null;
-  let closed = false;
+  let udpHandler = null;
+  let initialized = false;
 
-  // Direct by default! Only populate relays when explicitly enabled via ?proxyip=... or baked into cfg.r
-  let relayList = [];
-  if (rawProxy && rawProxy !== 'off' && rawProxy !== 'none') {
-    relayList = rawProxy.split(',').map((x) => x.trim()).filter(Boolean);
-  }
-  if (Array.isArray(cfg.r) && cfg.r.length > 0 && rawProxy !== 'off') {
-    for (const x of cfg.r) {
-      if (x && !relayList.includes(x)) relayList.push(x);
-    }
-  }
+  const earlyHdr = request.headers.get('sec-websocket-protocol') || '';
+  const readable = makeReadableWebSocketStream(server, earlyHdr);
 
-  let chain = Promise.resolve();
-
-  function enqueue(raw) {
-    chain = chain.then(async () => {
-      if (closed) return;
-      const u8 = toU8(raw);
-      if (isDns && dnsFn) {
-        await dnsFn(u8);
+  readable.pipeTo(new WritableStream({
+    async write(chunk) {
+      if (udpHandler) {
+        await udpHandler(chunk);
         return;
       }
-      if (remoteBox.ready && remoteBox.writer) {
-        await remoteBox.writer.write(u8);
+      if (initialized) {
+        if (remoteBox.ready && remoteBox.writer && chunk && chunk.byteLength > 0) {
+          await remoteBox.writer.write(chunk);
+        }
         return;
       }
+      initialized = true;
 
-      let parsed = decodeFrameB(u8, cfg.h || '');
-      let respHead = null;
-      if (parsed.err) {
-        const fa = decodeFrameA(u8, cfg.u || '');
-        if (fa.err) {
-          safeClose(server);
+      const res = parseFirstPacket(chunk, cfg);
+      if (!res.ok) {
+        safeClose(server);
+        return;
+      }
+      const { proto, parsed, respHead } = res;
+      const initData = chunk.subarray(parsed.idx);
+
+      if (parsed.udp) {
+        if (proto === 'vless' && parsed.port === 53) {
+          let head = respHead;
+          udpHandler = async (buf) => {
+            await processVlessDns(buf, head, (out) => { if (server.readyState === WS_OPEN) server.send(out); });
+            head = null;
+          };
+          await udpHandler(initData);
           return;
         }
-        parsed = fa;
-        respHead = new Uint8Array([fa.ver, 0]);
-      }
-
-      const initData = u8.subarray(parsed.idx);
-      if (parsed.udp) {
-        if (parsed.port === 53) {
-          isDns = true;
-          dnsFn = makeDns(server, respHead);
-          await dnsFn(initData);
+        if (proto === 'trojan') {
+          udpHandler = async (buf) => {
+            await processTrojanDns(buf, (out) => { if (server.readyState === WS_OPEN) server.send(out); });
+          };
+          await udpHandler(initData);
           return;
         }
         safeClose(server);
         return;
       }
 
-      await dialUpstream(remoteBox, parsed.host, parsed.port, initData, server, respHead, relayList);
-    }).catch(() => {
+      try {
+        const sock = await smartDialUpstream(parsed.host, parsed.port, relays);
+        const writer = sock.writable.getWriter();
+        remoteBox.sock = sock;
+        remoteBox.writer = writer;
+        if (initData && initData.byteLength > 0) await writer.write(initData);
+        remoteBox.ready = true;
+        pipeRemoteToWs(sock, remoteBox, server, respHead).catch(() => safeClose(server));
+      } catch (_) {
+        closeRemote(remoteBox);
+        safeClose(server);
+      }
+    },
+    close() {
       closeRemote(remoteBox);
       safeClose(server);
-    });
-  }
-
-  server.addEventListener('message', (e) => {
-    if (closed) return;
-    enqueue(e.data);
-  });
-  server.addEventListener('close', () => {
-    closed = true;
+    },
+    abort() {
+      closeRemote(remoteBox);
+      safeClose(server);
+    }
+  })).catch(() => {
     closeRemote(remoteBox);
     safeClose(server);
   });
-  server.addEventListener('error', () => {
-    closed = true;
-    closeRemote(remoteBox);
-    safeClose(server);
-  });
-
-  const earlyHdr = request.headers.get('sec-websocket-protocol') || '';
-  const early = b64ToU8(earlyHdr);
-  if (early) enqueue(early);
 
   return new Response(null, { status: 101, webSocket: client });
 }
 
-async function dialUpstream(remoteBox, host, port, initData, ws, respHead, relays) {
-  async function openAndSend(h, p) {
-    closeRemote(remoteBox);
-    const sock = connect({ hostname: h, port: Number(p) }, { allowHalfOpen: false });
-    if (sock.opened && typeof sock.opened.catch === 'function') sock.opened.catch(() => {});
-    if (sock.closed && typeof sock.closed.catch === 'function') sock.closed.catch(() => {});
-    const writer = sock.writable.getWriter();
-    remoteBox.sock = sock;
-    remoteBox.writer = writer;
-    if (initData && initData.byteLength > 0) {
-      await writer.write(initData);
-    }
-    remoteBox.ready = true;
-    return sock;
-  }
-
-  async function tryRelay(idx) {
-    if (idx >= relays.length || ws.readyState !== WS_OPEN) {
-      closeRemote(remoteBox);
-      safeClose(ws);
-      return;
-    }
-    const hp = parseHostPort(relays[idx], port);
-    if (!hp[0]) {
-      await tryRelay(idx + 1);
-      return;
-    }
-    try {
-      const sock = await openAndSend(hp[0], hp[1]);
-      const nextRetry = (idx + 1 < relays.length) ? () => tryRelay(idx + 1) : null;
-      readLoop(sock, remoteBox, ws, respHead, nextRetry).catch(() => safeClose(ws));
-    } catch (_) {
-      await tryRelay(idx + 1);
-    }
-  }
-
-  try {
-    const sock = await openAndSend(host, port);
-    const fallback = relays.length > 0 ? () => tryRelay(0) : null;
-    readLoop(sock, remoteBox, ws, respHead, fallback).catch(() => safeClose(ws));
-  } catch (_) {
-    if (relays.length > 0) {
-      await tryRelay(0).catch(() => safeClose(ws));
-    } else {
-      closeRemote(remoteBox);
-      safeClose(ws);
-    }
-  }
-}
-
-async function readLoop(sock, remoteBox, ws, respHead, onEmptyRetry) {
+async function pipeRemoteToWs(sock, remoteBox, ws, respHead) {
   let head = respHead;
-  let gotData = false;
   let reader = null;
-  let timer = null;
-
   try {
     reader = sock.readable.getReader();
-    if (onEmptyRetry) {
-      timer = setTimeout(() => {
-        if (!gotData) {
-          try { reader.cancel(); } catch (_) {}
-          try { sock.close(); } catch (_) {}
-        }
-      }, FIRST_BYTE_TIMEOUT_MS);
-    }
-
     while (true) {
       const res = await reader.read();
       if (res.done) break;
       const value = res.value;
       if (!value || value.byteLength === 0) continue;
-      if (!gotData) {
-        gotData = true;
-        if (timer) { clearTimeout(timer); timer = null; }
-      }
       if (ws.readyState !== WS_OPEN) break;
       const data = toU8(value);
       if (head) {
-        const merged = new Uint8Array(head.byteLength + data.byteLength);
-        merged.set(head, 0);
-        merged.set(data, head.byteLength);
-        ws.send(merged);
+        ws.send(concatU8(head, data));
         head = null;
       } else {
         ws.send(data);
@@ -318,60 +655,93 @@ async function readLoop(sock, remoteBox, ws, respHead, onEmptyRetry) {
     }
   } catch (_) {
   } finally {
-    if (timer) { clearTimeout(timer); timer = null; }
     try { if (reader) reader.releaseLock(); } catch (_) {}
     if (remoteBox.sock === sock) closeRemote(remoteBox);
     else { try { sock.close(); } catch (_) {} }
-  }
-
-  if (!gotData && onEmptyRetry && ws.readyState === WS_OPEN) {
-    await onEmptyRetry();
-  } else {
     safeClose(ws);
   }
 }
 
-function makeDns(ws, initHead) {
-  let head = initHead;
-  return async (buf) => {
+// Exact Dual-Layer DoH (`Tr`) from panel-silence-worker.js: POST 1.1.1.1 -> GET 8.8.8.8?dns=
+async function dohQuery(q) {
+  let ans = null;
+  try {
+    const r = await fetch('https://1.1.1.1/dns-query', {
+      method: 'POST',
+      headers: { 'content-type': 'application/dns-message', accept: 'application/dns-message' },
+      body: q,
+      signal: AbortSignal.timeout(4000)
+    });
+    if (r.ok) ans = new Uint8Array(await r.arrayBuffer());
+  } catch (_) {}
+  if (!ans || !ans.length) {
     try {
-      let off = 0;
-      while (off + 2 <= buf.byteLength) {
-        const len = (buf[off] << 8) | buf[off + 1];
-        if (off + 2 + len > buf.byteLength) break;
-        const q = buf.subarray(off + 2, off + 2 + len);
-        off += 2 + len;
-        let r = null;
-        try {
-          r = await fetch('https://1.1.1.1/dns-query', {
-            method: 'POST',
-            headers: { 'content-type': 'application/dns-message' },
-            body: q
-          });
-        } catch (_) {}
-        if (!r || !r.ok) {
-          r = await fetch('https://dns.google/dns-query', {
-            method: 'POST',
-            headers: { 'content-type': 'application/dns-message' },
-            body: q
-          });
-        }
-        const ans = new Uint8Array(await r.arrayBuffer());
-        const plen = head ? head.byteLength : 0;
-        const out = new Uint8Array(plen + 2 + ans.byteLength);
-        if (head) { out.set(head, 0); head = null; }
-        out[plen] = (ans.byteLength >> 8) & 255;
-        out[plen + 1] = ans.byteLength & 255;
-        out.set(ans, plen + 2);
-        if (ws.readyState === WS_OPEN) ws.send(out);
-      }
+      const r2 = await fetch('https://8.8.8.8/resolve?dns=' + u8ToB64Url(q), {
+        headers: { accept: 'application/dns-message' },
+        signal: AbortSignal.timeout(4000)
+      });
+      if (r2.ok) ans = new Uint8Array(await r2.arrayBuffer());
     } catch (_) {}
-  };
+  }
+  return ans || new Uint8Array(0);
 }
 
-function decodeFrameB(u8, expectedHash) {
+async function processVlessDns(buf, initHead, sendFn) {
+  let head = initHead;
+  let off = 0;
+  while (off + 2 <= buf.byteLength) {
+    const len = (buf[off] << 8) | buf[off + 1];
+    if (off + 2 + len > buf.byteLength) break;
+    const q = buf.subarray(off + 2, off + 2 + len);
+    off += 2 + len;
+    const ans = await dohQuery(q);
+    if (!ans.byteLength) continue;
+    const plen = head ? head.byteLength : 0;
+    const out = new Uint8Array(plen + 2 + ans.byteLength);
+    if (head) { out.set(head, 0); head = null; }
+    out[plen] = (ans.byteLength >> 8) & 255;
+    out[plen + 1] = ans.byteLength & 255;
+    out.set(ans, plen + 2);
+    sendFn(out);
+  }
+}
+
+async function processTrojanDns(buf, sendFn) {
+  let off = 0;
+  while (off + 8 <= buf.byteLength) {
+    const startOff = off;
+    const atyp = buf[off++];
+    if (atyp === 1) { if (off + 4 > buf.byteLength) break; off += 4; }
+    else if (atyp === 3) { const dl = buf[off++]; if (off + dl > buf.byteLength) break; off += dl; }
+    else if (atyp === 4) { if (off + 16 > buf.byteLength) break; off += 16; }
+    else break;
+    if (off + 6 > buf.byteLength) break;
+    const port = (buf[off] << 8) | buf[off + 1];
+    const addrHeaderEnd = off + 2;
+    const len = (buf[off + 2] << 8) | buf[off + 3];
+    if (buf[off + 4] !== 13 || buf[off + 5] !== 10) break;
+    off += 6;
+    if (off + len > buf.byteLength) break;
+    const q = buf.subarray(off, off + len);
+    off += len;
+    if (port !== 53) continue;
+    const ans = await dohQuery(q);
+    if (!ans.byteLength) continue;
+    const addrHdr = buf.subarray(startOff, addrHeaderEnd);
+    const out = new Uint8Array(addrHdr.byteLength + 4 + ans.byteLength);
+    out.set(addrHdr, 0);
+    out[addrHdr.byteLength] = (ans.byteLength >> 8) & 255;
+    out[addrHdr.byteLength + 1] = ans.byteLength & 255;
+    out[addrHdr.byteLength + 2] = 13;
+    out[addrHdr.byteLength + 3] = 10;
+    out.set(ans, addrHdr.byteLength + 4);
+    sendFn(out);
+  }
+}
+
+function decodeTrojan(u8, expectedHash) {
   if (!expectedHash || u8.byteLength < 64 || u8[56] !== 13 || u8[57] !== 10) return { err: true };
-  const h = new TextDecoder().decode(u8.subarray(0, 56)).toLowerCase();
+  const h = TD.decode(u8.subarray(0, 56)).toLowerCase();
   if (h !== expectedHash.toLowerCase()) return { err: true };
   const cmd = u8[58];
   if (cmd !== 1 && cmd !== 3) return { err: true };
@@ -384,7 +754,7 @@ function decodeFrameB(u8, expectedHash) {
   } else if (atyp === 3) {
     const dl = u8[idx++];
     if (idx + dl > u8.byteLength) return { err: true };
-    host = new TextDecoder().decode(u8.subarray(idx, idx + dl));
+    host = TD.decode(u8.subarray(idx, idx + dl));
     idx += dl;
   } else if (atyp === 4) {
     if (idx + 16 > u8.byteLength) return { err: true };
@@ -400,7 +770,7 @@ function decodeFrameB(u8, expectedHash) {
   return { err: false, host, port, idx, udp: cmd === 3 };
 }
 
-function decodeFrameA(u8, expectedUid) {
+function decodeVless(u8, expectedUid) {
   if (!expectedUid || u8.byteLength < 24) return { err: true };
   const ver = u8[0];
   if (toUuid(u8.subarray(1, 17)).toLowerCase() !== expectedUid.toLowerCase()) return { err: true };
@@ -419,7 +789,7 @@ function decodeFrameA(u8, expectedUid) {
   } else if (at === 2) {
     const dl = u8[idx++];
     if (idx + dl > u8.byteLength) return { err: true };
-    host = new TextDecoder().decode(u8.subarray(idx, idx + dl));
+    host = TD.decode(u8.subarray(idx, idx + dl));
     idx += dl;
   } else if (at === 3) {
     if (idx + 16 > u8.byteLength) return { err: true };
@@ -465,13 +835,11 @@ def build_worker_payload(
     trojan_password: str,
     proxy_ip: str = "",
 ) -> tuple[str, list[dict]]:
-    """
-    V24: By default `proxy_ip=""` -> `r: []` (pure direct mode, ZERO public ProxyIP interference!).
-    Users can enable ProxyIP per-config via WS query `?proxyip=...` at any time without redeploying.
-    """
     safe_tpass = trojan_password.replace("'", "").replace('"', "").strip()
     trojan_hash = hashlib.sha224(safe_tpass.encode("utf-8")).hexdigest()
     proxies = [p.strip() for p in [proxy_ip] if p and p.strip()]
+    if not proxies:
+        proxies = list(DEFAULT_RACE_PROXY_IPS)
 
     cfg_obj = {
         "u": user_uuid.strip(),

@@ -5,7 +5,7 @@ REPO_URL="${REPO_URL:-https://github.com/arjeyproject/panelcf.git}"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/panelcf}"
 
 echo "============================================================"
-echo "  CFHub V24 — One-Click Installer (Bot + iOS Mini App + 24/7)"
+echo "  AutoVless V3.6 — One-Click Installer (Bot + iOS Mini App + 24/7)"
 echo "============================================================"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -76,7 +76,7 @@ __WD_EOF__
 chmod +x /usr/local/bin/cfhub-watchdog.sh
 (crontab -l 2>/dev/null | grep -v "cfhub-watchdog.sh"; echo "*/2 * * * * /usr/local/bin/cfhub-watchdog.sh") | crontab - || true
 
-echo ">>> [5/5] Building and starting telegram_bot (V24)..."
+echo ">>> [5/5] Building and starting telegram_bot (V3.6)..."
 docker compose up -d --build --no-deps telegram_bot
 sleep 5
 echo -n "Health check: "
