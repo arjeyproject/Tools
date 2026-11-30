@@ -133,7 +133,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
             return web.Response(
                 text=json.dumps(arr, ensure_ascii=False, indent=2),
                 content_type="application/json",
-                headers={"Profile-Title": "AutoVless V3.6 Fragment", "Profile-Update-Interval": "2", "Cache-Control": "no-store"},
+                headers={"Profile-Title": "AutoVless V4.0 Fragment", "Profile-Update-Interval": "2", "Cache-Control": "no-store"},
             )
 
         proto_f = request.query.get("proto", request.query.get("port", "all")).strip().lower()
@@ -142,22 +142,22 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         )
         if proto_f in ("vless", "vl"):
             lines = [x["uri"] for x in suite["vless_all"]]
-            title = "AutoVless V3.6 VLESS"
+            title = "AutoVless V4.0 VLESS"
         elif proto_f in ("trojan", "tr"):
             lines = [x["uri"] for x in suite["trojan_all"]]
-            title = "AutoVless V3.6 Trojan"
+            title = "AutoVless V4.0 Trojan"
         elif proto_f == "xhttp":
             lines = [x["uri"] for x in suite["xhttp"]]
-            title = "AutoVless V3.6 XHTTP"
+            title = "AutoVless V4.0 XHTTP"
         elif proto_f in ("443", "tls"):
             lines = [x["uri"] for x in suite["vless_tls"]] + [x["uri"] for x in suite["trojan_tls"]]
-            title = "AutoVless V3.6 TLS"
+            title = "AutoVless V4.0 TLS"
         elif proto_f in ("80", "http", "http80"):
             lines = [x["uri"] for x in suite["vless_http"]] + [x["uri"] for x in suite["trojan_http"]]
-            title = "AutoVless V3.6 HTTP"
+            title = "AutoVless V4.0 HTTP"
         else:
             lines = suite["all_uris"]
-            title = "AutoVless V3.6 All-in-One"
+            title = "AutoVless V4.0 All-in-One"
         raw_lines = "\n".join(lines)
         b64_payload = base64.b64encode(raw_lines.encode("utf-8")).decode("ascii")
         return web.Response(
@@ -397,7 +397,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
             tasks.append(check_http_port80_routes_worker(http_h, clean_ip, 80))
         res_t = await asyncio.gather(*tasks)
         (h_ok, h_ms, h_m), (v_ok, v_ms, v_m), (t_ok, t_ms, t_m) = res_t[:3]
-        p80_ok, p80_ms, p80_m = res_t[3] if len(res_t) > 3 else (False, None, "Update V3.6")
+        p80_ok, p80_ms, p80_m = res_t[3] if len(res_t) > 3 else (False, None, "Update V4.0")
         panel["last_health_ok"] = bool(h_ok and (v_ok or t_ok))
         store.save()
         return web.json_response({
@@ -715,5 +715,5 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
-    logger.info("V3.6 iOS Minimalist Mini App listening on http://0.0.0.0:%s", port)
+    logger.info("V4.0 iOS Minimalist Mini App listening on http://0.0.0.0:%s", port)
     return runner

@@ -35,25 +35,67 @@ from app.bot.worker_template import CURATED_PROXY_IPS
 
 logger = logging.getLogger(__name__)
 
-WARP_V4_PREFIXES = ["162.159.192", "162.159.193", "162.159.195", "188.114.96", "188.114.97", "188.114.98", "188.114.99"]
-WARP_UDP_PORTS = [2408, 854, 859, 864, 878, 880, 890, 891, 894, 903, 908, 928, 934, 939, 942, 945, 955, 1002, 1018, 1074, 1701, 1843, 2371, 4500]
+WARP_V4_PREFIXES = [
+    # warp-scout subnet matrix: Cloudflare WARP anycast ranges (README "Подбор точки входа")
+    "162.159.192", "162.159.193", "162.159.195",
+    "8.6.112", "8.34.70", "8.34.146", "8.35.211",
+    "8.39.125", "8.39.204", "8.39.214", "8.47.69",
+    "188.114.96", "188.114.97", "188.114.98", "188.114.99",
+]
+WARP_UDP_PORTS = [
+    # warp-scout documented WARP port list
+    500, 854, 859, 864, 878, 880, 890, 891, 894, 903, 908, 928, 934, 939, 942,
+    943, 945, 946, 955, 968, 987, 988, 1002, 1010, 1014, 1018, 1070, 1074, 1180,
+    1387, 1701, 2408, 2506, 3138, 3476, 3581, 3854, 4177, 4198, 4233, 4500,
+    5279, 5956, 7103, 7152, 7156, 7281, 7559, 8319, 8742, 8854, 8886,
+]
+
+
+def generate_warp_v4_candidates(count: int = 120) -> list[tuple[str, int]]:
+    """
+    WarpScout stratified sampling: every (subnet x port) pair gets its own share of the
+    budget so the scan never collapses into one subnet. Octets 1..10 only — behavioral
+    difference inside a /24 is nil and the scan is 25x shorter (warp-scout EndpointPool).
+    """
+    count = max(8, min(count, 4000))
+    pairs = [(s, p) for s in WARP_V4_PREFIXES for p in WARP_UDP_PORTS]
+    per_pair = count / len(pairs)
+    candidates: list[tuple[str, int]] = []
+    # stratum 1: guaranteed share per subnet for the top carrier ports
+    core_ports = {2408, 854, 908, 500, 4500, 1074}
+    for s in WARP_V4_PREFIXES:
+        for p in sorted(core_ports)[:4]:
+            candidates.append((f"{s}.1", p))
+    # stratum 2: spread the rest of the budget evenly across the matrix
+    random.shuffle(pairs)
+    idx = 0
+    while len(candidates) < count:
+        subnet, port = pairs[idx % len(pairs)]
+        octet = 1 + ((idx // len(pairs)) * (2 if per_pair >= 2 else 1) + random.randint(0, 1)) % 10
+        cand = (f"{subnet}.{octet}", port)
+        if cand not in candidates:
+            candidates.append(cand)
+        idx += 1
+        if idx > count * 8:
+            break
+    return candidates[:count]
+
 
 ProgressCallback = Callable[[int, str], Awaitable[None]]
 
 
-def generate_warp_v4_candidates(count: int = 24) -> list[tuple[str, int]]:
-    base = [
-        ("162.159.192.1", 2408), ("162.159.192.8", 854), ("162.159.193.1", 2408),
-        ("162.159.193.10", 894), ("162.159.195.1", 2408), ("162.159.195.5", 908),
-        ("188.114.96.1", 2408), ("188.114.97.1", 1074), ("188.114.98.1", 939), ("188.114.99.1", 1843),
-    ]
-    seen = set(base)
-    while len(base) < count:
-        pair = (f"{random.choice(WARP_V4_PREFIXES)}.{random.randint(1, 250)}", random.choice(WARP_UDP_PORTS))
-        if pair not in seen:
-            seen.add(pair)
-            base.append(pair)
-    return base
+async def _handshake_probe_multi(host: str, port: int, priv: str, peer: str, reserved: list[int] | None, attempts: int = 2) -> tuple[bool, float | None]:
+    """WarpScout probe discipline: the first datagram on lossy paths is regularly lost,
+    so each endpoint gets `attempts` handshake initiations before being marked dead."""
+    ok, rtt = await probe_real_warp_handshake(host, port, priv, peer, reserved=reserved, timeout_sec=1.4)
+    if ok:
+        return ok, rtt
+    for _ in range(max(0, attempts - 1)):
+        await asyncio.sleep(0.45)
+        ok, rtt = await probe_real_warp_handshake(host, port, priv, peer, reserved=reserved, timeout_sec=1.4)
+        if ok:
+            return ok, rtt
+    return False, None
 
 
 async def _fallback_tcp_rtt(host: str, timeout_sec: float = 1.6) -> tuple[bool, float | None]:
@@ -189,16 +231,16 @@ class BackgroundScannerEngine:
                 probe_dev = await self._ensure_probe_device()
                 has_v6 = await check_vps_ipv6_capable()
                 now = datetime.now(timezone.utc)
-                sem = asyncio.Semaphore(16)
+                sem = asyncio.Semaphore(48)
+                scan_count = int(self.store.data["settings"].get("wg_scan_count", 120))
+                v4_cands = generate_warp_v4_candidates(scan_count)
 
                 async def _test_pair(host: str, port: int, version: int):
                     async with sem:
-                        ok, rtt = await probe_real_warp_handshake(
+                        ok, rtt = await _handshake_probe_multi(
                             host, port, probe_dev["private_key"], probe_dev["peer_public_key"],
-                            reserved=probe_dev["reserved"], timeout_sec=1.6,
+                            probe_dev["reserved"], attempts=2,
                         )
-                        if not ok or rtt is None:
-                            ok, rtt = await _fallback_tcp_rtt(host, timeout_sec=1.6)
                         if not ok or rtt is None:
                             return None
                         return {
@@ -206,9 +248,9 @@ class BackgroundScannerEngine:
                             "ip_version": version, "latency_ms": rtt, "tested_at": now.isoformat(),
                         }
 
-                await _rep(45, "در حال اسکن سریع ۲۴ رله IPv4 کلودفلر WARP...")
-                v4_res = await asyncio.gather(*(_test_pair(h, p, 4) for h, p in generate_warp_v4_candidates(24)))
-                v4_ok = sorted([x for x in v4_res if x], key=lambda x: x["latency_ms"])[:20]
+                await _rep(45, f"اسکن Handshake واقعی روی {len(v4_cands)} رله IPv4 کلودفلر WARP...")
+                v4_res = await asyncio.gather(*(_test_pair(h, p, 4) for h, p in v4_cands))
+                v4_ok = sorted([x for x in v4_res if x], key=lambda x: x["latency_ms"])[:12]
                 if v4_ok:
                     self.store.data["warp_v4_pool"] = v4_ok
 
@@ -430,7 +472,7 @@ class BackgroundScannerEngine:
                             "ip_version": version, "latency_ms": rtt, "tested_at": now.isoformat(),
                         }
 
-                w_tasks = [asyncio.gather(*(_test_pair(h, p, 4) for h, p in generate_warp_v4_candidates(20)))]
+                w_tasks = [asyncio.gather(*(_test_pair(h, p, 4) for h, p in generate_warp_v4_candidates(30)))]
                 w_tasks.append(asyncio.gather(*(probe_proxy_ip(p, timeout_sec=1.8) for p in CURATED_PROXY_IPS)))
                 if has_v6:
                     w_tasks.append(asyncio.gather(*(_test_pair(*split_endpoint(ep), 6) for ep in OFFICIAL_WARP_IPV6_ENDPOINTS)))
@@ -500,6 +542,17 @@ class BackgroundScannerEngine:
         ep6 = v6[0]["endpoint"] if v6 else OFFICIAL_WARP_IPV6_ENDPOINTS[0]
         ping = v4[0]["latency_ms"] if v4 else (v6[0]["latency_ms"] if v6 else None)
         return ep4, ep6, ping
+
+    def get_warp_shortlist(self, count: int = 10) -> list[dict[str, Any]]:
+        """WarpScout "best configs" shortlist: top endpoints across both families, ranked by rtt."""
+        items: list[dict[str, Any]] = []
+        for x in self.store.data.get("warp_v4_pool", []):
+            items.append({"endpoint": x["endpoint"], "ip_version": x.get("ip_version", 4), "latency_ms": x.get("latency_ms")})
+        for x in self.store.data.get("warp_v6_pool", []):
+            items.append({"endpoint": x["endpoint"], "ip_version": x.get("ip_version", 6), "latency_ms": x.get("latency_ms")})
+        ranked = sorted([x for x in items if x.get("latency_ms")], key=lambda x: x["latency_ms"])
+        unranked = [x for x in items if not x.get("latency_ms")]
+        return (ranked + unranked)[:count]
 
     def get_proxy_ip_pool(self) -> list[dict[str, Any]]:
         pool = list(self.store.data.get("proxy_ip_pool") or [])

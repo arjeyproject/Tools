@@ -59,8 +59,8 @@ class CandidateMetricsInput:
     stability_score: float = 0.0
     total_observations: int = 0
     failed_observations: int = 0
-    testing_diversity: int = 1
     compatible_protocols: list[str] = field(default_factory=list)
+    testing_diversity: int = 1
     historical_score: float | None = None
     last_tested_at: datetime | None = None
 

@@ -226,7 +226,7 @@ MINI_APP_HTML = r"""<!doctype html>
   .hidden { display: none !important; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; direction: ltr; unicode-bidi: embed; }
 
-  /* ===== AutoVless V3.6 Motion Graphics & iOS 18 Polish ===== */
+  /* ===== AutoVless V4.0 Motion Graphics & iOS 18 Polish ===== */
   .ambient-glow {
     position: fixed; top: -90px; left: 50%; transform: translateX(-50%);
     width: 340px; height: 220px; border-radius: 50%; pointer-events: none; z-index: 0;
@@ -278,7 +278,7 @@ MINI_APP_HTML = r"""<!doctype html>
   .tbtn { transition: color .18s ease, transform .18s cubic-bezier(0.22,1,0.36,1); }
   .tbtn.active { transform: translateY(-1px); }
 
-  /* ===== V3.6 Shimmer Skeleton Loader & Live Scan HUD ===== */
+  /* ===== V4.0 Shimmer Skeleton Loader & Live Scan HUD ===== */
   .skel {
     height: 46px; border-radius: 10px; margin: 8px 12px;
     background: linear-gradient(90deg, var(--seg-bg) 25%, rgba(150,150,165,0.22) 50%, var(--seg-bg) 75%);
@@ -316,7 +316,7 @@ MINI_APP_HTML = r"""<!doctype html>
   .spin-ic { display: inline-block; animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
-  /* ===== V3.6 Protocol Hub Pills ===== */
+  /* ===== V4.0 Protocol Hub Pills ===== */
   .proto-bar {
     display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;
     margin-bottom: 10px;
@@ -344,7 +344,7 @@ MINI_APP_HTML = r"""<!doctype html>
     <span class="logo-badge"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>
     <span>AutoVless</span>
     <span class="dot-live"></span>
-    <span class="ver-chip">V3.6</span>
+    <span class="ver-chip">V4.0</span>
   </div>
   <div class="top-btns">
     <button class="pill-btn" id="btnLang" onclick="toggleLang()">EN</button>
@@ -394,7 +394,7 @@ MINI_APP_HTML = r"""<!doctype html>
       <div class="card">
         <div class="row">
           <div class="row-m">
-            <div class="row-t"><span data-i18n="active_panel"></span> <span id="pnlVerBadge" class="bdg b-g">V3.6</span></div>
+            <div class="row-t"><span data-i18n="active_panel"></span> <span id="pnlVerBadge" class="bdg b-g">V4.0</span></div>
             <div id="pnlHost" class="row-s mono">-</div>
           </div>
           <div style="display:flex;gap:5px;">
@@ -694,7 +694,7 @@ const I18N = {
     create_title: 'ساخت پنل رایگان اختصاصی',
     create_desc: 'توکن کلودفلر را وارد کنید تا پنل VLESS و Trojan شما بدون ProxyIP (مستقیم و پرسرعت) ساخته شود.',
     get_token: '🔑 دریافت توکن', cf_signup: '🌐 ثبت‌نام کلودفلر',
-    token_ph: 'Cloudflare API Token را پیست کنید...', deploy_btn: '🚀 ساخت پنل V3.6',
+    token_ph: 'Cloudflare API Token را پیست کنید...', deploy_btn: '🚀 ساخت پنل V4.0',
     active_panel: 'پنل فعال', copy_sub: 'Auto-Sub',
     proxy_ip_title: 'ProxyIP اختیاری',
     proxy_off_bdg: 'خاموش', proxy_on_bdg: 'روشن',
@@ -705,7 +705,7 @@ const I18N = {
     copy_all: '📋 کپی هر ۸ کانفیگ', rotate_ips: '🔄 تعویض ۴ IP جدید',
     panel_tools: 'ابزارهای پنل',
     e2e_title: 'تست سرتاسری پنل', e2e_sub: 'بررسی Health، VLESS و Trojan', run_btn: 'اجرا',
-    update_core: 'هسته پنل (V3.6)', update_core_sub: 'به‌روزرسانی روی Cloudflare Pages',
+    update_core: 'هسته پنل (V4.0)', update_core_sub: 'به‌روزرسانی روی Cloudflare Pages',
     update_btn: 'آپدیت', updated_btn: 'آپدیت هستید',
     frag_title: 'Auto-Fragment (JSON)', frag_sub: 'ویژه فیلترینگ شدید', copy_btn: 'کپی',
     delete_panel: 'حذف پنل فعلی', delete_panel_sub: 'قطع اتصال و حذف توکن', delete_btn: 'حذف',
@@ -740,7 +740,7 @@ const I18N = {
     create_title: 'Create Free Private Panel',
     create_desc: 'Paste your Cloudflare API token to deploy your VLESS & Trojan panel (Direct mode, ProxyIP OFF by default).',
     get_token: '🔑 Get Token', cf_signup: '🌐 Sign Up',
-    token_ph: 'Paste Cloudflare API Token...', deploy_btn: '🚀 Deploy V3.6 Panel',
+    token_ph: 'Paste Cloudflare API Token...', deploy_btn: '🚀 Deploy V4.0 Panel',
     active_panel: 'Active Panel', copy_sub: 'Auto-Sub',
     proxy_ip_title: 'Optional ProxyIP',
     proxy_off_bdg: 'OFF', proxy_on_bdg: 'ON',
@@ -751,7 +751,7 @@ const I18N = {
     copy_all: '📋 Copy All 8 Configs', rotate_ips: '🔄 Rotate 4 Fresh IPs',
     panel_tools: 'Panel Actions',
     e2e_title: 'End-to-End Test', e2e_sub: 'Check Health, VLESS & Trojan', run_btn: 'Run',
-    update_core: 'Panel Core (V3.6)', update_core_sub: 'Redeploy latest worker to Pages',
+    update_core: 'Panel Core (V4.0)', update_core_sub: 'Redeploy latest worker to Pages',
     update_btn: 'Update', updated_btn: 'Up to Date',
     frag_title: 'Auto-Fragment (JSON)', frag_sub: 'For heavy DPI filtering', copy_btn: 'Copy',
     delete_panel: 'Delete Panel', delete_panel_sub: 'Disconnect & remove token', delete_btn: 'Delete',
@@ -1135,7 +1135,7 @@ async function deployPanel() {
   try {
     await api('/api/v3.6/panel/deploy', 'POST', { api_token: token });
     document.getElementById('inpCfToken').value = '';
-    toast('🎉 V3.6 Ready!');
+    toast('🎉 V4.0 Ready!');
     await bootstrap();
   } catch (e) { toast('❌ ' + e.message); }
   finally { btn.disabled = false; btn.textContent = t('deploy_btn'); }
@@ -1146,7 +1146,7 @@ async function redeployPanel() {
   btn.disabled = true; btn.textContent = '⏳...';
   try {
     await api('/api/v3.6/panel/redeploy', 'POST', {});
-    toast('✅ V3.6 Updated!');
+    toast('✅ V4.0 Updated!');
     await bootstrap();
   } catch (e) { toast('❌ ' + e.message); }
   finally { btn.disabled = false; }
@@ -1163,7 +1163,7 @@ async function runE2ETest() {
         <div class="row"><div class="row-t">Clean IP Health</div><span class="bdg ${d.health.ok?'b-g':'b-r'}">${d.health.ok ? d.health.ms+'ms' : 'ERR'}</span></div>
         <div class="row"><div class="row-t">VLESS Tunnel</div><span class="bdg ${d.vless.ok?'b-g':'b-r'}">${d.vless.ok ? d.vless.ms+'ms' : 'ERR'}</span></div>
         <div class="row"><div class="row-t">Trojan Tunnel</div><span class="bdg ${d.trojan.ok?'b-g':'b-r'}">${d.trojan.ok ? d.trojan.ms+'ms' : 'ERR'}</span></div>
-        <div class="row"><div class="row-t">Port 80 (No-TLS)</div><span class="bdg ${d.port80&&d.port80.ok?'b-g':'b-o'}">${d.port80&&d.port80.ok ? d.port80.ms+'ms' : (d.port80?d.port80.msg:'Update V3.6')}</span></div>
+        <div class="row"><div class="row-t">Port 80 (No-TLS)</div><span class="bdg ${d.port80&&d.port80.ok?'b-g':'b-o'}">${d.port80&&d.port80.ok ? d.port80.ms+'ms' : (d.port80?d.port80.msg:'Update V4.0')}</span></div>
       </div>
       <button class="btn btn-blue" onclick="closeSheet()">${t('sheet_close')}</button>
     `);

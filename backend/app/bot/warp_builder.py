@@ -10,6 +10,8 @@ import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import x25519
 
+from app.bot.wg_profiles import JunkProfile, awg_interface_lines, resolve_profile
+
 PlatformType = Literal["ios", "android", "windows"]
 IPMode = Literal["ipv4", "ipv6", "dual"]
 
@@ -130,12 +132,14 @@ def format_beautiful_name(prefix: str, proto: str, ping_ms: float | None = None,
 def build_warp_bundle(
     reg: WarpRegistration, ep_v4: str, ep_v6: str, platform: PlatformType,
     ip_mode: IPMode = "ipv6", ping_ms: float | None = None, brand: str = "AutoVless",
+    profile_id: str = "tls-fixed",
 ) -> dict:
     """
-    V19 Iran / Tehran Anti-DPI WARP & WireGuard Bundle:
-      - Uses Iran-tuned UDP Noise (`ifp=40-80&ifps=40-100&ifpd=4-8&ifpm=m4`) for Hiddify/Karing/Streisand.
-      - Adds `wnoise=quic&wnoisecount=15&wnoisedelay=10-20&wpayloadsize=10-20` to `wireguard://` for v2rayNG/MahsaNG.
-      - Uses AmneziaWG junk packet obfuscation (`Jc=5, Jmin=50, Jmax=100`, `MTU=1280`) to bypass Iran UDP DPI.
+    V4.0 WarpScout / Iran Anti-DPI WireGuard Bundle:
+      - WarpScout DPI profile library (none / tls-fixed / quic:<sni> / sip / http-get) -> AmneziaWG junk.
+      - Iran-tuned UDP Noise (`ifp=40-80&ifps=40-100&ifpd=4-8&ifpm=m4`) for Hiddify/Karing/Streisand.
+      - `wnoise=quic&...` on `wireguard://` for v2rayNG/MahsaNG.
+      - Emits BOTH an AmneziaWG .conf (with the selected junk profile) and a stock WireGuard .conf.
     """
     h4, p4 = split_endpoint(ep_v4)
     h6, p6 = split_endpoint(ep_v6)
@@ -179,23 +183,21 @@ def build_warp_bundle(
         f"&&detour=warp://{secondary_hp}?ifp=40-80&ifps=40-100&ifpd=4-8&ifpm=m4#{quote(f'🌍Exit•{brand}')}"
     )
 
-    # AmneziaWG (AWG) config tuned for Iran/Tehran UDP DPI
+    # WarpScout DPI profile -> AmneziaWG junk block (I1/I2 templates + S/J/H params)
+    profile: JunkProfile = resolve_profile(profile_id)
+    junk_lines = awg_interface_lines(profile) if profile_id != "none" else [
+        "S1 = 0", "S2 = 0", "S3 = 0", "S4 = 0", "Jc = 0",
+    ]
+
+    # AmneziaWG (AWG) config with the selected WarpScout profile
     amnezia_conf = "\n".join([
-        f"# {wg_label}",
+        f"# {wg_label} | WarpScout profile: {profile.pid}",
         "[Interface]",
         f"PrivateKey = {reg.private_key}",
         f"Address = {', '.join(local_addrs)}",
         f"DNS = {wg_dns}",
         f"MTU = {mtu}",
-        "Jc = 5",
-        "Jmin = 50",
-        "Jmax = 100",
-        "S1 = 0",
-        "S2 = 0",
-        "H1 = 1",
-        "H2 = 2",
-        "H3 = 3",
-        "H4 = 4",
+        *junk_lines,
         "",
         "[Peer]",
         f"PublicKey = {reg.peer_public_key}",
@@ -204,13 +206,35 @@ def build_warp_bundle(
         "PersistentKeepalive = 25",
     ]) + "\n"
 
+    # Stock WireGuard config (official app / wg-quick): AWG-only junk params stripped.
+    stock_conf = "\n".join([
+        f"# {wg_label} | stock WireGuard",
+        "[Interface]",
+        f"PrivateKey = {reg.private_key}",
+        f"Address = {', '.join(local_addrs)}",
+        f"DNS = {wg_dns}",
+        f"MTU = {mtu}",
+        "",
+        "[Peer]",
+        f"PublicKey = {reg.peer_public_key}",
+        f"AllowedIPs = {', '.join(allowed_ips)}",
+        f"Endpoint = {primary_hp}",
+        "PersistentKeepalive = 25",
+    ]) + "\n"
+
+    safe_profile = profile.pid.replace(":", "_")
     return {
         "label": wg_label,
         "endpoint": primary_hp,
+        "ip_mode": ip_mode,
+        "profile": profile.pid,
+        "profile_note": profile.note_fa,
         "wireguard_uri": wireguard_uri,
         "warp_auto_uri": warp_auto_uri,
         "wow_uri": wow_uri,
         "amnezia_conf": amnezia_conf,
-        "amnezia_filename": f"autovless_awg_iran_{ip_mode}_{platform}.conf",
+        "amnezia_filename": f"autovless_awg_{safe_profile}_{ip_mode}_{platform}.conf",
+        "stock_conf": stock_conf,
+        "stock_filename": f"autovless_wg_{safe_profile}_{ip_mode}_{platform}.conf",
         "reserved": reserved,
     }

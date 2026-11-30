@@ -16,7 +16,7 @@ CLOUDFLARE_DIRECT_TOKEN_URL = (
     "%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C"
     "%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C"
     "%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D"
-    "%5D&accountId=*&zoneId=all&name=AutoVlessV36"
+    "%5D&accountId=*&zoneId=all&name=AutoVlessV40"
 )
 CLOUDFLARE_SIGNUP_URL = "https://dash.cloudflare.com/sign-up"
 
@@ -45,12 +45,11 @@ def kb(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
 
 
 def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "fa", webapp_url: str = "") -> InlineKeyboardMarkup:
+    """V4.0 — WireGuard-first menu. The old free-panel button is replaced by the WireGuard hub."""
     if lang == "en":
-        top = [btn("🎛️ My Panel (VLESS • Trojan • XHTTP)", callback_data="m:mypanel", style="success")] if has_panel else [btn("🚀 Create Free Panel (VLESS + Trojan)", callback_data="m:turbo", style="success")]
         rows = [
-            top,
-            [btn("✈️ Telegram Proxy (MTProto)", callback_data="m:mtproto", style="danger"), btn("🛡️ WARP / WG", callback_data="m:warp", style="danger")],
-            [btn("📶 Clean IPs by Operator", callback_data="m:isp", style="primary")],
+            [btn("🛡️ Free WireGuard Config Maker", callback_data="wg:home", style="success")],
+            [btn("✈️ Telegram Proxy (MTProto)", callback_data="m:mtproto", style="danger"), btn("📶 Clean IPs by Operator", callback_data="m:isp", style="primary")],
             [btn("📱 Apps", callback_data="m:apps", style="primary"), btn("📖 Guide", callback_data="m:guide", style="primary")],
             [btn("💬 Support", callback_data="m:support", style="primary"), btn("🇮🇷 فارسی", callback_data="m:lang", style="primary")],
         ]
@@ -60,11 +59,9 @@ def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "f
             rows.append([btn("🛠️ Admin Panel", callback_data="adm:home", style="danger")])
         return kb(rows)
 
-    top = [btn("🎛️ پنل من (VLESS • Trojan • XHTTP)", callback_data="m:mypanel", style="success")] if has_panel else [btn("🚀 ساخت پنل رایگان (VLESS + Trojan)", callback_data="m:turbo", style="success")]
     rows = [
-        top,
-        [btn("✈️ پروکسی تلگرام (MTProto)", callback_data="m:mtproto", style="danger"), btn("🛡️ کانفیگ WARP", callback_data="m:warp", style="danger")],
-        [btn("📶 آی‌پی تمیز اپراتورها", callback_data="m:isp", style="primary")],
+        [btn("🛡️ کانفیگ‌ساز رایگان وایرگارد", callback_data="wg:home", style="success")],
+        [btn("✈️ پروکسی تلگرام (MTProto)", callback_data="m:mtproto", style="danger"), btn("📶 آی‌پی تمیز اپراتورها", callback_data="m:isp", style="primary")],
         [btn("📱 برنامه‌ها", callback_data="m:apps", style="primary"), btn("📖 آموزش اتصال", callback_data="m:guide", style="primary")],
         [btn("💬 پشتیبانی", callback_data="m:support", style="primary"), btn("🌐 English", callback_data="m:lang", style="primary")],
     ]

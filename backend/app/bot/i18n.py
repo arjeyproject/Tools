@@ -2,7 +2,7 @@ from __future__ import annotations
 
 TEXTS: dict[str, dict[str, str]] = {
     "fa": {
-        "home_title": "⚡ <b>AutoVless V3.6</b>",
+        "home_title": "⚡ <b>AutoVless V4.0 — وایرگارد</b>",
         "home_panel_ok": "🟢 فعال و آپدیت",
         "home_panel_upd": "🟡 نیاز به آپدیت",
         "home_panel_none": "⚪ هنوز ساخته نشده",
@@ -108,9 +108,44 @@ TEXTS: dict[str, dict[str, str]] = {
         "ticket_sent": "✅ تیکت <b>#{id}</b> ثبت و به مدیریت ارسال شد.",
         "up_to_date_alert": "✅ پنل شما روی آخرین نسخه ({ver}) آپدیت و سالم است!",
         "disconnect_ok": "🗑️ پنل حذف شد.",
+        "wg_home_title": "🛡️ <b>هاب وایرگارد — کانفیگ‌ساز رایگان</b>",
+        "wg_home_body": (
+            "کانفیگ‌های وایرگارد واقعی Cloudflare WARP با کلید اختصاصی برای شما ساخته می‌شود:\n"
+            "• اندپوینت‌ها با <b>Handshake واقعی</b> تست می‌شوند (نه فقط پینگ)\n"
+            "• قابلیت انتخاب <b>IPv4 / IPv6 / ترکیبی</b>\n"
+            "• پروفایل‌های ضد اختلال (AmneziaWG / Noise)\n"
+            "• خروجی کامل: لینک، QR و فایل .conf\n"
+            "• سازگار با Hiddify، Streisand، v2rayNG، MahsaNG و AmneziaWG"
+        ),
+        "wg_pick": "👇 یک حالت را انتخاب کنید:",
+        "btn_wg_quick": "⚡ کانفیگ فوری (همه حالت‌ها)",
+        "btn_wg_v4": "🌐 IPv4",
+        "btn_wg_v6": "🌐 IPv6",
+        "btn_wg_dual": "⚡ ترکیبی (IPv4 + IPv6)",
+        "btn_wg_dpi": "🎭 پروفایل ضد اختلال (DPI)",
+        "btn_wg_top": "🏆 بهترین اندپوینت‌ها",
+        "btn_wg_guide": "📖 آموزش اتصال وایرگارد",
+        "wg_dpi_title": "🎭 <b>پروفایل‌های ضد اختلال (WarpScout)</b>",
+        "wg_dpi_body": "اگر اپراتور شما ترافیک WireGuard را اختلال می‌دهد، یک پروفایل انتخاب کنید؛ بسته‌های جعلی (Junk) دقیقاً طبق معماری WarpScout به کانفیگ اضافه می‌شود:",
+        "wg_profile_chosen": "پروفایل انتخابی",
+        "wg_quick_done": "کانفیگ‌های فوری وایرگارد آماده شد!",
+        "wg_quick_note": "سه کانفیگ کامل <b>IPv4</b>، <b>IPv6</b> و <b>ترکیبی</b> با همین کلید در پیام‌های بعدی ارسال می‌شود 👇",
+        "wg_ready": "کانفیگ وایرگارد آماده است",
+        "wg_scan_done": "اسکن زنده اندپوینت‌ها کامل شد",
+        "wg_top_title": "🏆 بهترین اندپوینت‌های تست‌شده (Handshake واقعی)",
+        "wg_top_empty": "هنوز اندپوینتی تست نشده. اول یک اسکن زنده اجرا کنید.",
+        "wg_top_note": "اندپوینت‌های بالا با Handshake واقعی WireGuard تست شده‌اند و در بهترین حالت به‌صورت خودکار روی کانفیگ‌های جدید اعمال می‌شوند.",
+        "wg_guide_title": "📖 <b>آموزش اتصال وایرگارد</b>",
+        "wg_guide_body": (
+            "1️⃣ <b>iOS:</b> برنامه Streisand یا Hiddify → دکمه + → اسکن QR یا Import از لینک.\n\n"
+            "2️⃣ <b>Android:</b> v2rayNG / MahsaNG / Hiddify → لینک <code>wireguard://</code> را Import کنید؛ برای پروفایل‌های ضد اختلال از <b>AmneziaWG</b> استفاده کنید.\n\n"
+            "3️⃣ <b>Windows:</b> فایل <code>.conf</code> را در AmneziaWG یا WireGuard الرسمی Import کنید.\n\n"
+            "4️⃣ فایل <code>.conf</code> و QR کانفیگ در همین گفتگو ارسال می‌شود؛ فقط کافی است Download و سپس Import کنید.\n\n"
+            "💡 اگر وصل شد ولی اینترنت نداشتید: پروفایل ضد اختلال (DPI) را عوض کنید یا یک اسکن زنده اجرا کنید تا اندپوینت سالم اپراتور شما پیدا شود."
+        ),
     },
     "en": {
-        "home_title": "⚡ <b>AutoVless V3.6</b>",
+        "home_title": "⚡ <b>AutoVless V4.0 — WireGuard</b>",
         "home_panel_ok": "🟢 Active & Updated",
         "home_panel_upd": "🟡 Update Available",
         "home_panel_none": "⚪ Not Created Yet",
@@ -216,6 +251,41 @@ TEXTS: dict[str, dict[str, str]] = {
         "ticket_sent": "✅ Ticket <b>#{id}</b> submitted to admin.",
         "up_to_date_alert": "✅ Your panel is already on the latest version ({ver})!",
         "disconnect_ok": "🗑️ Panel deleted.",
+        "wg_home_title": "🛡️ <b>WireGuard Hub — Free Config Maker</b>",
+        "wg_home_body": (
+            "Real Cloudflare WARP WireGuard configs with your own private key:\n"
+            "• Endpoints are verified with a <b>real WireGuard handshake</b> (not just ping)\n"
+            "• Choose <b>IPv4 / IPv6 / Dual-Stack</b>\n"
+            "• Anti-DPI profiles (AmneziaWG / Noise)\n"
+            "• Full output: link, QR and .conf file\n"
+            "• Works with Hiddify, Streisand, v2rayNG, MahsaNG and AmneziaWG"
+        ),
+        "wg_pick": "👇 Pick a mode:",
+        "btn_wg_quick": "⚡ Instant Config (all modes)",
+        "btn_wg_v4": "🌐 IPv4",
+        "btn_wg_v6": "🌐 IPv6",
+        "btn_wg_dual": "⚡ Dual (IPv4 + IPv6)",
+        "btn_wg_dpi": "🎭 Anti-DPI Profile",
+        "btn_wg_top": "🏆 Best Endpoints",
+        "btn_wg_guide": "📖 WireGuard Guide",
+        "wg_dpi_title": "🎭 <b>Anti-DPI Profiles (WarpScout)</b>",
+        "wg_dpi_body": "If your ISP throttles WireGuard, pick a profile; junk packets are added exactly per the WarpScout architecture:",
+        "wg_profile_chosen": "Selected profile",
+        "wg_quick_done": "Instant WireGuard configs are ready!",
+        "wg_quick_note": "Three full configs — <b>IPv4</b>, <b>IPv6</b> and <b>Dual</b> — with the same key arrive in the next messages 👇",
+        "wg_ready": "WireGuard config is ready",
+        "wg_scan_done": "Live endpoint scan finished",
+        "wg_top_title": "🏆 Best tested endpoints (real handshake)",
+        "wg_top_empty": "No endpoint tested yet. Run a live scan first.",
+        "wg_top_note": "The endpoints above passed a real WireGuard handshake and are auto-applied to new configs.",
+        "wg_guide_title": "📖 <b>WireGuard Setup Guide</b>",
+        "wg_guide_body": (
+            "1️⃣ <b>iOS:</b> Streisand or Hiddify → + → Scan QR or import the link.\n\n"
+            "2️⃣ <b>Android:</b> v2rayNG / MahsaNG / Hiddify → import the <code>wireguard://</code> link; for anti-DPI profiles use <b>AmneziaWG</b>.\n\n"
+            "3️⃣ <b>Windows:</b> import the <code>.conf</code> file into AmneziaWG or official WireGuard.\n\n"
+            "4️⃣ The <code>.conf</code> file and QR are sent right here — just download and import.\n\n"
+            "💡 Connected but no internet? Switch the DPI profile or run a live scan to find a healthy endpoint for your ISP."
+        ),
     },
 }
 

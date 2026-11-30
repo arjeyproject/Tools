@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import html
+import io
 import logging
 import secrets
 import uuid
 from datetime import datetime, timezone
 
+import qrcode
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
@@ -30,6 +32,7 @@ from app.bot.ui import (
     main_menu_kb,
 )
 from app.bot.warp_builder import build_warp_bundle, register_real_warp_device
+from app.bot.wg_profiles import list_profiles
 from app.bot.webapp import start_mini_app_server
 from app.bot.worker_template import CURRENT_WORKER_VERSION
 from app.bot.ws_tester import check_http_port80_routes_worker, check_ip_routes_worker, test_worker_tunnel_e2e, test_worker_xhttp_e2e
@@ -177,18 +180,25 @@ async def _edit(cb: CallbackQuery, text: str, markup) -> None:
 def _home_text(tg_id: int) -> str:
     lang = store.get_lang(tg_id)
     pools = store.data.get("operator_pools", {})
-    panel = store.data.get("panels", {}).get(str(tg_id))
-    if panel:
-        st_lbl = tr(lang, "home_panel_ok") if _is_panel_updated(panel) else tr(lang, "home_panel_upd")
-        panel_line = f"{tr(lang, 'home_panel_line', status=st_lbl)} (<code>{html.escape(panel['host'])}</code>)"
-    else:
-        panel_line = tr(lang, "home_panel_line", status=tr(lang, "home_panel_none"))
+    ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
+    shortlist = bg_engine.get_warp_shortlist()
+    last_scan = store.data.get("last_warp_scan_at") or bg_engine.last_scan_at
+    scan_age = ""
+    if last_scan:
+        try:
+            age_h = (datetime.now(timezone.utc) - datetime.fromisoformat(last_scan)).total_seconds() / 3600
+            scan_age = f" (اسکن {int(age_h)} ساعت پیش)" if age_h >= 1 else " (اسکن تازه)"
+        except Exception:
+            scan_age = ""
+    ping_lbl = f"⚡ {int(round(ping))}ms" if ping else "—"
     return (
         f"{tr(lang, 'home_title')}\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        f"{tr(lang, 'home_pools', mci=len(pools.get('mci', [])), mtn=len(pools.get('mtn', [])), mkh=len(pools.get('mkh', [])))}\n"
+        f"🛡️ <b>موتور اصلی ربات: کانفیگ‌ساز وایرگارد (WARP)</b>\n"
+        f"🏆 بهترین رله: <code>{html.escape(ep4)}</code> | {ping_lbl}{scan_age}\n"
+        f"📦 استخر رله‌ها: <b>{len(shortlist)}</b> اندپوینت تست‌شده با Handshake واقعی\n"
         f"{tr(lang, 'home_warp', v4=len(store.data.get('warp_v4_pool', [])), v6=len(store.data.get('warp_v6_pool', [])))}\n"
-        f"{panel_line}\n"
+        f"{tr(lang, 'home_pools', mci=len(pools.get('mci', [])), mtn=len(pools.get('mtn', [])), mkh=len(pools.get('mkh', [])))}\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         f"{tr(lang, 'home_pick')}"
     )
@@ -539,7 +549,7 @@ async def cb_cf_get_by_op(cb: CallbackQuery) -> None:
         panel["operator"] = op
         store.save()
         txt = (
-            f"🎛️ <b>پروتکل‌های AutoVless V3.6 — {op_lbl}</b>\n"
+            f"🎛️ <b>پروتکل‌های AutoVless V4.0 — {op_lbl}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━\n"
             f"🔷 <b>VLESS (۸ کانفیگ چندپورتی):</b> ۴ TLS (۴۴۳، ۲۰۵۳، ۲۰۸۳، ۸۴۴۳) + ۴ HTTP (۸۰، ۸۰۸۰، ۸۸۸۰، ۲۰۸۲)\n"
             f"🔐 <b>Trojan (۸ کانفیگ چندپورتی):</b> ۴ TLS (۴۴۳، ۲۰۸۷، ۲۰۹۶، ۸۴۴۳) + ۴ HTTP (۸۰، ۸۰۸۰، ۲۰۵۲، ۲۰۸۶)\n"
@@ -694,7 +704,7 @@ async def cb_cf_redeploy(cb: CallbackQuery) -> None:
 
     _redeploy_locks.add(uid)
     try:
-        await _safe_answer(cb, "🔄 Updating to V3.6...")
+        await _safe_answer(cb, "🔄 Updating to V4.0...")
         await _edit(cb, tr(lang, "deploying"), kb([[btn("⏳...", callback_data="cf:noop", style="primary")]]))
         try:
             token = store.decrypt_secret(cf["encrypted_token"])
@@ -900,71 +910,199 @@ async def cb_mtproto_proxies(cb: CallbackQuery, state: FSMContext) -> None:
     await _edit(cb, text, kb(rows))
 
 
-# ==================== 3. WARP / WIREGUARD ====================
+# ==================== 3. WIREGUARD (WARP) — MAIN ENGINE (WarpScout architecture) ====================
+
+def _wg_qr_photo(uri: str):
+    """Build a QR PNG for a wireguard:// / warp:// URI (scan-to-connect)."""
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_L, box_size=8, border=2)
+    qr.add_data(uri)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="black", back_color="white")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    return BufferedInputFile(buf.getvalue(), filename="wireguard_qr.png")
+
+
+def _wg_mode_title(lang: str, ip_mode: str) -> str:
+    return {
+        "ipv4": "🌐 IPv4",
+        "ipv6": "🌐 IPv6",
+        "dual": "⚡ ترکیبی (IPv4 + IPv6)" if lang == "fa" else "⚡ Dual-Stack (IPv4+IPv6)",
+    }.get(ip_mode, ip_mode)
+
+
+async def _wg_send_bundle(out_msg: Message, lang: str, b: dict, ip_mode: str, platform: str, retry_cb: str) -> None:
+    """Send a full WireGuard bundle: URIs message + conf files + QR photo."""
+    mode_title = _wg_mode_title(lang, ip_mode)
+    plat_lbl = {"ios": "🍏 iOS", "android": "🤖 Android", "windows": "🪟 Windows"}.get(platform, platform)
+    txt = (
+        f"✅ <b>{tr(lang, 'wg_ready')}</b> — {mode_title} • {plat_lbl}\n"
+        f"🎯 اندپوینت: <code>{html.escape(b['endpoint'])}</code>\n"
+        f"🎭 پروفایل ضد اختلال: <b>{html.escape(b['profile'])}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"1️⃣ <b>لینک WireGuard+نویز (v2rayNG / MahsaNG / NekoBox / Streisand):</b>\n"
+        f"<blockquote><code>{html.escape(b['wireguard_uri'])}</code></blockquote>\n\n"
+        f"2️⃣ <b>لینک WARP Anti-DPI (Hiddify / Karing):</b>\n"
+        f"<blockquote><code>{html.escape(b['warp_auto_uri'])}</code></blockquote>\n\n"
+        f"3️⃣ <b>WoW دو-هوپ (Hiddify / Karing):</b>\n"
+        f"<blockquote><code>{html.escape(b['wow_uri'])}</code></blockquote>\n\n"
+        f"📎 <i>فایل‌های زیر: مخصوص AmneziaWG (با پروفایل جعلی ضد DPI) و WireGuard رسمی.</i>"
+    )
+    await out_msg.answer(txt, parse_mode="HTML", disable_web_page_preview=True)
+    await out_msg.answer_document(
+        document=BufferedInputFile(b["amnezia_conf"].encode("utf-8"), filename=b["amnezia_filename"]),
+        caption=f"🛡️ <b>AmneziaWG ({ip_mode.upper()})</b> — پروفایل <code>{html.escape(b['profile'])}</code>",
+        parse_mode="HTML",
+    )
+    await out_msg.answer_document(
+        document=BufferedInputFile(b["stock_conf"].encode("utf-8"), filename=b["stock_filename"]),
+        caption=f"📗 <b>WireGuard رسمی ({ip_mode.upper()})</b> — بدون پارامترهای AWG",
+        parse_mode="HTML",
+        reply_markup=kb([
+            [btn("🔄 ساخت کلید جدید", callback_data=retry_cb, style="success")],
+            [btn("🛡️ هاب وایرگارد", callback_data="wg:home", style="primary")],
+            [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+        ]),
+    )
+    try:
+        await out_msg.answer_photo(photo=_wg_qr_photo(b["wireguard_uri"]), caption="📱 <b>QR وایرگارد</b> — در v2rayNG/Streisand/WireGuard از «اسکن QR» استفاده کنید.", parse_mode="HTML")
+    except Exception as exc:
+        logger.warning("WG QR send failed: %s", exc)
+
+
 @router.callback_query(F.data == "m:warp")
 async def cb_warp_menu(cb: CallbackQuery, state: FSMContext) -> None:
+    """Legacy alias: old WARP button now opens the WireGuard hub."""
     await state.clear()
     await _safe_answer(cb)
-    lang = store.get_lang(cb.from_user.id)
-    ep4, ep6, _ = bg_engine.get_best_warp_endpoints()
+    uid = cb.from_user.id
+    lang = store.get_lang(uid)
+    ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
+    shortlist = bg_engine.get_warp_shortlist()
+    ping_lbl = f"⚡ {int(round(ping))}ms" if ping else "—"
     text = (
-        f"{tr(lang, 'warp_title')}\n━━━━━━━━━━━━━━━━━━━━\n"
-        f"🌐 IPv4: <code>{html.escape(ep4)}</code>\n🌐 IPv6: <code>{html.escape(ep6)}</code>\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n{tr(lang, 'warp_pick')}"
+        f"{tr(lang, 'wg_home_title')}\n━━━━━━━━━━━━━━━━━━━━\n"
+        f"{tr(lang, 'wg_home_body')}\n━━━━━━━━━━━━━━━━━━━━\n"
+        f"🏆 بهترین رله‌ها (Handshake واقعی):\n"
+        f"• IPv4: <code>{html.escape(ep4)}</code> — {ping_lbl}\n"
+        f"• IPv6: <code>{html.escape(ep6)}</code>\n"
+        f"• استخر سالم: <b>{len(shortlist)}</b> اندپوینت\n\n"
+        f"{tr(lang, 'wg_pick')}"
     )
     markup = kb([
-        [btn(tr(lang, "btn_warp_v6"), callback_data="warp:mode:ipv6", style="success")],
-        [btn(tr(lang, "btn_warp_dual"), callback_data="warp:mode:dual", style="primary")],
-        [btn(tr(lang, "btn_warp_v4"), callback_data="warp:mode:ipv4", style="primary")],
-        [btn(tr(lang, "btn_warp_scan"), callback_data="warp:scan_live", style="success")],
-        [btn(tr(lang, "btn_home"), callback_data="m:home", style="primary")],
+        [btn(tr(lang, "btn_wg_quick"), callback_data="wg:quick", style="success")],
+        [
+            btn(tr(lang, "btn_wg_v4"), callback_data="wg:mode:ipv4", style="primary"),
+            btn(tr(lang, "btn_wg_v6"), callback_data="wg:mode:ipv6", style="primary"),
+        ],
+        [btn(tr(lang, "btn_wg_dual"), callback_data="wg:mode:dual", style="success")],
+        [
+            btn(tr(lang, "btn_wg_dpi"), callback_data="wg:dpi", style="danger"),
+            btn(tr(lang, "btn_wg_top"), callback_data="wg:top", style="primary"),
+        ],
+        [btn(tr(lang, "btn_warp_scan"), callback_data="wg:scan", style="primary")],
+        [
+            btn(tr(lang, "btn_wg_guide"), callback_data="wg:guide", style="primary"),
+            btn(tr(lang, "btn_home"), callback_data="m:home", style="danger"),
+        ],
     ])
     await _edit(cb, text, markup)
 
 
-@router.callback_query(F.data == "warp:scan_live")
-async def cb_warp_scan_live(cb: CallbackQuery) -> None:
-    lang = store.get_lang(cb.from_user.id)
-    if bg_engine.is_scanning:
-        await _safe_answer(cb, f"⏳ {bg_engine.progress_pct}%", show_alert=True)
+@router.callback_query(F.data == "wg:home")
+async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await cb_warp_menu(cb, state)
+
+
+@router.callback_query(F.data == "wg:quick")
+async def cb_wg_quick(cb: CallbackQuery) -> None:
+    """One tap: brand-new WARP key + best endpoints -> IPv4 + IPv6 + Dual bundles at once."""
+    uid = cb.from_user.id
+    lang = store.get_lang(uid)
+    await _safe_answer(cb, "⏳...")
+    if not cb.message:
         return
-    await _safe_answer(cb, "🔍 Scanning WARP...")
-    await _edit(cb, f"🔍 <b>WARP Scan</b>\n<code>{_progress_bar(10)}</code>", kb([[btn("⏳...", callback_data="cf:noop", style="primary")]]))
-
-    async def _on_p(pct: int, msg: str) -> None:
-        await _edit(cb, f"🔍 <b>WARP Scan</b>\n<code>{_progress_bar(pct)}</code>\n{html.escape(msg)}", kb([[btn(f"⏳ {pct}%", callback_data="cf:noop", style="primary")]]))
-
-    res = await bg_engine.run_warp_only_scan(on_progress=_on_p)
+    wait = await cb.message.answer("⏳ <b>ساخت کلید WARP و گرفتن بهترین اندپوینت‌ها...</b>", parse_mode="HTML")
+    reg = await register_real_warp_device()
+    if not reg.ok:
+        await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>", parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang))
+        return
     ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
-    await _edit(
-        cb,
-        f"✅ <b>WARP Scan Complete!</b>\n<code>{_progress_bar(100)}</code>\n"
-        f"IPv4: <code>{html.escape(ep4)}</code> ({res.get('warp_v4', 0)})\n"
-        f"IPv6: <code>{html.escape(ep6)}</code> ({res.get('warp_v6', 0)}) | ⚡ {ping or 'Auto'}ms",
-        kb([
-            [btn(tr(lang, "btn_back"), callback_data="m:warp", style="success")],
-            [btn(tr(lang, "btn_home"), callback_data="m:home", style="primary")],
-        ]),
+    try:
+        await wait.delete()
+    except Exception:
+        pass
+    head = (
+        f"⚡ <b>{tr(lang, 'wg_quick_done')}</b>\n"
+        f"🎯 IPv4: <code>{html.escape(ep4)}</code> | IPv6: <code>{html.escape(ep6)}</code> | {('⚡' + str(int(round(ping))) + 'ms') if ping else '—'}\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
     )
+    await cb.message.answer(head + tr(lang, "wg_quick_note"), parse_mode="HTML", disable_web_page_preview=True)
+    store.increment_stat(uid, "wg_generated")
+    store.increment_stat(uid, "warp_generated")
+    for mode in ("ipv4", "ipv6", "dual"):
+        b = build_warp_bundle(reg, ep4, ep6, "android", ip_mode=mode, ping_ms=ping, brand="AutoVless", profile_id="tls-fixed")
+        await _wg_send_bundle(cb.message, lang, b, mode, "android", retry_cb="wg:quick")
 
 
-@router.callback_query(F.data.startswith("warp:mode:"))
-async def cb_warp_plat(cb: CallbackQuery) -> None:
+@router.callback_query(F.data.startswith("wg:mode:"))
+async def cb_wg_mode(cb: CallbackQuery) -> None:
     await _safe_answer(cb)
     lang = store.get_lang(cb.from_user.id)
     mode = cb.data.split(":")[2]
     markup = kb([
-        [btn(tr(lang, "btn_ios"), callback_data=f"warp:go:{mode}:ios", style="primary")],
-        [btn(tr(lang, "btn_android"), callback_data=f"warp:go:{mode}:android", style="success")],
-        [btn(tr(lang, "btn_windows"), callback_data=f"warp:go:{mode}:windows", style="primary")],
-        [btn(tr(lang, "btn_back"), callback_data="m:warp", style="primary")],
+        [btn(tr(lang, "btn_ios"), callback_data=f"wg:go:{mode}:ios", style="primary")],
+        [btn(tr(lang, "btn_android"), callback_data=f"wg:go:{mode}:android", style="success")],
+        [btn(tr(lang, "btn_windows"), callback_data=f"wg:go:{mode}:windows", style="primary")],
+        [btn(tr(lang, "btn_wg_dpi"), callback_data="wg:dpi", style="danger")],
+        [btn(tr(lang, "btn_back"), callback_data="wg:home", style="primary")],
     ])
-    await _edit(cb, f"🛡️ <b>WARP ({mode.upper()})</b>\n━━━━━━━━━━━━━━━━━━━━\n{tr(lang, 'warp_pick_os')}", markup)
+    await _edit(cb, f"🛡️ <b>WireGuard {_wg_mode_title(lang, mode)}</b>\n━━━━━━━━━━━━━━━━━━━━\n{tr(lang, 'warp_pick_os')}", markup)
 
 
-@router.callback_query(F.data.startswith("warp:go:"))
-async def cb_warp_go(cb: CallbackQuery) -> None:
+@router.callback_query(F.data.startswith("wg:go:"))
+async def cb_wg_go(cb: CallbackQuery) -> None:
     _, _, ip_mode, platform = cb.data.split(":")
+    await _send_wg_config(cb, ip_mode, platform, "tls-fixed")
+
+
+@router.callback_query(F.data == "wg:dpi")
+async def cb_wg_dpi(cb: CallbackQuery) -> None:
+    await _safe_answer(cb)
+    lang = store.get_lang(cb.from_user.id)
+    rows = []
+    profs = list_profiles()
+    for i in range(0, len(profs), 2):
+        row = []
+        for p in profs[i:i + 2]:
+            row.append(btn(p["title"], callback_data=f"wg:prof:{p['pid']}", style="primary"))
+        rows.append(row)
+    rows.append([btn(tr(lang, "btn_back"), callback_data="wg:home", style="danger")])
+    await _edit(cb, f"{tr(lang, 'wg_dpi_title')}\n━━━━━━━━━━━━━━━━━━━━\n{tr(lang, 'wg_dpi_body')}", kb(rows))
+
+
+@router.callback_query(F.data.startswith("wg:prof:"))
+async def cb_wg_prof(cb: CallbackQuery) -> None:
+    await _safe_answer(cb)
+    lang = store.get_lang(cb.from_user.id)
+    pid = cb.data.split(":", 2)[2]
+    markup = kb([
+        [btn("🌐 IPv4", callback_data=f"wg:go2:ipv4:{pid}", style="primary"), btn("🌐 IPv6", callback_data=f"wg:go2:ipv6:{pid}", style="primary")],
+        [btn("⚡ ترکیبی (IPv4+IPv6)", callback_data=f"wg:go2:dual:{pid}", style="success")],
+        [btn(tr(lang, "btn_back"), callback_data="wg:dpi", style="danger")],
+    ])
+    await _edit(cb, f"🎭 <b>{tr(lang, 'wg_profile_chosen')}:</b> <code>{html.escape(pid)}</code>\n━━━━━━━━━━━━━━━━━━━━\n{tr(lang, 'wg_pick')}", markup)
+
+
+@router.callback_query(F.data.startswith("wg:go2:"))
+async def cb_wg_go2(cb: CallbackQuery) -> None:
+    _, _, ip_mode, pid = cb.data.split(":")
+    await _send_wg_config(cb, ip_mode, "android", pid)
+
+
+async def _send_wg_config(cb: CallbackQuery, ip_mode: str, platform: str, profile_id: str) -> None:
     uid = cb.from_user.id
     lang = store.get_lang(uid)
     await _safe_answer(cb, "⏳...")
@@ -973,33 +1111,95 @@ async def cb_warp_go(cb: CallbackQuery) -> None:
     wait = await cb.message.answer("⏳ Registering real WARP key...")
     reg = await register_real_warp_device()
     if not reg.ok:
-        await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>", parse_mode="HTML", reply_markup=back_home_kb("m:warp", lang))
+        await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>", parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang))
         return
 
     ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
-    b = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping, brand="AutoVless")  # type: ignore[arg-type]
+    b = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping, brand="AutoVless", profile_id=profile_id)  # type: ignore[arg-type]
+    store.increment_stat(uid, "wg_generated")
     store.increment_stat(uid, "warp_generated")
     try:
         await wait.delete()
     except Exception:
         pass
+    retry_cb = f"wg:go2:{ip_mode}:{platform}:{profile_id}" if profile_id != "tls-fixed" else f"wg:go:{ip_mode}:{platform}"
+    await _wg_send_bundle(cb.message, lang, b, ip_mode, platform, retry_cb=retry_cb)
 
-    txt = (
-        f"✅ <b>WARP Ready</b> — <code>{html.escape(b['endpoint'])}</code>\n━━━━━━━━━━━━━━━━━━━━\n"
-        f"1️⃣ <b>WARP Anti-DPI (Hiddify / Karing):</b>\n<blockquote><code>{html.escape(b['warp_auto_uri'])}</code></blockquote>\n\n"
-        f"2️⃣ <b>WoW Double-Hop (Hiddify / Karing):</b>\n<blockquote><code>{html.escape(b['wow_uri'])}</code></blockquote>\n\n"
-        f"3️⃣ <b>WireGuard QUIC Noise (v2rayNG / Streisand):</b>\n<blockquote><code>{html.escape(b['wireguard_uri'])}</code></blockquote>"
+
+@router.callback_query(F.data == "wg:top")
+async def cb_wg_top(cb: CallbackQuery) -> None:
+    await _safe_answer(cb)
+    lang = store.get_lang(cb.from_user.id)
+    shortlist = bg_engine.get_warp_shortlist(10)
+    if not shortlist:
+        await _edit(cb, f"📊 {tr(lang, 'wg_top_empty')}", back_home_kb("wg:home", lang))
+        return
+    lines = []
+    for i, it in enumerate(shortlist, 1):
+        rtt = it.get("latency_ms")
+        badge = f"🟢{int(round(rtt))}ms" if rtt and rtt < 120 else (f"🟡{int(round(rtt))}ms" if rtt else "⏳")
+        fam = "v4" if it.get("ip_version") == 4 else "v6"
+        lines.append(f"{i:>2}. [{fam}] <code>{html.escape(it['endpoint'])}</code> — {badge}")
+    await _edit(
+        cb,
+        f"🏆 <b>{tr(lang, 'wg_top_title')}</b>\n━━━━━━━━━━━━━━━━━━━━\n" + "\n".join(lines) + "\n\n" + tr(lang, "wg_top_note"),
+        kb([
+            [btn(tr(lang, "btn_warp_scan"), callback_data="wg:scan", style="success")],
+            [btn(tr(lang, "btn_wg_quick"), callback_data="wg:quick", style="success")],
+            [btn(tr(lang, "btn_back"), callback_data="wg:home", style="danger")],
+        ]),
     )
-    await cb.message.answer(txt, parse_mode="HTML")
-    await cb.message.answer_document(
-        document=BufferedInputFile(b["amnezia_conf"].encode("utf-8"), filename=b["amnezia_filename"]),
-        caption=f"🛡️ <b>AmneziaWG ({ip_mode.upper()})</b>",
-        parse_mode="HTML",
-        reply_markup=kb([
-            [btn("🔄 New Key", callback_data=cb.data, style="success")],
+
+
+@router.callback_query(F.data.in_({"wg:scan", "warp:scan_live"}))
+async def cb_warp_scan_live(cb: CallbackQuery) -> None:
+    lang = store.get_lang(cb.from_user.id)
+    if bg_engine.is_scanning:
+        await _safe_answer(cb, f"⏳ {bg_engine.progress_pct}%", show_alert=True)
+        return
+    await _safe_answer(cb, "🔍 Scanning WARP...")
+    await _edit(cb, f"🔍 <b>WARP Handshake Scan (WarpScout)</b>\n<code>{_progress_bar(10)}</code>", kb([[btn("⏳...", callback_data="cf:noop", style="primary")]]))
+
+    async def _on_p(pct: int, msg: str) -> None:
+        await _edit(cb, f"🔍 <b>WARP Handshake Scan (WarpScout)</b>\n<code>{_progress_bar(pct)}</code>\n{html.escape(msg)}", kb([[btn(f"⏳ {pct}%", callback_data="cf:noop", style="primary")]]))
+
+    res = await bg_engine.run_warp_only_scan(on_progress=_on_p)
+    ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
+    store.data["last_warp_scan_at"] = datetime.now(timezone.utc).isoformat()
+    store.save()
+    await _edit(
+        cb,
+        f"✅ <b>{tr(lang, 'wg_scan_done')}</b>\n<code>{_progress_bar(100)}</code>\n"
+        f"IPv4: <code>{html.escape(ep4)}</code> ({res.get('warp_v4', 0)})\n"
+        f"IPv6: <code>{html.escape(ep6)}</code> ({res.get('warp_v6', 0)}) | ⚡ {ping or 'Auto'}ms",
+        kb([
+            [btn(tr(lang, "btn_wg_quick"), callback_data="wg:quick", style="success")],
+            [btn(tr(lang, "btn_wg_top"), callback_data="wg:top", style="primary")],
+            [btn(tr(lang, "btn_back"), callback_data="wg:home", style="success")],
             [btn(tr(lang, "btn_home"), callback_data="m:home", style="primary")],
         ]),
     )
+
+
+@router.callback_query(F.data == "wg:guide")
+async def cb_wg_guide(cb: CallbackQuery) -> None:
+    await _safe_answer(cb)
+    lang = store.get_lang(cb.from_user.id)
+    await _edit(cb, f"{tr(lang, 'wg_guide_title')}\n━━━━━━━━━━━━━━━━━━━━\n{tr(lang, 'wg_guide_body')}", back_home_kb("wg:home", lang))
+
+
+@router.callback_query(F.data.startswith("warp:mode:"))
+async def cb_warp_plat(cb: CallbackQuery) -> None:
+    """Legacy alias -> straight generation with default profile."""
+    mode = cb.data.split(":")[2]
+    await _send_wg_config(cb, mode, "android", "tls-fixed")
+
+
+@router.callback_query(F.data.startswith("warp:go:"))
+async def cb_warp_go_legacy(cb: CallbackQuery) -> None:
+    """Legacy alias -> straight generation with default profile."""
+    _, _, ip_mode, platform = cb.data.split(":")
+    await _send_wg_config(cb, ip_mode, platform, "tls-fixed")
 
 
 # ==================== 4. CLEAN IPS, APPS, GUIDE, SUPPORT ====================
@@ -1164,7 +1364,7 @@ async def cb_adm_scan(cb: CallbackQuery) -> None:
     st = bg_engine.get_scanner_telemetry()
     await _edit(
         cb,
-        f"✅ <b>اسکن توربو V3.6 کامل شد ({res.get('elapsed_sec', 0)}s)</b>\n"
+        f"✅ <b>اسکن توربو V4.0 کامل شد ({res.get('elapsed_sec', 0)}s)</b>\n"
         f"<code>{_progress_bar(100)}</code>\n"
         f"🔵 همراه اول: <b>{res.get('mci', 0)}</b> | 🟡 ایرانسل: <b>{res.get('mtn', 0)}</b> | 🟢 مخابرات: <b>{res.get('mkh', 0)}</b>\n"
         f"🌐 IPv6: <b>{res.get('v6_total', 0)}</b> | ⚡ بهترین پینگ: <b>{st.get('best_ping_ms', 0)}ms</b> | 🚀 اوج سرعت: <b>{st.get('peak_dl_mbps', 0)}M</b>\n"
@@ -1587,7 +1787,7 @@ async def run_polling() -> None:
     try:
         while True:
             try:
-                logger.info("Starting AutoVless V3.6 Pro Bot (Always-Alive).")
+                logger.info("Starting AutoVless V4.0 Pro Bot (Always-Alive).")
                 await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types(), handle_signals=False)
                 backoff = 3
             except asyncio.CancelledError:
