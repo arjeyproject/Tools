@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import html
-import io
 import logging
 import secrets
 import uuid
 from datetime import datetime, timezone
 
-import qrcode
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
@@ -912,16 +910,8 @@ async def cb_mtproto_proxies(cb: CallbackQuery, state: FSMContext) -> None:
 
 # ==================== 3. WIREGUARD (WARP) — MAIN ENGINE (WarpScout architecture) ====================
 
-def _wg_qr_photo(uri: str):
-    """Build a QR PNG for a wireguard:// / warp:// URI (scan-to-connect)."""
-    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_L, box_size=8, border=2)
-    qr.add_data(uri)
-    qr.make(fit=True)
-    img = qr.make_image(fill_color="black", back_color="white")
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    buf.seek(0)
-    return BufferedInputFile(buf.getvalue(), filename="wireguard_qr.png")
+# Strong anti-censorship applied automatically — users never pick profiles.
+_WG_AUTO_PROFILE = "quic"  # WarpScout QUIC junk with random Iran SNI -> AmneziaWG I1/I2
 
 
 def _wg_mode_title(lang: str, ip_mode: str) -> str:
@@ -932,43 +922,53 @@ def _wg_mode_title(lang: str, ip_mode: str) -> str:
     }.get(ip_mode, ip_mode)
 
 
-async def _wg_send_bundle(out_msg: Message, lang: str, b: dict, ip_mode: str, platform: str, retry_cb: str) -> None:
-    """Send a full WireGuard bundle: URIs message + conf files + QR photo."""
+async def _wg_send_bundle(out_msg: Message, lang: str, b: dict, ip_mode: str, retry_cb: str) -> None:
+    """Deliver ONE clean config: single message + single AmneziaWG file + tiny guide. No QR, no clutter."""
     mode_title = _wg_mode_title(lang, ip_mode)
-    plat_lbl = {"ios": "🍏 iOS", "android": "🤖 Android", "windows": "🪟 Windows"}.get(platform, platform)
-    txt = (
-        f"✅ <b>{tr(lang, 'wg_ready')}</b> — {mode_title} • {plat_lbl}\n"
-        f"🎯 اندپوینت: <code>{html.escape(b['endpoint'])}</code>\n"
-        f"🎭 پروفایل ضد اختلال: <b>{html.escape(b['profile'])}</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        f"1️⃣ <b>لینک WireGuard+نویز (v2rayNG / MahsaNG / NekoBox / Streisand):</b>\n"
-        f"<blockquote><code>{html.escape(b['wireguard_uri'])}</code></blockquote>\n\n"
-        f"2️⃣ <b>لینک WARP Anti-DPI (Hiddify / Karing):</b>\n"
-        f"<blockquote><code>{html.escape(b['warp_auto_uri'])}</code></blockquote>\n\n"
-        f"3️⃣ <b>WoW دو-هوپ (Hiddify / Karing):</b>\n"
-        f"<blockquote><code>{html.escape(b['wow_uri'])}</code></blockquote>\n\n"
-        f"📎 <i>فایل‌های زیر: مخصوص AmneziaWG (با پروفایل جعلی ضد DPI) و WireGuard رسمی.</i>"
-    )
+    ping = b.get("ping_ms")
+    ping_lbl = f"🟢 {int(round(ping))}ms" if ping else "🟢 سالم"
+    if lang == "fa":
+        txt = (
+            f"✅ <b>{tr(lang, 'wg_ready')}</b> — {mode_title}\n"
+            f"🎯 اندپوینت سالم: <code>{html.escape(b['endpoint'])}</code> — {ping_lbl}\n"
+            f"🛡️ ضدسانسور: فعال (نویز QUIC + پروفایل AmneziaWG)\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"🔗 <b>لینک اتصال</b> — کپی کنید:\n"
+            f"<blockquote><code>{html.escape(b['wireguard_uri'])}</code></blockquote>\n\n"
+            f"📱 <b>اپ‌های مناسب:</b> v2rayNG / MahsaNG / Streisand\n"
+            f"📄 <b>فایل ضمیمه:</b> برای اپ AmneziaWG (قوی‌ترین ضدسانسور)\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "📚 <b>آموزش کوتاه:</b> 1️⃣ لینک را کپی کنید  2️⃣ در اپ بزنید «Import from Clipboard»  3️⃣ اتصال را روشن کنید"
+        )
+    else:
+        txt = (
+            f"✅ <b>{tr(lang, 'wg_ready')}</b> — {mode_title}\n"
+            f"🎯 Healthy endpoint: <code>{html.escape(b['endpoint'])}</code> — {ping_lbl}\n"
+            f"🛡️ Anti-censorship: ON (QUIC noise + AmneziaWG profile)\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"🔗 <b>Connection link</b> — copy it:\n"
+            f"<blockquote><code>{html.escape(b['wireguard_uri'])}</code></blockquote>\n\n"
+            f"📱 <b>Apps:</b> v2rayNG / MahsaNG / Streisand\n"
+            f"📄 <b>Attached file:</b> for AmneziaWG (strongest anti-DPI)\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "📚 <b>Quick guide:</b> 1️⃣ copy the link  2️⃣ tap “Import from Clipboard” in the app  3️⃣ connect"
+        )
     await out_msg.answer(txt, parse_mode="HTML", disable_web_page_preview=True)
+    cap = (
+        f"🛡️ <b>فایل ضدسانسور ({ip_mode.upper()})</b> — در اپ AmneziaWG ایمپورت کنید"
+        if lang == "fa" else
+        f"🛡️ <b>Anti-DPI file ({ip_mode.upper()})</b> — import into AmneziaWG"
+    )
     await out_msg.answer_document(
         document=BufferedInputFile(b["amnezia_conf"].encode("utf-8"), filename=b["amnezia_filename"]),
-        caption=f"🛡️ <b>AmneziaWG ({ip_mode.upper()})</b> — پروفایل <code>{html.escape(b['profile'])}</code>",
-        parse_mode="HTML",
-    )
-    await out_msg.answer_document(
-        document=BufferedInputFile(b["stock_conf"].encode("utf-8"), filename=b["stock_filename"]),
-        caption=f"📗 <b>WireGuard رسمی ({ip_mode.upper()})</b> — بدون پارامترهای AWG",
+        caption=cap,
         parse_mode="HTML",
         reply_markup=kb([
-            [btn("🔄 ساخت کلید جدید", callback_data=retry_cb, style="success")],
-            [btn("🛡️ هاب وایرگارد", callback_data="wg:home", style="primary")],
-            [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+            [btn("🔄 ساخت مجدد" if lang == "fa" else "🔄 Regenerate", callback_data=retry_cb, style="success")],
+            [btn("📖 آموزش" if lang == "fa" else "📖 Guide", callback_data="wg:guide", style="primary"),
+             btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
         ]),
     )
-    try:
-        await out_msg.answer_photo(photo=_wg_qr_photo(b["wireguard_uri"]), caption="📱 <b>QR وایرگارد</b> — در v2rayNG/Streisand/WireGuard از «اسکن QR» استفاده کنید.", parse_mode="HTML")
-    except Exception as exc:
-        logger.warning("WG QR send failed: %s", exc)
 
 
 @router.callback_query(F.data == "m:warp")
@@ -980,32 +980,25 @@ async def cb_warp_menu(cb: CallbackQuery, state: FSMContext) -> None:
     lang = store.get_lang(uid)
     ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
     shortlist = bg_engine.get_warp_shortlist()
-    ping_lbl = f"⚡ {int(round(ping))}ms" if ping else "—"
-    text = (
-        f"{tr(lang, 'wg_home_title')}\n━━━━━━━━━━━━━━━━━━━━\n"
-        f"{tr(lang, 'wg_home_body')}\n━━━━━━━━━━━━━━━━━━━━\n"
-        f"🏆 بهترین رله‌ها (Handshake واقعی):\n"
-        f"• IPv4: <code>{html.escape(ep4)}</code> — {ping_lbl}\n"
-        f"• IPv6: <code>{html.escape(ep6)}</code>\n"
-        f"• استخر سالم: <b>{len(shortlist)}</b> اندپوینت\n\n"
-        f"{tr(lang, 'wg_pick')}"
-    )
+    ping_lbl = f" {int(round(ping))}ms" if ping else "—"
+    if lang == "fa":
+        text = (
+            f"🛡️ <b>کانفیگ‌ساز رایگان وایرگارد</b>\n\n"
+            f"فقط یک حالت را انتخاب کنید — کلید تازه، اندپوینت سالم و ضدسانسور قوی خودکار اعمال می‌شود.\n"
+            f"🟢 استخر سالم: <b>{len(shortlist)}</b> اندپوینت | بهترین: {ping_lbl}"
+        )
+    else:
+        text = (
+            f"🛡️ <b>Free WireGuard Config Maker</b>\n\n"
+            f"Just pick one mode — fresh key, healthy endpoint & strong anti-censorship are applied automatically.\n"
+            f"🟢 Healthy pool: <b>{len(shortlist)}</b> | best: {ping_lbl}"
+        )
     markup = kb([
-        [btn(tr(lang, "btn_wg_quick"), callback_data="wg:quick", style="success")],
-        [
-            btn(tr(lang, "btn_wg_v4"), callback_data="wg:mode:ipv4", style="primary"),
-            btn(tr(lang, "btn_wg_v6"), callback_data="wg:mode:ipv6", style="primary"),
-        ],
+        [btn(tr(lang, "btn_wg_v4"), callback_data="wg:mode:ipv4", style="primary")],
+        [btn(tr(lang, "btn_wg_v6"), callback_data="wg:mode:ipv6", style="primary")],
         [btn(tr(lang, "btn_wg_dual"), callback_data="wg:mode:dual", style="success")],
-        [
-            btn(tr(lang, "btn_wg_dpi"), callback_data="wg:dpi", style="danger"),
-            btn(tr(lang, "btn_wg_top"), callback_data="wg:top", style="primary"),
-        ],
-        [btn(tr(lang, "btn_warp_scan"), callback_data="wg:scan", style="primary")],
-        [
-            btn(tr(lang, "btn_wg_guide"), callback_data="wg:guide", style="primary"),
-            btn(tr(lang, "btn_home"), callback_data="m:home", style="danger"),
-        ],
+        [btn(tr(lang, "btn_wg_guide"), callback_data="wg:guide", style="primary")],
+        [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
     ])
     await _edit(cb, text, markup)
 
@@ -1018,54 +1011,21 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data == "wg:quick")
 async def cb_wg_quick(cb: CallbackQuery) -> None:
-    """One tap: brand-new WARP key + best endpoints -> IPv4 + IPv6 + Dual bundles at once."""
-    uid = cb.from_user.id
-    lang = store.get_lang(uid)
-    await _safe_answer(cb, "⏳...")
-    if not cb.message:
-        return
-    wait = await cb.message.answer("⏳ <b>ساخت کلید WARP و گرفتن بهترین اندپوینت‌ها...</b>", parse_mode="HTML")
-    reg = await register_real_warp_device()
-    if not reg.ok:
-        await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>", parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang))
-        return
-    ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
-    try:
-        await wait.delete()
-    except Exception:
-        pass
-    head = (
-        f"⚡ <b>{tr(lang, 'wg_quick_done')}</b>\n"
-        f"🎯 IPv4: <code>{html.escape(ep4)}</code> | IPv6: <code>{html.escape(ep6)}</code> | {('⚡' + str(int(round(ping))) + 'ms') if ping else '—'}\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-    )
-    await cb.message.answer(head + tr(lang, "wg_quick_note"), parse_mode="HTML", disable_web_page_preview=True)
-    store.increment_stat(uid, "wg_generated")
-    store.increment_stat(uid, "warp_generated")
-    for mode in ("ipv4", "ipv6", "dual"):
-        b = build_warp_bundle(reg, ep4, ep6, "android", ip_mode=mode, ping_ms=ping, brand="AutoVless", profile_id="tls-fixed")
-        await _wg_send_bundle(cb.message, lang, b, mode, "android", retry_cb="wg:quick")
+    """Legacy button from old chats -> one clean dual-stack config."""
+    await _send_wg_config(cb, "dual", "android", _WG_AUTO_PROFILE)
 
 
 @router.callback_query(F.data.startswith("wg:mode:"))
 async def cb_wg_mode(cb: CallbackQuery) -> None:
-    await _safe_answer(cb)
-    lang = store.get_lang(cb.from_user.id)
+    """One tap on a mode = direct generation. No OS picker, no profile picker."""
     mode = cb.data.split(":")[2]
-    markup = kb([
-        [btn(tr(lang, "btn_ios"), callback_data=f"wg:go:{mode}:ios", style="primary")],
-        [btn(tr(lang, "btn_android"), callback_data=f"wg:go:{mode}:android", style="success")],
-        [btn(tr(lang, "btn_windows"), callback_data=f"wg:go:{mode}:windows", style="primary")],
-        [btn(tr(lang, "btn_wg_dpi"), callback_data="wg:dpi", style="danger")],
-        [btn(tr(lang, "btn_back"), callback_data="wg:home", style="primary")],
-    ])
-    await _edit(cb, f"🛡️ <b>WireGuard {_wg_mode_title(lang, mode)}</b>\n━━━━━━━━━━━━━━━━━━━━\n{tr(lang, 'warp_pick_os')}", markup)
+    await _send_wg_config(cb, mode, "android", _WG_AUTO_PROFILE)
 
 
 @router.callback_query(F.data.startswith("wg:go:"))
 async def cb_wg_go(cb: CallbackQuery) -> None:
     _, _, ip_mode, platform = cb.data.split(":")
-    await _send_wg_config(cb, ip_mode, platform, "tls-fixed")
+    await _send_wg_config(cb, ip_mode, platform, _WG_AUTO_PROFILE)
 
 
 @router.callback_query(F.data == "wg:dpi")
@@ -1108,7 +1068,7 @@ async def _send_wg_config(cb: CallbackQuery, ip_mode: str, platform: str, profil
     await _safe_answer(cb, "⏳...")
     if not cb.message:
         return
-    wait = await cb.message.answer("⏳ Registering real WARP key...")
+    wait = await cb.message.answer("⏳ <b>در حال ساخت کانفیگ و انتخاب اندپوینت سالم...</b>", parse_mode="HTML")
     reg = await register_real_warp_device()
     if not reg.ok:
         await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>", parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang))
@@ -1116,14 +1076,14 @@ async def _send_wg_config(cb: CallbackQuery, ip_mode: str, platform: str, profil
 
     ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
     b = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping, brand="AutoVless", profile_id=profile_id)  # type: ignore[arg-type]
+    b["ping_ms"] = ping
     store.increment_stat(uid, "wg_generated")
     store.increment_stat(uid, "warp_generated")
     try:
         await wait.delete()
     except Exception:
         pass
-    retry_cb = f"wg:go2:{ip_mode}:{platform}:{profile_id}" if profile_id != "tls-fixed" else f"wg:go:{ip_mode}:{platform}"
-    await _wg_send_bundle(cb.message, lang, b, ip_mode, platform, retry_cb=retry_cb)
+    await _wg_send_bundle(cb.message, lang, b, ip_mode, retry_cb=f"wg:mode:{ip_mode}")
 
 
 @router.callback_query(F.data == "wg:top")
@@ -1183,23 +1143,50 @@ async def cb_warp_scan_live(cb: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "wg:guide")
 async def cb_wg_guide(cb: CallbackQuery) -> None:
+    """Short, beginner-friendly guide - one screen, no clutter."""
     await _safe_answer(cb)
     lang = store.get_lang(cb.from_user.id)
-    await _edit(cb, f"{tr(lang, 'wg_guide_title')}\n━━━━━━━━━━━━━━━━━━━━\n{tr(lang, 'wg_guide_body')}", back_home_kb("wg:home", lang))
+    if lang == "fa":
+        txt = (
+            "\U0001F4D6 <b>آموزش کوتاه — وایرگارد</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "1\u20e3 یک اپ نصب کنید:\n"
+            "• اندروید: v2rayNG یا MahsaNG\n"
+            "• آیفون: Streisand\n"
+            "• قوی\u200cترین ضدسانسور: AmneziaWG\n\n"
+            "2\u20e3 در منوی وایرگارد یکی از ۳ حالت (IPv4 / IPv6 / ترکیبی) را بزنید — کانفیگ خودکار ساخته می\u200cشود.\n\n"
+            "3\u20e3 لینک را کپی کنید \u2192 در اپ بزنید «Import from Clipboard» \u2192 اتصال را روشن کنید.\n\n"
+            "\U0001F4A1 وصل نشد؟ دکمه\u200cی «ساخت مجدد» کلید و اندپوینت تازه می\u200cدهد.\n"
+            "\U0001F6E1 ضدسانسور و انتخاب اندپوینت سالم همه\u200cچیز خودکار است — نیازی به تنظیم دستی نیست."
+        )
+    else:
+        txt = (
+            "\U0001F4D6 <b>Quick Guide - WireGuard</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "1\u20e3 Install an app:\n"
+            "• Android: v2rayNG or MahsaNG\n"
+            "• iOS: Streisand\n"
+            "• Strongest anti-DPI: AmneziaWG\n\n"
+            "2\u20e3 In the WireGuard menu tap one of the 3 modes (IPv4 / IPv6 / Dual) - config is generated automatically.\n\n"
+            "3\u20e3 Copy the link \u2192 tap \u201cImport from Clipboard\u201d in the app \u2192 connect.\n\n"
+            "\U0001F4A1 Not connecting? Tap \u201cRegenerate\u201d for a fresh key & endpoint.\n"
+            "\U0001F6E1 Anti-censorship & healthy endpoint selection are fully automatic."
+        )
+    await _edit(cb, txt, kb([[btn(tr(lang, "btn_back"), callback_data="wg:home", style="danger")]]))
 
 
 @router.callback_query(F.data.startswith("warp:mode:"))
 async def cb_warp_plat(cb: CallbackQuery) -> None:
     """Legacy alias -> straight generation with default profile."""
     mode = cb.data.split(":")[2]
-    await _send_wg_config(cb, mode, "android", "tls-fixed")
+    await _send_wg_config(cb, mode, "android", _WG_AUTO_PROFILE)
 
 
 @router.callback_query(F.data.startswith("warp:go:"))
 async def cb_warp_go_legacy(cb: CallbackQuery) -> None:
     """Legacy alias -> straight generation with default profile."""
     _, _, ip_mode, platform = cb.data.split(":")
-    await _send_wg_config(cb, ip_mode, platform, "tls-fixed")
+    await _send_wg_config(cb, ip_mode, platform, _WG_AUTO_PROFILE)
 
 
 # ==================== 4. CLEAN IPS, APPS, GUIDE, SUPPORT ====================
