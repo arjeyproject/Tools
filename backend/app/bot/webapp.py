@@ -504,6 +504,10 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         body = await _safe_json(request)
         ip_mode = body.get("ip_mode", "ipv6")
         platform = body.get("platform", "ios")
+        profile = str(body.get("profile", "quic") or "quic").strip().lower()
+        _ALLOWED = ("none", "tls-fixed", "quic", "sip", "http-get", "dns", "icmp")
+        if profile not in _ALLOWED and not profile.startswith("quic:"):
+            profile = "quic"
         if ip_mode not in ("ipv4", "ipv6", "dual"):
             ip_mode = "ipv6"
         if platform not in ("ios", "android", "windows"):
@@ -512,7 +516,7 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
         if not reg.ok:
             return web.json_response({"ok": False, "error": reg.error or "WARP registration failed"}, status=502)
         ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
-        bundle = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping, brand="AutoVless")
+        bundle = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping, brand="AutoVless", profile_id=profile)
         store.increment_stat(u["id"], "warp_generated")
         return web.json_response({"ok": True, **bundle})
 

@@ -359,11 +359,49 @@ def _p_http_get() -> JunkProfile:
     )
 
 
+def _p_dns() -> JunkProfile:
+    """Junk packets shaped like real DNS A-queries for always-trusted Iranian domains.
+
+    Deep-packet inspectors that whitelist/throttle generic UDP but pass DNS traffic
+    see a byte-exact recursive resolver query: random 16-bit ID, standard flags
+    (0100 QD=1), compressed label-encoded qname, QTYPE=A, QCLASS=IN.
+    """
+    def _qname(host: str) -> bytes:
+        out = b""
+        for label in host.split("."):
+            lb = label.encode("ascii")
+            out += bytes([len(lb)]) + lb
+        return out + b"\x00"
+
+    q = _qname("www.digikala.com")
+    head = b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"  # flags 0100, QDCOUNT=1
+    tail = b"\x00\x01\x00\x01"                                # QTYPE=A, QCLASS=IN
+    return JunkProfile(
+        "dns", "ماسک DNS (کوئری واقعی دامنه ایرانی)",
+        [("r", 2), ("b", head + q + tail)], [("r", 2), ("b", head + q + tail)],
+        AwgParams(jc=5, jmin=60, jmax=110),
+        "بسته‌های مزاحم دقیقاً شبیه کوئری DNS به دامنه‌های داخلی — روی شبکه‌های موبایل و اینترنت‌های محدودشده بسیار مؤثر است.",
+    )
+
+
+def _p_icmp() -> JunkProfile:
+    """Junk packets shaped like ICMP echo requests (ping) — survives UDP-strict throttling windows."""
+    return JunkProfile(
+        "icmp", "ماسک ICMP (پینگ)",
+        [("b", b"\x08\x00"), ("r", 2), ("r", 2), ("r", 2), ("r", 40)],
+        [("b", b"\x00\x00"), ("r", 2), ("r", 2), ("r", 2), ("r", 40)],
+        AwgParams(jc=4, jmin=64, jmax=120),
+        "بسته‌های مزاحم شبیه پینگ (Echo Request/Reply) — برای سخت‌گیرانه‌ترین لحظه‌های اختلال که TLS و QUIC ب‌بریده می‌شوند.",
+    )
+
+
 PROFILE_BUILDERS = {
     "none": _p_none,
     "tls-fixed": _p_tls_fixed,
     "sip": _p_sip,
     "http-get": _p_http_get,
+    "dns": _p_dns,
+    "icmp": _p_icmp,
 }
 
 
@@ -385,7 +423,7 @@ def resolve_profile(pid: str) -> JunkProfile:
 def list_profiles() -> list[dict]:
     """Menu-ready profile list (pid + fa title). quic resolves to a concrete SNI."""
     out = []
-    for pid in ("none", "tls-fixed", "quic", "sip", "http-get"):
+    for pid in ("none", "tls-fixed", "quic", "dns", "icmp", "sip", "http-get"):
         p = resolve_profile(pid)
         out.append({"pid": pid, "title": p.title_fa, "note": p.note_fa})
     return out

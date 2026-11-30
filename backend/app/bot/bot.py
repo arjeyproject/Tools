@@ -922,7 +922,7 @@ def _wg_mode_title(lang: str, ip_mode: str) -> str:
     }.get(ip_mode, ip_mode)
 
 
-async def _wg_send_bundle(out_msg: Message, lang: str, b: dict, ip_mode: str, retry_cb: str) -> None:
+async def _wg_send_bundle(out_msg: Message, lang: str, b: dict, ip_mode: str, retry_cb: str, extra_line: str = "") -> None:
     """Deliver ONE clean config: single message + single AmneziaWG file + tiny guide. No QR, no clutter."""
     mode_title = _wg_mode_title(lang, ip_mode)
     ping = b.get("ping_ms")
@@ -938,7 +938,8 @@ async def _wg_send_bundle(out_msg: Message, lang: str, b: dict, ip_mode: str, re
             f"📱 <b>اپ‌های مناسب:</b> v2rayNG / MahsaNG / Streisand\n"
             f"📄 <b>فایل ضمیمه:</b> برای اپ AmneziaWG (قوی‌ترین ضدسانسور)\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "📚 <b>آموزش کوتاه:</b> 1️⃣ لینک را کپی کنید  2️⃣ در اپ بزنید «Import from Clipboard»  3️⃣ اتصال را روشن کنید"
+            + extra_line
+            + "📚 <b>آموزش کوتاه:</b> 1️⃣ لینک را کپی کنید  2️⃣ در اپ بزنید «Import from Clipboard»  3️⃣ اتصال را روشن کنید"
         )
     else:
         txt = (
@@ -951,7 +952,8 @@ async def _wg_send_bundle(out_msg: Message, lang: str, b: dict, ip_mode: str, re
             f"📱 <b>Apps:</b> v2rayNG / MahsaNG / Streisand\n"
             f"📄 <b>Attached file:</b> for AmneziaWG (strongest anti-DPI)\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "📚 <b>Quick guide:</b> 1️⃣ copy the link  2️⃣ tap “Import from Clipboard” in the app  3️⃣ connect"
+            + extra_line
+            + "📚 <b>Quick guide:</b> 1️⃣ copy the link  2️⃣ tap “Import from Clipboard” in the app  3️⃣ connect"
         )
     await out_msg.answer(txt, parse_mode="HTML", disable_web_page_preview=True)
     cap = (
@@ -984,19 +986,20 @@ async def cb_warp_menu(cb: CallbackQuery, state: FSMContext) -> None:
     if lang == "fa":
         text = (
             f"🛡️ <b>کانفیگ‌ساز رایگان وایرگارد</b>\n\n"
-            f"فقط یک حالت را انتخاب کنید — کلید تازه، اندپوینت سالم و ضدسانسور قوی خودکار اعمال می‌شود.\n"
+            f"یک حالت را انتخاب کنید — کلید تازه، اندپوینت سالم و ضدسانسور قوی خودکار اعمال می‌شود. «سنگین» مخصوص سخت‌گیرانه‌ترین زمان‌های فیلترینگ است.\n"
             f"🟢 استخر سالم: <b>{len(shortlist)}</b> اندپوینت | بهترین: {ping_lbl}"
         )
     else:
         text = (
             f"🛡️ <b>Free WireGuard Config Maker</b>\n\n"
-            f"Just pick one mode — fresh key, healthy endpoint & strong anti-censorship are applied automatically.\n"
+            f"Pick a mode — fresh key, healthy endpoint & strong anti-censorship are automatic. “Heavy” is for the harshest filtering waves.\n"
             f"🟢 Healthy pool: <b>{len(shortlist)}</b> | best: {ping_lbl}"
         )
     markup = kb([
         [btn(tr(lang, "btn_wg_v4"), callback_data="wg:mode:ipv4", style="primary")],
         [btn(tr(lang, "btn_wg_v6"), callback_data="wg:mode:ipv6", style="primary")],
         [btn(tr(lang, "btn_wg_dual"), callback_data="wg:mode:dual", style="success")],
+        [btn("🚀 ضد فیلترینگ سنگین" if lang == "fa" else "🚀 Heavy Anti-Censorship", callback_data="wg:heavy", style="danger")],
         [btn(tr(lang, "btn_wg_guide"), callback_data="wg:guide", style="primary")],
         [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
     ])
@@ -1013,6 +1016,58 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
 async def cb_wg_quick(cb: CallbackQuery) -> None:
     """Legacy button from old chats -> one clean dual-stack config."""
     await _send_wg_config(cb, "dual", "android", _WG_AUTO_PROFILE)
+
+
+def _pick_alt_endpoint(current: str) -> str | None:
+    """Pick a healthy shortlist endpoint on a DIFFERENT port than `current` (port-blocking fallback)."""
+    try:
+        cur_port = str(current).rsplit(":", 1)[-1]
+    except Exception:
+        cur_port = ""
+    for it in bg_engine.get_warp_shortlist(30):
+        ep = str(it.get("endpoint") or "")
+        if ep and ep.rsplit(":", 1)[-1] != cur_port:
+            return ep
+    return None
+
+
+@router.callback_query(F.data == "wg:heavy")
+async def cb_wg_heavy(cb: CallbackQuery) -> None:
+    """Heavy anti-censorship mode for the harshest filtering waves:
+    alternate-port endpoint + DNS-mask junk profile + optional WoW double-hop link."""
+    uid = cb.from_user.id
+    lang = store.get_lang(uid)
+    await _safe_answer(cb, "⏳...")
+    if not cb.message:
+        return
+    wait = await cb.message.answer(
+        "🚀 <b>در حال ساخت کانفیگ سنگین: پورت جایگزین + ماسک DNS + دو-هوپ...</b>", parse_mode="HTML")
+    reg = await register_real_warp_device()
+    if not reg.ok:
+        await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>", parse_mode="HTML",
+                             reply_markup=back_home_kb("wg:home", lang))
+        return
+    ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
+    alt4 = _pick_alt_endpoint(ep4)
+    if alt4:
+        ep4 = alt4
+    b = build_warp_bundle(reg, ep4, ep6, "android", ip_mode="dual", ping_ms=ping,
+                          brand="AutoVless", profile_id="dns")
+    b["ping_ms"] = ping
+    store.increment_stat(uid, "wg_generated")
+    store.increment_stat(uid, "warp_generated")
+    try:
+        await wait.delete()
+    except Exception:
+        pass
+    wow_line = (
+        "🌀 <b>لینک دوم (دو-هوپ WoW — وقتی حالت عادی وصل نشد، در Hiddify/Karing):</b>\n"
+        f"<blockquote><code>{html.escape(b['wow_uri'])}</code></blockquote>\n\n"
+        if lang == "fa" else
+        "🌀 <b>Second link (WoW double-hop — for Hiddify/Karing if the main one fails):</b>\n"
+        f"<blockquote><code>{html.escape(b['wow_uri'])}</code></blockquote>\n\n"
+    )
+    await _wg_send_bundle(cb.message, lang, b, "dual", retry_cb="wg:heavy", extra_line=wow_line)
 
 
 @router.callback_query(F.data.startswith("wg:mode:"))
@@ -1157,6 +1212,7 @@ async def cb_wg_guide(cb: CallbackQuery) -> None:
             "2\u20e3 در منوی وایرگارد یکی از ۳ حالت (IPv4 / IPv6 / ترکیبی) را بزنید — کانفیگ خودکار ساخته می\u200cشود.\n\n"
             "3\u20e3 لینک را کپی کنید \u2192 در اپ بزنید «Import from Clipboard» \u2192 اتصال را روشن کنید.\n\n"
             "\U0001F4A1 وصل نشد؟ دکمه\u200cی «ساخت مجدد» کلید و اندپوینت تازه می\u200cدهد.\n"
+            "🚀 در موج‌های سنگین فیلترینگ، حالت «ضد فیلترینگ سنگین» را امتحان کنید (پورت جایگزین + ماسک DNS).\n"
             "\U0001F6E1 ضدسانسور و انتخاب اندپوینت سالم همه\u200cچیز خودکار است — نیازی به تنظیم دستی نیست."
         )
     else:
@@ -1170,6 +1226,7 @@ async def cb_wg_guide(cb: CallbackQuery) -> None:
             "2\u20e3 In the WireGuard menu tap one of the 3 modes (IPv4 / IPv6 / Dual) - config is generated automatically.\n\n"
             "3\u20e3 Copy the link \u2192 tap \u201cImport from Clipboard\u201d in the app \u2192 connect.\n\n"
             "\U0001F4A1 Not connecting? Tap \u201cRegenerate\u201d for a fresh key & endpoint.\n"
+            "\U0001F680 During harsh filtering waves try the \u201cHeavy Anti-Censorship\u201d mode (alt port + DNS mask).\n"
             "\U0001F6E1 Anti-censorship & healthy endpoint selection are fully automatic."
         )
     await _edit(cb, txt, kb([[btn(tr(lang, "btn_back"), callback_data="wg:home", style="danger")]]))
