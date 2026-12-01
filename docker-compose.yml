@@ -58,3 +58,11 @@ services:
 
 volumes:
   pg_data:
+
+networks:
+  default:
+    enable_ipv6: true
+    ipam:
+      driver: default
+      config:
+        - subnet: fd00:cf00::/64

@@ -161,8 +161,8 @@ async def scan(
         "-p", protocol,
         "-stream-json",
         "-no-report", "-plain",
-        "-t", str(timeout_sec),
-        "-jt", str(tunnel_jobs),
+        "-t", str(max(1, int(round(timeout_sec)))),   # -t is integer-only
+        "-jt", str(int(tunnel_jobs)),
         "-a", str(ACCOUNT_FILE),
     ]
     if ipv6:

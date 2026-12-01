@@ -432,11 +432,13 @@ class BackgroundScannerEngine:
                 now = datetime.now(timezone.utc)
                 if warpscout.available() and self.store.data["settings"].get("warpscout_enabled", True):
                     await _report(84, "اسکن رله‌های WARP با موتور WarpScout (پروتکل AWG، تونل واقعی)...")
+                    ws_summ: dict[str, Any] = {}
                     try:
                         r4 = await warpscout.scan(
                             protocol="awg", ipv6=False, tun_ping=True, sample=2,
                             on_progress=lambda p, m: _report(min(93, 84 + int(p * 0.09)), m),
                         )
+                        ws_summ["awg_v4"] = warpscout.summarize(r4)
                         if r4.get("entries"):
                             self._merge_warpscout_pool(4, r4["entries"])
                         self.live_stats["warp_v4_found"] = len(r4.get("entries") or [])
@@ -445,12 +447,23 @@ class BackgroundScannerEngine:
                                 protocol="awg", ipv6=True, tun_ping=False, sample=2,
                                 on_progress=lambda p, m: _report(min(95, 93 + int(p * 0.02)), m),
                             )
+                            ws_summ["awg_v6"] = warpscout.summarize(r6)
                             if r6.get("entries"):
                                 self._merge_warpscout_pool(6, r6["entries"])
                         self.live_stats["steps"]["warp"] = "done"
                     except Exception as exc:
                         logger.exception("warpscout sweep inside full cycle failed: %s", exc)
                         self.live_stats["steps"]["warp"] = "failed"
+                    # Record the WarpScout engine status for admin panels/home.
+                    self.store.data["warpscout_last"] = {
+                        "at": now.isoformat(), "trigger": trigger,
+                        "summaries": ws_summ,
+                        "best_v4": (self.store.data.get("warp_v4_pool") or [{}])[0].get("endpoint"),
+                        "best_v6": (self.store.data.get("warp_v6_pool") or [{}])[0].get("endpoint"),
+                        "v4_count": len(self.store.data.get("warp_v4_pool", [])),
+                        "v6_count": len(self.store.data.get("warp_v6_pool", [])),
+                        "engine": f"warpscout {warpscout.version() or '?'}",
+                    }
                 else:
                     await _report(84, "اسکن رله‌های WARP (IPv4/IPv6) با Handshake واقعی...")
                     probe_dev = await self._ensure_probe_device()
