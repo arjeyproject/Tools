@@ -1,20 +1,25 @@
-"""V4.3 Mini App UI — iPhone-minimal PRO theme.
+"""V4.4 Mini App UI — iPhone-minimal PRO theme.
 
 Full iOS-style redesign: SF Pro / Vazirmatn typography, iOS system palette
 (light/dark/auto), frosted-glass top bar with large titles, grouped rounded
 cards, segmented controls, iOS list rows, bottom tab bar, haptics, skeletons.
 
 Features mirrored from the bot (and upgraded):
-  - WireGuard maker: WARP (clean endpoints) + Anti-Filter AmneziaWG (own
-    server, junk/obfuscation + built-in DNS), device + IPv4/IPv6 pickers,
-    copy link, .conf download, app guides.
+  - WireGuard maker: 100% free Cloudflare WARP with WarpScout-clean endpoints,
+    AmneziaWG anti-DPI noise conf + stock conf + noise URI, device + IPv4/IPv6
+    pickers, copy link, .conf downloads, app guides. (The old server-routed
+    AmneziaWG "anti-filter" engine was fully removed — no traffic goes through
+    our own server.)
   - YouTube downloader: thumbnail (served through the origin /thumb proxy so
     it renders inside Iran) + channel + duration card, quality list,
     in-app download with live progress bar, HTTP file delivery (bypasses the
     Telegram 45 MB limit), saved via Telegram.WebApp.openLink.
-  - Instagram downloader: real anonymous extraction of public posts/reels
-    (video + photo + carousel), same in-app download pipeline.
-  - MTProto proxies, clean IPs by operator, apps, guide, support, language.
+  - Instagram downloader ("اینستاگرام دانلودر"): real anonymous extraction of
+    public posts/reels (video + photo + carousel), same in-app download pipeline.
+  - MTProto proxies with ONE-TAP CONNECT buttons (tg://proxy deep link) + copy.
+  - Admin area (only for owner_telegram_ids): live overview stats, WarpScout
+    scan controls with live progress, WARP endpoint pools, user management
+    (search, pagination, ban/unban).
 """
 
 MINI_APP_HTML = r'''<!DOCTYPE html>
@@ -214,6 +219,31 @@ textarea.inp{resize:none;min-height:90px}
 .prog>i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#0A84FF,#30B0C7);transition:width .4s ease}
 .prostats{display:flex;justify-content:space-between;color:var(--sub);font-size:11.5px;font-weight:700;margin-top:8px}
 
+/* ---------- admin (V4.4) ---------- */
+.statgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stat{background:var(--card);border:1px solid var(--sep);border-radius:14px;padding:12px 10px;text-align:center;box-shadow:var(--shadow)}
+.stat .n{font-size:19px;font-weight:900;color:var(--txt)}
+.stat .l{font-size:10.5px;color:var(--sub);font-weight:700;margin-top:3px}
+.stat.warn .n{color:var(--warn)}
+.stat.good .n{color:var(--ok)}
+.stat.bad .n{color:var(--bad)}
+.adminrow{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--sep)}
+.adminrow:last-child{border-bottom:none}
+.adminrow .av{width:36px;height:36px;border-radius:50%;background:var(--fill);display:flex;align-items:center;justify-content:center;font-size:16px;flex:none}
+.adminrow .nm{flex:1;min-width:0}
+.adminrow .nm b{font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.adminrow .nm span{font-size:10.5px;color:var(--sub)}
+.miniact{border:none;border-radius:10px;padding:7px 12px;font-size:11.5px;font-weight:800;font-family:inherit;transition:.15s;-webkit-user-select:none;user-select:none}
+.miniact:active{transform:scale(.94)}
+.miniact.ban{background:rgba(255,59,48,.12);color:var(--bad)}
+.miniact.unban{background:rgba(52,199,89,.14);color:var(--ok)}
+.searchbox{display:flex;gap:8px;margin-bottom:10px}
+.searchbox .inp{flex:1}
+.pager{display:flex;gap:8px;justify-content:center;align-items:center;padding-top:10px}
+.pager button{border:1px solid var(--sep);background:var(--card);color:var(--txt);border-radius:10px;padding:7px 14px;font-weight:800;font-family:inherit;font-size:12.5px}
+.pager button:disabled{opacity:.4}
+.pager span{color:var(--sub);font-size:12px;font-weight:800}
+
 /* ---------- youtube ---------- */
 .ytcard{display:flex;gap:12px;align-items:flex-start}
 .ytthumb{position:relative;width:128px;height:74px;border-radius:12px;overflow:hidden;background:var(--fill);flex:none}
@@ -270,7 +300,7 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
     <div class="tb">
       <div class="brand">
         <div class="logo">🛡️</div>
-        <div class="bt"><h1 id="brandTitle">AutoVless</h1><small id="brandSub">پنل ضد فیلترینگ</small></div>
+        <div class="bt"><h1 id="brandTitle">AutoVless</h1><small id="brandSub">سرویس رایگان وایرگارد</small></div>
       </div>
       <div class="tb-actions">
         <button class="iconbtn" id="btnLang" onclick="toggleLang()">🌐</button>
@@ -285,7 +315,7 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
   <div class="view on" id="v-home">
     <div class="hero">
       <h2 id="heroTitle">کانفیگ‌ساز رایگان وایرگارد</h2>
-      <p id="heroText">اندپوینت تمیز + ضد فیلترینگ AmneziaWG + دانلودر یوتیوب</p>
+      <p id="heroText">اندپوینت تمیز WarpScout + دانلود یوتیوب و اینستاگرام</p>
       <div class="row" id="heroStats"><span class="pill">…</span></div>
     </div>
 
@@ -293,7 +323,7 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
       <button class="tile" onclick="go('wg')">
         <div class="ico g-blue">🛡️</div>
         <div class="tt" data-t="tile_wg_t">کانفیگ وایرگارد</div>
-        <div class="ss" data-t="tile_wg_s">WARP و ضد فیلترینگ</div>
+        <div class="ss" data-t="tile_wg_s">WARP رایگان + ضد اختلال</div>
       </button>
       <button class="tile" onclick="go('yt')">
         <div class="ico g-red">🎬</div>
@@ -301,14 +331,14 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
         <div class="ss" data-t="tile_yt_s">با تامنیل و بدون محدودیت حجم</div>
       </button>
       <button class="tile" onclick="go('ig')">
-        <div class="ico g-red">📸</div>
-        <div class="tt" data-t="tile_ig_t">دانلودر اینستاگرام</div>
+        <div class="ico g-green">📸</div>
+        <div class="tt" data-t="tile_ig_t">اینستاگرام دانلودر</div>
         <div class="ss" data-t="tile_ig_s">ریلز، پست و کروسل</div>
       </button>
       <button class="tile" onclick="go('tools')">
         <div class="ico g-teal">✈️</div>
         <div class="tt" data-t="tile_mt_t">پروکسی تلگرام</div>
-        <div class="ss" data-t="tile_mt_s">MTProto سالم و تست‌شده</div>
+        <div class="ss" data-t="tile_mt_s">اتصال با یک کلیک</div>
       </button>
       <button class="tile" onclick="go('tools')">
         <div class="ico g-orange">📶</div>
@@ -323,7 +353,8 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
     <div class="sec" data-t="sec_quick">دسترسی سریع</div>
     <div class="card tight">
       <div class="rows">
-        <div class="row tappable" onclick="go('wg')"><div class="ric g-green">⚡</div><div class="rt"><b data-t="q_awg">کانفیگ ضد فیلترینگ قوی</b><span data-t="q_awg_s">AmneziaWG با سرور اختصاصی</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="go('wg')"><div class="ric g-green">⚡</div><div class="rt"><b data-t="q_wg">کانفیگ وایرگارد رایگان</b><span data-t="q_wg_s">WARP با اندپوینت تمیز و نویز ضد اختلال</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="go('ig')"><div class="ric g-green">📸</div><div class="rt"><b data-t="q_ig">اینستاگرام دانلودر</b><span data-t="q_ig_s">ویدیو و عکس با کیفیت اصلی</span></div><div class="rend">›</div></div>
         <div class="row tappable" onclick="openSupport()"><div class="ric g-indigo">💬</div><div class="rt"><b data-t="q_sup">پشتیبانی</b><span data-t="q_sup_s">مشکل در اتصال؟ پیام بدهید</span></div><div class="rend">›</div></div>
         <div class="row tappable" onclick="go('tools')"><div class="ric g-blue">📱</div><div class="rt"><b data-t="q_apps">برنامه‌های پیشنهادی</b><span data-t="q_apps_s">اپ مناسب گوشی شما</span></div><div class="rend">›</div></div>
       </div>
@@ -334,10 +365,6 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
   <div class="view" id="v-wg">
     <div class="card">
       <div class="sec" style="margin-top:0" data-t="wg_engine">موتور کانفیگ</div>
-      <div class="seg" id="segEngine">
-        <button class="on" onclick="pickEngine('warp')">🌐 وارپ (رایگان)</button>
-        <button onclick="pickEngine('awg')">🛡 ضد فیلترینگ</button>
-      </div>
       <div class="note" id="engineNote"></div>
 
       <div class="sec" data-t="wg_device">دستگاه شما</div>
@@ -418,6 +445,35 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
       </div>
     </div>
   </div>
+
+  <!-- ================= ADMIN (V4.4, only for admins) ================= -->
+  <div class="view" id="v-admin">
+    <div class="sec" style="margin-top:2px">📊 <span data-t="ad_stats">آمار کلی</span></div>
+    <div class="card tight" id="adStatsCard"><div class="skel"></div><div class="skel" style="height:26px"></div></div>
+
+    <div class="sec">🛰 <span data-t="ad_scan">موتور اسکن WarpScout</span></div>
+    <div class="card" id="adScanCard">
+      <div id="adScanInfo" style="margin-bottom:10px"><div class="skel"></div></div>
+      <div class="btnrow">
+        <button class="btn primary" onclick="adminScan('full')">🚀 <span data-t="ad_scan_full">اسکن کامل</span></button>
+        <button class="btn ghost" onclick="adminScan('v6')">🌐 IPv6</button>
+      </div>
+      <div id="adScanProg" style="margin-top:10px"></div>
+    </div>
+
+    <div class="sec">🛡 <span data-t="ad_pools">استخر اندپوینت‌های WARP</span></div>
+    <div class="card tight" id="adPoolsCard"><div class="skel"></div></div>
+
+    <div class="sec">👥 <span data-t="ad_users">کاربران</span></div>
+    <div class="card">
+      <div class="searchbox">
+        <input class="inp" id="adUserQ" data-ph="ad_search_ph" placeholder="جستجو: آیدی یا @یوزرنیم…" style="padding:10px 12px;font-size:13px">
+        <button class="btn primary" style="width:auto;padding:10px 16px;border-radius:14px" onclick="adLoadUsers(0)">🔎</button>
+      </div>
+      <div id="adUsersList"><div class="skel"></div></div>
+      <div class="pager" id="adUsersPager"></div>
+    </div>
+  </div>
 </div>
 
 <div class="tabbar"><div class="in">
@@ -426,6 +482,7 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
   <button class="tab" id="tab-yt" onclick="go('yt')"><span class="ti">🎬</span><span class="tt" data-t="tab_yt">یوتیوب</span></button>
   <button class="tab" id="tab-ig" onclick="go('ig')"><span class="ti">📸</span><span class="tt" data-t="tab_ig">اینستاگرام</span></button>
   <button class="tab" id="tab-tools" onclick="go('tools')"><span class="ti">🧰</span><span class="tt" data-t="tab_tools">ابزارها</span></button>
+  <button class="tab" id="tab-admin" onclick="go('admin')" style="display:none"><span class="ti">🛠️</span><span class="tt" data-t="tab_admin">ادمین</span></button>
 </div></div>
 
 <div class="toast" id="toast"></div>
@@ -440,41 +497,41 @@ const S = {
   lang: LS.getItem('av_lang') || 'fa',
   theme: LS.getItem('av_theme') || 'auto',
   bs: null,
-  wg: { engine: 'warp', platform: 'ios', mode: 'ipv4', busy: false },
+  isAdmin: false,
+  wg: { platform: 'ios', mode: 'ipv4', busy: false },
   yt: { info: null, jid: null, fid: null, poll: null, lastState: null },
   ig: { info: null, jid: null, fid: null, poll: null },
   op: 'mci',
+  ad: { usersPage: 0, usersPages: 1, q: '', scanPoll: null, lastWs: null },
 };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const T = {
   fa: {
-    title:'AutoVless', sub:'پنل ضد فیلترینگ', tab_home:'خانه', tab_wg:'وایرگارد', tab_yt:'یوتیوب', tab_tools:'ابزارها',
+    title:'AutoVless', sub:'سرویس رایگان وایرگارد', tab_home:'خانه', tab_wg:'وایرگارد', tab_yt:'یوتیوب', tab_tools:'ابزارها', tab_admin:'ادمین',
     home_t:'خانه', home_s:'وضعیت سرویس‌ها و دسترسی سریع',
-    heroTitle:'کانفیگ‌ساز رایگان وایرگارد', heroText:'اندپوینت تمیز + ضد فیلترینگ AmneziaWG + دانلودر یوتیوب',
-    tile_wg_t:'کانفیگ وایرگارد', tile_wg_s:'WARP و ضد فیلترینگ',
+    heroTitle:'کانفیگ‌ساز رایگان وایرگارد', heroText:'اندپوینت تمیز WarpScout + دانلود یوتیوب و اینستاگرام',
+    tile_wg_t:'کانفیگ وایرگارد', tile_wg_s:'WARP رایگان + ضد اختلال',
     tile_yt_t:'دانلودر یوتیوب', tile_yt_s:'با تامنیل و بدون محدودیت حجم',
-    tile_ig_t:'دانلودر اینستاگرام', tile_ig_s:'ریلز، پست و کروسل',
-    tile_mt_t:'پروکسی تلگرام', tile_mt_s:'MTProto سالم و تست‌شده',
+    tile_ig_t:'اینستاگرام دانلودر', tile_ig_s:'ریلز، پست و کروسل',
+    tile_mt_t:'پروکسی تلگرام', tile_mt_s:'اتصال با یک کلیک',
     tile_ip_t:'آی‌پی تمیز اپراتورها', tile_ip_s:'همراه اول، ایرانسل، مخابرات',
     sec_status:'وضعیت زنده سرویس', sec_quick:'دسترسی سریع',
-    q_awg:'کانفیگ ضد فیلترینگ قوی', q_awg_s:'AmneziaWG با سرور اختصاصی',
+    q_wg:'کانفیگ وایرگارد رایگان', q_wg_s:'WARP با اندپوینت تمیز و نویز ضد اختلال',
+    q_ig:'اینستاگرام دانلودر', q_ig_s:'ویدیو و عکس با کیفیت اصلی',
     q_sup:'پشتیبانی', q_sup_s:'مشکل در اتصال؟ پیام بدهید',
     q_apps:'برنامه‌های پیشنهادی', q_apps_s:'اپ مناسب گوشی شما',
-    wg_t:'کانفیگ‌ساز وایرگارد', wg_s:'دو موتور: WARP رایگان و ضد فیلترینگ اختصاصی',
+    wg_t:'کانفیگ‌ساز وایرگارد', wg_s:'WARP رایگان با نویز ضد اختلال AmneziaWG',
     wg_engine:'موتور کانفیگ', wg_device:'دستگاه شما', wg_mode:'مسیر آی‌پی',
-    warp_note:'<b>WARP کلودفلر:</b> رایگان و نامحدود؛ اندپوینت تمیز خودکار + نویز ضد DPI روی لینک.',
-    awg_note:'<b>ضد فیلترینگ (AmneziaWG):</b> کانفیگ با بسته‌های مزاحم QUIC/TLS و هدرهای مخفی روی سرور اختصاصی پنل — قوی‌ترین حالت برای اختلال سنگین.',
+    warp_note:'<b>WARP کلودفلر (رایگان):</b> اندپوینت تمیز با موتور WarpScout انتخاب می‌شود و کانفیگ با بسته‌های نویز AmneziaWG ارسال می‌شود تا DPI نتواند اتصال را شناسایی و قطع کند.',
     mode_note_4:'IPv4 مسیر اصلی و سازگار با همه اپراتورهاست.',
     mode_note_6:'IPv6 مسیر جایگزین است؛ اگر IPv4 کند یا قطع بود امتحانش کنید.',
     btn_gen:'⚡ ساخت کانفیگ', gen_busy:'⏳ در حال ساخت…',
     r_ready:'کانفیگ آماده شد', r_endpoint:'اندپوینت سالم', r_dns:'DNS داخلی کانفیگ', r_ping:'پینگ',
-    r_copy:'📋 کپی لینک اتصال', r_conf:'⬇️ دانلود فایل کانفیگ', r_copyconf:'📋 کپی متن کانفیگ',
+    r_copy:'📋 کپی لینک اتصال', r_awgconf:'🥇 دانلود فایل نویزدار (Amnezia/Hiddify)', r_conf:'🥈 دانلود فایل استاندارد (WireGuard)', r_copyconf:'📋 کپی متن کانفیگ',
     apps_android:'اپ پیشنهادی: v2rayNG / MahsaNG / Hiddify', apps_ios:'اپ پیشنهادی: Streisand (لینک اتصال) یا Amnezia (فایل)', apps_windows:'اپ پیشنهادی: Amnezia / Hiddify / WireSock',
-    apps_android_awg:'اپ مناسب: AmneziaVPN (فایل را ایمپورت کنید)', apps_ios_awg:'اپ مناسب: AmneziaVPN از اپ‌استور (فایل را ایمپورت کنید)', apps_windows_awg:'اپ مناسب: AmneziaVPN برای ویندوز (فایل را ایمپورت کنید)',
-    guide_import:'۱) لینک را کپی کنید ۲) در اپ «Import from Clipboard» بزنید ۳) اتصال را روشن کنید. اگر اولین تلاش وصل نشد، ۵ ثانیه بعد دوباره وصل شوید.',
-    guide_awg:'فایل را دانلود و در اپ Amnezia ایمپورت کنید. DNS و ضد فیلترینگ داخل خود کانفیگ فعال است.',
+    guide_import:'۱) فایل نویزدار را دانلود و در Amnezia / Hiddify ایمپورت کنید (یا لینک را کپی و Import from Clipboard) ۲) اتصال را روشن کنید. ۳) اگر وصل نشد، دکمه «ساخت مجدد» را بزنید تا اندپوینت تازه بگیرید.',
     yt_t:'دانلودر یوتیوب', yt_s:'تامنیل، کیفیت‌ها و دانلود داخل مینی‌اپ',
     yt_link:'لینک ویدیو', yt_ph:'https://youtu.be/…', yt_fetch:'🔎 دریافت اطلاعات', yt_fetching:'⏳ در حال دریافت…',
     yt_hint:'<b>💡 دانلود مستقیم داخل مینی‌اپ:</b> هر حجمی تا حدود ۱.۵ گیگ — فایل‌های بزرگ از طریق مرورگر ذخیره می‌شوند.',
@@ -482,17 +539,18 @@ const T = {
     yt_dl_big:'این فایل بزرگ است و در مرورگر ذخیره می‌شود (خارج از محدودیت تلگرام)',
     yt_open_file:'⬇️ ذخیره فایل', yt_err:'خطا', yt_big:'حجم بالا', yt_speed:'سرعت', yt_eta:'زمان باقی‌مانده',
     tab_ig:'اینستاگرام',
-    ig_t:'دانلودر اینستاگرام', ig_s:'ریلز، پست، کروسل — واقعی و بدون لاگین',
+    ig_t:'اینستاگرام دانلودر', ig_s:'ریلز، پست، کروسل — واقعی و بدون لاگین',
     ig_link:'لینک پست یا ریلز', ig_ph:'https://www.instagram.com/reel/…', ig_fetch:'🔎 دریافت اطلاعات', ig_fetching:'⏳ در حال دریافت…',
     ig_hint:'<b>💡 واقعی و بدون لاگین:</b> پست‌های عمومی، ریلز، IGTV و کروسل — ویدیو و عکس با کیفیت اصلی.',
     ig_pick:'رسانه را انتخاب کنید', ig_dl:'⬇️ شروع دانلود', ig_ready:'✅ آماده — ذخیره فایل',
     ig_video:'ویدیو', ig_photo:'عکس', ig_owner:'دسته',
     t_mt:'پروکسی تلگرام (MTProto)', t_ips:'آی‌پی تمیز اپراتورها', t_apps:'برنامه‌های پیشنهادی', t_guide:'آموزش اتصال', t_set:'تنظیمات و پشتیبانی',
+    mt_connect:'🔌 اتصال', mt_hint:'روی دکمه «اتصال» بزنید تا مستقیم در تلگرام وصل شود؛ یا لینک را کپی کنید.',
     set_theme:'ظاهر برنامه', set_theme_s:'روشن، تیره یا خودکار', set_sup:'تماس با پشتیبانی', set_sup_s:'تلگرام',
     set_ticket:'ارسال پیام به مدیر', set_ticket_s:'مشکل یا پیشنهاد',
     th_auto:'خودکار', th_light:'روشن', th_dark:'تیره',
     guide_title:'📚 راهنمای سریع اتصال',
-    guide_body:'<b>وایرگارد:</b> لینک را کپی → در اپ → Import from Clipboard → روشن.<br><b>فایل کانفیگ:</b> دانلود → ایمپورت در Amnezia.<br><b>نکته:</b> اگر یک اندپوینت وصل نشد، دکمه «ساخت مجدد» را بزنید تا اندپوینت تازه بگیرید.',
+    guide_body:'<b>وایرگارد:</b> فایل نویزدار را در Amnezia / Hiddify ایمپورت کنید (یا لینک را در Streisand / v2rayNG).<br><b>نکته:</b> اگر یک اندپوینت وصل نشد، دکمه «ساخت مجدد» را بزنید تا اندپوینت تازه بگیرید.',
     ticket_title:'✉️ پیام به مدیر',
     ticket_body:'متن پیام را بنویسید؛ مستقیم برای مدیر ارسال می‌شود.',
     ticket_send:'📨 ارسال', ticket_ok:'پیام شما ارسال شد — ممنون!',
@@ -500,36 +558,41 @@ const T = {
     net_err:'ارتباط با سرور برقرار نشد — اینترنت را چک کنید',
     no_mt:'فعلاً پروکسی فعالی پیدا نشد — بعداً دوباره چک کنید',
     no_ips:'آی‌پی فعالی برای این اپراتور نیست',
-    st_pool:'استخر اندپوینت', st_best:'بهترین پینگ', st_awg:'سرور ضد فیلترینگ', st_users:'کاربران فعال',
+    st_pool:'استخر اندپوینت', st_best:'بهترین پینگ', st_scan:'اسکن خودکار', st_users:'کاربران فعال',
     online:'آنلاین', offline:'قطع',
     lat_ago:'دقایقی پیش',
+    ad_stats:'آمار کلی', ad_scan:'موتور اسکن WarpScout', ad_scan_full:'اسکن کامل', ad_pools:'استخر اندپوینت‌های WARP', ad_users:'کاربران',
+    ad_search_ph:'جستجو: آیدی یا @یوزرنیم…',
+    ad_u_total:'کاربر', ad_u_active:'فعال ۲۴ ساعت', ad_u_banned:'مسدود', ad_u_cfg:'کانفیگ ساخته‌شده',
+    ad_warp_pool:'استخر WARP', ad_best4:'بهترین IPv4', ad_best6:'بهترین IPv6', ad_interval:'اسکن خودکار هر', ad_last:'آخرین اسکن', ad_hour:'ساعت',
+    ad_scan_running:'اسکن در حال اجرا…', ad_scan_started:'🚀 اسکن آغاز شد — پیشرفت زنده:', ad_scan_done:'✅ اسکن کامل شد', ad_scan_fail:'❌ اسکن ناموفق بود',
+    ad_ban:'مسدود', ad_unban:'رفع مسدودی', ad_confirm_ban:'مسدود شود؟', ad_cfgs:'کانفیگ',
+    ad_never:'هنوز اسکانی ثبت نشده',
   },
   en: {
-    title:'AutoVless', sub:'Anti-filter panel', tab_home:'Home', tab_wg:'WireGuard', tab_yt:'YouTube', tab_tools:'Tools',
+    title:'AutoVless', sub:'Free WireGuard service', tab_home:'Home', tab_wg:'WireGuard', tab_yt:'YouTube', tab_tools:'Tools', tab_admin:'Admin',
     home_t:'Home', home_s:'Live status & quick access',
-    heroTitle:'Free WireGuard Config Maker', heroText:'Clean endpoints + AmneziaWG anti-filter + YouTube downloader',
-    tile_wg_t:'WireGuard Config', tile_wg_s:'WARP & anti-filter',
+    heroTitle:'Free WireGuard Config Maker', heroText:'WarpScout clean endpoints + YouTube & Instagram downloader',
+    tile_wg_t:'WireGuard Config', tile_wg_s:'Free WARP + anti-DPI noise',
     tile_yt_t:'YouTube Downloader', tile_yt_s:'Thumbnails, big files',
     tile_ig_t:'Instagram Downloader', tile_ig_s:'Reels, posts & carousels',
-    tile_mt_t:'Telegram Proxy', tile_mt_s:'Tested MTProto proxies',
+    tile_mt_t:'Telegram Proxy', tile_mt_s:'One-tap connect',
     tile_ip_t:'Clean IPs', tile_ip_s:'MCI, MTN, TCI operators',
     sec_status:'Live status', sec_quick:'Quick access',
-    q_awg:'Strong anti-filter config', q_awg_s:'AmneziaWG on our own server',
+    q_wg:'Free WireGuard config', q_wg_s:'WARP with clean endpoints + anti-DPI noise',
+    q_ig:'Instagram Downloader', q_ig_s:'Original-quality video & photos',
     q_sup:'Support', q_sup_s:'Connection issues? Message us',
     q_apps:'Recommended apps', q_apps_s:'The right app for your device',
-    wg_t:'WireGuard Maker', wg_s:'Two engines: free WARP & dedicated anti-filter',
+    wg_t:'WireGuard Maker', wg_s:'Free WARP with AmneziaWG anti-DPI noise',
     wg_engine:'Config engine', wg_device:'Your device', wg_mode:'IP path',
-    warp_note:'<b>Cloudflare WARP:</b> free & unlimited; auto clean endpoint + client-side DPI noise.',
-    awg_note:'<b>Anti-Filter (AmneziaWG):</b> QUIC/TLS junk + hidden headers on our own server — strongest mode under heavy shutdowns.',
+    warp_note:'<b>Cloudflare WARP (free):</b> the endpoint is picked by the WarpScout engine and the config ships with AmneziaWG junk packets so DPI cannot fingerprint and kill the tunnel.',
     mode_note_4:'IPv4 is the main path, compatible with every carrier.',
     mode_note_6:'IPv6 is the alternative path; try it when IPv4 is slow or blocked.',
     btn_gen:'⚡ Build config', gen_busy:'⏳ Building…',
     r_ready:'Config ready', r_endpoint:'Healthy endpoint', r_dns:'Built-in DNS', r_ping:'Ping',
-    r_copy:'📋 Copy connect link', r_conf:'⬇️ Download .conf', r_copyconf:'📋 Copy conf text',
+    r_copy:'📋 Copy connect link', r_awgconf:'🥇 Download noised file (Amnezia/Hiddify)', r_conf:'🥈 Download stock file (WireGuard)', r_copyconf:'📋 Copy conf text',
     apps_android:'Apps: v2rayNG / MahsaNG / Hiddify', apps_ios:'Apps: Streisand (link) or Amnezia (file)', apps_windows:'Apps: Amnezia / Hiddify / WireSock',
-    apps_android_awg:'App: AmneziaVPN (import the file)', apps_ios_awg:'App: AmneziaVPN from App Store (import the file)', apps_windows_awg:'App: AmneziaVPN for Windows (import the file)',
-    guide_import:'1) copy the link 2) Import from Clipboard in the app 3) connect. If the first try fails, reconnect after 5 seconds.',
-    guide_awg:'Download the file and import it into Amnezia. DNS and anti-filter are built into the config.',
+    guide_import:'1) download the noised file and import it into Amnezia / Hiddify (or copy the link → Import from Clipboard) 2) connect. 3) if it fails, tap rebuild to get a fresh endpoint.',
     yt_t:'YouTube Downloader', yt_s:'Thumbnail, qualities & in-app download',
     yt_link:'Video link', yt_ph:'https://youtu.be/…', yt_fetch:'🔎 Fetch info', yt_fetching:'⏳ Fetching…',
     yt_hint:'<b>💡 In-app download:</b> up to ~1.5 GB — big files are saved via the browser.',
@@ -543,11 +606,12 @@ const T = {
     ig_pick:'Pick a media', ig_dl:'⬇️ Start download', ig_ready:'✅ Ready — save file',
     ig_video:'Video', ig_photo:'Photo', ig_owner:'Owner',
     t_mt:'Telegram Proxy (MTProto)', t_ips:'Clean IPs by operator', t_apps:'Recommended apps', t_guide:'Connection guide', t_set:'Settings & support',
+    mt_connect:'🔌 Connect', mt_hint:'Tap Connect to connect right inside Telegram, or copy the link.',
     set_theme:'Appearance', set_theme_s:'Light, dark or auto', set_sup:'Contact support', set_sup_s:'Telegram',
     set_ticket:'Message the admin', set_ticket_s:'Issue or suggestion',
     th_auto:'Auto', th_light:'Light', th_dark:'Dark',
     guide_title:'📚 Quick connection guide',
-    guide_body:'<b>WireGuard:</b> copy link → app → Import from Clipboard → connect.<br><b>Conf file:</b> download → import into Amnezia.<br><b>Tip:</b> if an endpoint fails, tap rebuild to get a fresh one.',
+    guide_body:'<b>WireGuard:</b> import the noised file into Amnezia / Hiddify (or the link into Streisand / v2rayNG).<br><b>Tip:</b> if an endpoint fails, tap rebuild to get a fresh one.',
     ticket_title:'✉️ Message the admin',
     ticket_body:'Write your message; it goes straight to the admin.',
     ticket_send:'📨 Send', ticket_ok:'Message sent — thank you!',
@@ -555,9 +619,16 @@ const T = {
     net_err:'Cannot reach the server — check your internet',
     no_mt:'No active proxy right now — check again later',
     no_ips:'No live IP for this operator',
-    st_pool:'Endpoint pool', st_best:'Best ping', st_awg:'Anti-filter server', st_users:'Active users',
+    st_pool:'Endpoint pool', st_best:'Best ping', st_scan:'Auto scan', st_users:'Active users',
     online:'Online', offline:'Down',
     lat_ago:'a while ago',
+    ad_stats:'Overview', ad_scan:'WarpScout engine', ad_scan_full:'Full scan', ad_pools:'WARP endpoint pools', ad_users:'Users',
+    ad_search_ph:'Search: id or @username…',
+    ad_u_total:'users', ad_u_active:'active 24h', ad_u_banned:'banned', ad_u_cfg:'configs built',
+    ad_warp_pool:'WARP pool', ad_best4:'Best IPv4', ad_best6:'Best IPv6', ad_interval:'Auto scan every', ad_last:'Last scan', ad_hour:'h',
+    ad_scan_running:'Scan running…', ad_scan_started:'🚀 Scan started — live progress:', ad_scan_done:'✅ Scan finished', ad_scan_fail:'❌ Scan failed',
+    ad_ban:'Ban', ad_unban:'Unban', ad_confirm_ban:'Ban this user?', ad_cfgs:'configs',
+    ad_never:'No scan recorded yet',
   }
 };
 const tr = (k) => (T[S.lang] && T[S.lang][k]) || T.fa[k] || k;
@@ -572,6 +643,7 @@ function applyLang() {
   document.querySelectorAll('[data-html]').forEach((el) => { el.innerHTML = tr(el.getAttribute('data-html')); });
   const ph = $('ytUrl'); if (ph) ph.placeholder = tr('yt_ph');
   const phIg = $('igUrl'); if (phIg) phIg.placeholder = tr('ig_ph');
+  const phAd = $('adUserQ'); if (phAd) phAd.placeholder = tr('ad_search_ph');
   const cur = $('pageTitle').getAttribute('data-view') || 'home';
   setHeader(cur);
   $('segTheme').querySelectorAll('button').forEach((b, i) => { b.textContent = [tr('th_auto'), tr('th_light'), tr('th_dark')][i]; });
@@ -581,7 +653,7 @@ function applyLang() {
 function setHeader(view) {
   const map = {
     home: ['home_t', 'home_s'], wg: ['wg_t', 'wg_s'], yt: ['yt_t', 'yt_s'],
-    ig: ['ig_t', 'ig_s'], tools: ['t_set', 't_apps'],
+    ig: ['ig_t', 'ig_s'], tools: ['t_set', 't_apps'], admin: ['ad_stats', 'ad_scan'],
   };
   const m = map[view] || map.home;
   $('pageTitle').textContent = tr(m[0]);
@@ -590,6 +662,7 @@ function setHeader(view) {
 }
 
 function go(view) {
+  if (view === 'admin' && !S.isAdmin) view = 'home';
   document.querySelectorAll('.view').forEach((v) => v.classList.remove('on'));
   const target = $('v-' + view) || $('v-home');
   target.classList.add('on');
@@ -599,6 +672,7 @@ function go(view) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
   if (TG && TG.HapticFeedback) TG.HapticFeedback.selectionChanged();
   if (view === 'tools') { loadMtproto(); loadIps(); }
+  if (view === 'admin') { adminOverview(); adminScanStatus(); adLoadUsers(S.ad.usersPage); }
 }
 
 function toast(msg) {
@@ -668,13 +742,16 @@ function fmtDur(sec) {
 function renderStatus() {
   const c = $('statusCard');
   if (!S.bs) return;
-  const w = S.bs.warp || {}, a = S.bs.awg || {};
+  const w = S.bs.warp || {};
+  const ws = (S.isAdmin && S.bs.warpscout) || null;
   const ping = w.ping ? Math.round(w.ping) + ' ms' : '—';
-  c.innerHTML = '<div class="rows">'
-    + '<div class="row"><div class="ric g-blue">🌐</div><div class="rt"><b>' + tr('st_pool') + '</b><span>' + esc(w.ep4 || '—') + '</span></div><div class="rend badge b-ok"><span class="dot"></span>' + tr('online') + '</div></div>'
-    + '<div class="row"><div class="ric g-teal">⚡</div><div class="rt"><b>' + tr('st_best') + '</b><span>' + (w.v4_count || 0) + ' v4 • ' + (w.v6_count || 0) + ' v6</span></div><div class="rend">' + ping + '</div></div>'
-    + '<div class="row"><div class="ric g-indigo">🛡️</div><div class="rt"><b>' + tr('st_awg') + '</b><span>' + esc(a.endpoint || '—') + '</span></div><div class="rend">' + (a.peers || 0) + ' 👥</div></div>'
-    + '</div>';
+  let rows = '<div class="row"><div class="ric g-blue">🌐</div><div class="rt"><b>' + tr('st_pool') + '</b><span>' + esc(w.ep4 || '—') + '</span></div><div class="rend badge b-ok"><span class="dot"></span>' + tr('online') + '</div></div>'
+    + '<div class="row"><div class="ric g-teal">⚡</div><div class="rt"><b>' + tr('st_best') + '</b><span>' + (w.v4_count || 0) + ' v4 • ' + (w.v6_count || 0) + ' v6</span></div><div class="rend">' + ping + '</div></div>';
+  if (ws) {
+    const lastS = ws.last_scan_at ? String(ws.last_scan_at).slice(0, 16).replace('T', ' ') : tr('ad_never');
+    rows += '<div class="row"><div class="ric g-indigo">🛰</div><div class="rt"><b>' + tr('st_scan') + '</b><span>' + esc(lastS) + '</span></div><div class="rend">⏱' + (ws.interval_hours || 12) + tr('ad_hour') + '</div></div>';
+  }
+  c.innerHTML = '<div class="rows">' + rows + '</div>';
 }
 async function boot() {
   applyTheme();
@@ -693,7 +770,11 @@ async function boot() {
     $('heroStats').innerHTML =
       '<span class="pill">🟢 <b>' + (w.v4_count || 0) + '</b> v4</span>'
       + '<span class="pill">🟢 <b>' + (w.v6_count || 0) + '</b> v6</span>'
-      + '<span class="pill">⚡ <b>' + (w.ping ? Math.round(w.ping) + 'ms' : '—') + '</b></span>';
+      + '<span class="pill">⚡ <b>' + (w.ping ? Math.round(w.ping) + 'ms' : '—') + '</b></span>'
+      + '<span class="pill dark">🛰 <b>WarpScout</b></span>';
+    S.isAdmin = !!S.bs.is_admin;
+    const tabAd = $('tab-admin');
+    if (tabAd) tabAd.style.display = S.isAdmin ? '' : 'none';
     renderStatus();
   } catch (e) {
     $('heroStats').innerHTML = '<span class="pill">⚠️ ' + esc(tr('net_err')) + '</span>';
@@ -703,9 +784,7 @@ async function boot() {
 
 /* ============================ wireguard ============================ */
 function renderEngineNote() {
-  $('engineNote').innerHTML = tr(S.wg.engine === 'warp' ? 'warp_note' : 'awg_note');
-  $('segEngine').querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', (i === 0) === (S.wg.engine === 'warp')));
-  $('modeWrap').style.display = S.wg.engine === 'warp' ? '' : 'none';
+  $('engineNote').innerHTML = tr('warp_note');
 }
 function renderModeNote() {
   const note = $('modeNote');
@@ -713,7 +792,6 @@ function renderModeNote() {
   const seg = $('segMode');
   if (seg) seg.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', (i === 0) === (S.wg.mode === 'ipv4')));
 }
-function pickEngine(e) { S.wg.engine = e; renderEngineNote(); haptic(); }
 function pickPlat(p) {
   S.wg.platform = p;
   $('segPlat').querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', ['android', 'ios', 'windows'][i] === p));
@@ -722,8 +800,7 @@ function pickPlat(p) {
 function pickMode(m) { S.wg.mode = m; renderModeNote(); haptic(); }
 function haptic() { if (TG && TG.HapticFeedback) TG.HapticFeedback.selectionChanged(); }
 
-function appsText(platform, engine) {
-  if (engine === 'awg') return tr('apps_' + platform + '_awg');
+function appsText(platform) {
   return tr('apps_' + platform);
 }
 
@@ -745,12 +822,7 @@ async function generateWG() {
   S.wg.busy = true;
   btn.disabled = true; btn.textContent = tr('gen_busy');
   try {
-    let res;
-    if (S.wg.engine === 'warp') {
-      res = await api('/warp/generate', { method: 'POST', body: { ip_mode: S.wg.mode, platform: S.wg.platform } });
-    } else {
-      res = await api('/awg/generate', { method: 'POST', body: { platform: S.wg.platform } });
-    }
+    const res = await api('/warp/generate', { method: 'POST', body: { ip_mode: S.wg.mode, platform: S.wg.platform } });
     renderWGResult(res);
     if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
   } catch (e) {
@@ -764,20 +836,24 @@ function renderWGResult(res) {
   const box = $('wgResult');
   const ping = res.ping_ms ? Math.round(res.ping_ms) + ' ms' : '—';
   const link = res.wireguard_uri || '';
-  const conf = res.conf || res.amnezia_conf || '';
-  const fname = res.filename || res.amnezia_filename || 'config.conf';
+  const awgConf = res.awg_conf || '';
+  const awgName = res.awg_filename || 'warp_awg.conf';
+  const conf = res.amnezia_conf || res.conf || '';
+  const fname = res.amnezia_filename || 'config.conf';
   const dns = res.dns || '1.1.1.1';
   box.innerHTML = '<div class="card">'
-    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="badge b-ok"><span class="dot"></span>' + esc(tr('r_ready')) + '</span><span class="badge b-acc">' + esc(S.wg.engine === 'awg' ? 'AmneziaWG 🛡' : 'WARP 🌐') + '</span><span class="badge b-warn">⚡ ' + esc(ping) + '</span></div>'
+    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="badge b-ok"><span class="dot"></span>' + esc(tr('r_ready')) + '</span><span class="badge b-acc">WARP 🌐</span><span class="badge b-warn">⚡ ' + esc(ping) + '</span><span class="badge b-ok">🛡 AWG</span></div>'
     + '<div class="epbox"><div class="e">' + esc(res.endpoint || '') + '</div><button class="iconbtn" onclick="copyText(\'' + esc(res.endpoint || '').replace(/'/g, '') + '\')">📋</button></div>'
     + '<div class="kv"><span class="k">' + esc(tr('r_dns')) + '</span><span class="v"><code class="k">' + esc(dns) + '</code></span></div>'
     + (link ? '<div style="height:10px"></div><button class="btn primary" onclick="copyText(window.__wglb, undefined)">' + esc(tr('r_copy')) + '</button>' : '')
+    + (awgConf ? '<div style="height:10px"></div><button class="btn dark" onclick="dlBlob(window.__wgaf, window.__wgac) || toast(tr(\'copy_fail\'))">' + esc(tr('r_awgconf')) + '</button>' : '')
     + (conf ? '<div style="height:10px"></div><div class="btnrow"><button class="btn ghost" onclick="dlBlob(window.__wgf, window.__wgc) || toast(tr(\'copy_fail\'))">' + esc(tr('r_conf')) + '</button><button class="btn subtle" onclick="copyText(window.__wgc, undefined)">' + esc(tr('r_copyconf')) + '</button></div>' : '')
     + '<div class="divider"></div>'
-    + '<div class="note blue">📱 ' + esc(appsText(S.wg.platform, S.wg.engine)) + '</div>'
-    + '<div class="note">📚 ' + esc(tr(S.wg.engine === 'awg' ? 'guide_awg' : 'guide_import')) + '</div>'
+    + '<div class="note blue">📱 ' + esc(appsText(S.wg.platform)) + '</div>'
+    + '<div class="note">📚 ' + esc(tr('guide_import')) + '</div>'
     + '</div>';
   window.__wglb = link; window.__wgc = conf; window.__wgf = fname;
+  window.__wgac = awgConf; window.__wgaf = awgName;
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
@@ -1008,18 +1084,35 @@ async function loadMtproto() {
     const d = await api('/mtproto');
     if (!d.proxies || !d.proxies.length) { c.innerHTML = '<div class="empty"><div class="e">✈️</div>' + esc(tr('no_mt')) + '</div>'; return; }
     let rows = '';
-    d.proxies.slice(0, 8).forEach((p) => {
-      const link = p.tg_url || p.link || '';
-      const ms = p.ping_ms || p.latency_ms;
-      rows += '<div class="row tappable" onclick="copyText(\'' + esc(link).replace(/'/g, '') + '\')">'
-        + '<div class="ric g-teal">✈️</div><div class="rt"><b>' + esc(p.server || p.host || 'proxy') + ' : ' + esc(p.port || '') + '</b><span>' + esc(p.description || p.country || '') + '</span></div>'
-        + (ms ? '<div class="rend badge b-ok">⚡' + esc(Math.round(ms)) + 'ms</div>' : '<div class="rend badge b-acc">TG</div>')
+    d.proxies.slice(0, 8).forEach((p, i) => {
+      const link = p.tg_url || p.tg || p.link || '';
+      const ms = p.ping_ms || p.ms || p.latency_ms;
+      const lbl = (p.server || p.host || 'proxy') + ' : ' + (p.port || '');
+      rows += '<div class="adminrow">'
+        + '<div class="av" style="background:rgba(48,176,199,.15)">✈️</div>'
+        + '<div class="nm"><b dir="ltr">' + esc(lbl) + '</b><span>' + esc(p.description || p.country || (ms ? Math.round(ms) + 'ms' : 'TG')) + '</span></div>'
+        + '<button class="miniact unban" onclick="connectProxy(window.__mt' + i + ')">' + esc(tr('mt_connect')) + '</button>'
+        + '<button class="miniact ban" onclick="copyText(window.__mt' + i + ')">📋</button>'
         + '</div>';
+      window['__mt' + i] = link;
     });
-    c.innerHTML = '<div class="rows">' + rows + '</div><div style="padding:8px 4px;color:var(--faint);font-size:11px">' + (S.lang === 'fa' ? 'روی هر پروکسی بزنید تا لینکش کپی شود' : 'Tap any proxy to copy its link') + '</div>';
+    c.innerHTML = '<div class="rows">' + rows + '</div><div style="padding:8px 4px;color:var(--faint);font-size:11px">' + esc(tr('mt_hint')) + '</div>';
   } catch (e) {
     c.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(tr('net_err')) + '</div>';
   }
+}
+
+function connectProxy(tgUrl) {
+  if (!tgUrl) return;
+  haptic();
+  try {
+    if (TG && TG.openTelegramLink) { TG.openTelegramLink(tgUrl); return; }
+  } catch (e) {}
+  try {
+    const webUrl = tgUrl.replace('tg://proxy?', 'https://t.me/proxy?');
+    if (TG && TG.openLink) { TG.openLink(webUrl); return; }
+  } catch (e) {}
+  window.open(tgUrl.replace('tg://proxy?', 'https://t.me/proxy?'), '_blank');
 }
 
 function pickOp(op) {
@@ -1092,6 +1185,154 @@ async function ticketFlow() {
     toast(tr('ticket_ok'));
     if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
   } catch (e) { toast(tr('generic_err')); }
+}
+
+/* ============================ admin (V4.4) ============================ */
+function fmtAgo(ts) {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts);
+    const mins = Math.max(0, Math.floor((Date.now() - d.getTime()) / 60000));
+    if (mins < 1) return S.lang === 'fa' ? 'همین حالا' : 'just now';
+    if (mins < 60) return (S.lang === 'fa' ? mins + ' دقیقه پیش' : mins + 'm ago');
+    const h = Math.floor(mins / 60);
+    if (h < 24) return (S.lang === 'fa' ? h + ' ساعت پیش' : h + 'h ago');
+    const days = Math.floor(h / 24);
+    return (S.lang === 'fa' ? days + ' روز پیش' : days + 'd ago');
+  } catch (e) { return ''; }
+}
+
+async function adminOverview() {
+  if (!S.isAdmin) return;
+  const c = $('adStatsCard');
+  try {
+    const d = await api('/admin/overview');
+    const u = d.users || {}, w = d.warp || {}, ws = d.warpscout || {}, sys = d.system || {};
+    c.innerHTML = '<div class="statgrid">'
+      + '<div class="stat good"><div class="n">' + (u.total || 0) + '</div><div class="l">' + esc(tr('ad_u_total')) + '</div></div>'
+      + '<div class="stat"><div class="n">' + (u.active_24h || 0) + '</div><div class="l">' + esc(tr('ad_u_active')) + '</div></div>'
+      + '<div class="stat ' + ((u.banned || 0) ? 'bad' : '') + '"><div class="n">' + (u.banned || 0) + '</div><div class="l">' + esc(tr('ad_u_banned')) + '</div></div>'
+      + '<div class="stat"><div class="n">' + (u.total ? (d.users.configs_total || '—') : 0) + '</div><div class="l">' + esc(tr('ad_u_cfg')) + '</div></div>'
+      + '<div class="stat good"><div class="n">' + (w.v4 || 0) + '</div><div class="l">IPv4</div></div>'
+      + '<div class="stat good"><div class="n">' + (w.v6 || 0) + '</div><div class="l">IPv6</div></div>'
+      + '</div>';
+    const lastS = ws.last_scan_at ? fmtAgo(ws.last_scan_at) : tr('ad_never');
+    $('adScanInfo').innerHTML = '<div>'
+      + '<div class="kv"><span class="k">' + esc(tr('ad_interval')) + '</span><span class="v">' + (ws.interval_hours || 12) + ' ' + esc(tr('ad_hour')) + (ws.enabled ? ' ✅' : ' ⏸') + '</span></div>'
+      + '<div class="kv"><span class="k">' + esc(tr('ad_last')) + '</span><span class="v">' + esc(lastS) + '</span></div>'
+      + '<div class="kv"><span class="k">' + esc(tr('ad_best4')) + '</span><span class="v" dir="ltr">' + esc(ws.best_v4 || '—') + '</span></div>'
+      + '<div class="kv"><span class="k">' + esc(tr('ad_best6')) + '</span><span class="v" dir="ltr">' + esc(ws.best_v6 || '—') + '</span></div>'
+      + '<div class="kv"><span class="k">CPU / RAM</span><span class="v">' + (sys.cpu_percent != null ? sys.cpu_percent + '%' : '—') + ' / ' + (sys.memory_percent != null ? sys.memory_percent + '%' : '—') + '</span></div>'
+      + '</div>';
+    $('adPoolsCard').innerHTML = '<div class="rows">'
+      + '<div class="row"><div class="ric g-blue">🛰</div><div class="rt"><b>WarpScout v4</b><span>' + (ws.v4_count || 0) + ' • v6: ' + (ws.v6_count || 0) + ' • WG: ' + (ws.wg_count || 0) + '</span></div></div>'
+      + '<div class="row"><div class="ric g-orange">✋</div><div class="rt"><b>' + esc(tr('ad_warp_pool')) + ' (دستی)</b><span>v4: ' + (w.manual_v4 || 0) + ' • v6: ' + (w.manual_v6 || 0) + '</span></div></div>'
+      + '</div>';
+  } catch (e) {
+    c.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(e.message || tr('net_err')) + '</div>';
+  }
+}
+
+async function adminScan(mode) {
+  if (!S.isAdmin) return;
+  haptic();
+  try {
+    const r = await api('/admin/scan', { method: 'POST', body: { mode } });
+    if (r.ok) {
+      toast(tr('ad_scan_started').replace('🚀 ', ''));
+      $('adScanProg').innerHTML = '<div class="prog"><i id="adScanBar" style="width:3%"></i></div><div class="prostats"><span id="adScanPct">3%</span><span id="adScanStage">…</span></div>';
+      startScanPoll();
+    } else {
+      toast(r.error || tr('generic_err'));
+    }
+  } catch (e) {
+    if (String(e.message).includes('already_running')) { toast(tr('ad_scan_running')); startScanPoll(); }
+    else toast(e.message || tr('generic_err'));
+  }
+}
+
+function startScanPoll() {
+  if (S.ad.scanPoll) clearInterval(S.ad.scanPoll);
+  S.ad.scanPoll = setInterval(adminScanStatus, 3000);
+  adminScanStatus();
+}
+
+async function adminScanStatus() {
+  if (!S.isAdmin) return;
+  let d;
+  try { d = await api('/admin/scan/status'); } catch (e) { return; }
+  const ws = d.warpscout || {};
+  const bar = $('adScanBar');
+  if (ws.is_scanning) {
+    if (bar) {
+      bar.style.width = Math.max(3, ws.progress_pct || 3) + '%';
+      const pct = $('adScanPct'); if (pct) pct.textContent = (ws.progress_pct || 3) + '%';
+      const stg = $('adScanStage'); if (stg) stg.textContent = ws.stage || '';
+    } else {
+      $('adScanProg').innerHTML = '<div class="prog"><i id="adScanBar" style="width:' + Math.max(3, ws.progress_pct || 3) + '%"></i></div><div class="prostats"><span id="adScanPct">' + (ws.progress_pct || 3) + '%</span><span id="adScanStage">' + esc(ws.stage || '') + '</span></div>';
+    }
+    startScanPollSoft();
+  } else {
+    if (S.ad.scanPoll) { clearInterval(S.ad.scanPoll); S.ad.scanPoll = null; }
+    if (bar) {
+      bar.style.width = '100%';
+      const pct = $('adScanPct'); if (pct) pct.textContent = '100%';
+      const stg = $('adScanStage'); if (stg) stg.textContent = tr('ad_scan_done');
+      setTimeout(() => { const p = $('adScanProg'); if (p) p.innerHTML = ''; adminOverview(); }, 3500);
+    }
+  }
+}
+function startScanPollSoft() {
+  if (!S.ad.scanPoll) { S.ad.scanPoll = setInterval(adminScanStatus, 3000); }
+}
+
+async function adLoadUsers(page) {
+  if (!S.isAdmin) return;
+  const q = ($('adUserQ') && $('adUserQ').value || '').trim();
+  S.ad.q = q;
+  S.ad.usersPage = Math.max(0, page || 0);
+  const list = $('adUsersList');
+  list.innerHTML = '<div class="skel"></div>';
+  try {
+    const d = await api('/admin/users?page=' + S.ad.usersPage + '&q=' + encodeURIComponent(S.ad.q));
+    S.ad.usersPages = d.pages || 1;
+    let rows = '';
+    (d.items || []).forEach((u) => {
+      const nm = (u.full_name || u.username || String(u.telegram_id));
+      const un = u.username ? '@' + u.username : String(u.telegram_id);
+      const av = u.is_banned ? '🚫' : '👤';
+      rows += '<div class="adminrow">'
+        + '<div class="av">' + av + '</div>'
+        + '<div class="nm"><b>' + esc(nm) + '</b><span>' + esc(un) + ' • ' + esc(fmtAgo(u.last_seen)) + ' • ' + (u.configs_generated || 0) + ' ' + esc(tr('ad_cfgs')) + (u.yt_verified ? ' • ✅YT' : '') + '</span></div>'
+        + (u.is_banned
+          ? '<button class="miniact unban" onclick="adUserAction(' + u.telegram_id + ',\'unban\')">' + esc(tr('ad_unban')) + '</button>'
+          : '<button class="miniact ban" onclick="adUserAction(' + u.telegram_id + ',\'ban\')">' + esc(tr('ad_ban')) + '</button>')
+        + '</div>';
+    });
+    list.innerHTML = rows || '<div class="empty"><div class="e">👥</div>0</div>';
+    const pager = $('adUsersPager');
+    pager.innerHTML = ''
+      + '<button ' + (S.ad.usersPage <= 0 ? 'disabled' : '') + ' onclick="adLoadUsers(' + (S.ad.usersPage - 1) + ')">‹</button>'
+      + '<span>' + (S.ad.usersPage + 1) + ' / ' + S.ad.usersPages + '</span>'
+      + '<button ' + (S.ad.usersPage >= S.ad.usersPages - 1 ? 'disabled' : '') + ' onclick="adLoadUsers(' + (S.ad.usersPage + 1) + ')">›</button>';
+  } catch (e) {
+    list.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(e.message || tr('net_err')) + '</div>';
+    $('adUsersPager').innerHTML = '';
+  }
+}
+
+async function adUserAction(uid, action) {
+  if (!S.isAdmin) return;
+  if (action === 'ban' && !confirm(tr('ad_confirm_ban'))) return;
+  try {
+    const r = await api('/admin/user', { method: 'POST', body: { uid, action } });
+    if (r.ok) {
+      toast('✅');
+      if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
+      adLoadUsers(S.ad.usersPage);
+      adminOverview();
+    } else toast(r.error || tr('generic_err'));
+  } catch (e) { toast(e.message || tr('generic_err')); }
 }
 
 /* ============================ boot ============================ */

@@ -29,6 +29,16 @@ OFFICIAL_WARP_IPV6_ENDPOINTS = [
     "[2606:4700:d1::a29f:c101]:2408",
 ]
 
+# V4.4 — WarpScout-proven AmneziaWG obfuscation set for Cloudflare WARP:
+# Jc random junk packets + one DNS-probe special packet (I1). The WARP server
+# drops the junk and answers the standard handshake, while DPI cannot
+# fingerprint the WireGuard initiation. Verified live with warpscout 0.17.
+WARP_AWG_JC = 6
+WARP_AWG_JMIN = 10
+WARP_AWG_JMAX = 50
+# Built-in iCloud DNS probe (exact bytes warpscout emits by default).
+WARP_AWG_I1_PROBE = "<r 2><b 0x858000010001000000000669636c6f756403636f6d0000010001c00c000100010000105a00044d583737>"
+
 
 @dataclass
 class WarpRegistration:
@@ -133,18 +143,22 @@ def build_warp_bundle(
     profile_id: str = "none",
 ) -> dict:
     """
-    V4.2 clean-WARP bundle.
+    V4.4 free-WARP bundle (no server-routed traffic anywhere).
 
-    IMPORTANT: real Cloudflare WARP endpoints speak STOCK WireGuard only — any
-    AmneziaWG junk lines / H-remap in the .conf make the handshake silently die
-    (the exact "doesn't work even with clean endpoints" bug). So both emitted
-    conf files are pure standard WireGuard with a built-in DNS line; the
-    anti-DPI noise for WARP lives on the CLIENT side only (wnoise / ifp params
-    inside the wireguard:// and warp:// URIs below, supported by v2rayNG,
-    MahsaNG, Hiddify, Streisand, Karing).
+    Endpoint selection is handled by the WarpScout engine (bg_engine /
+    warpscout.py): every pooled endpoint has passed a REAL tunnel check.
 
-    True AmneziaWG junk configs (I1/I2 + S/H/J) are issued separately by
-    awg_manager.py against OUR OWN AWG server.
+    Output bundle:
+      * `amnezia_conf`  — pure STOCK WireGuard conf (imports everywhere:
+        official WireGuard, Amnezia, WireSock, wg-quick).
+      * `awg_conf`      — AmneziaWG-noised WARP conf (Jc/Jmin/Jmax junk +
+        DNS-probe I1 packet, standard H1-H4). The WARP server drops the junk
+        and answers the standard handshake while DPI cannot fingerprint the
+        initiation — this is the Iran-proof variant, verified live with
+        warpscout 0.17 (`scan -p awg -conf`).
+      * `wireguard_uri` — wireguard:// with client-side wnoise params
+        (v2rayNG / MahsaNG / Hiddify / Streisand / Karing).
+      * `warp_auto_uri`, `wow_uri` — warp:// Hiddify/Karing URIs (ifp noise).
     """
     h4, p4 = split_endpoint(ep_v4)
     h6, p6 = split_endpoint(ep_v6)
@@ -211,6 +225,32 @@ def build_warp_bundle(
 
     stock_conf = amnezia_conf
 
+    # V4.4 — AmneziaWG-noised WARP conf: the Iran-proof variant.
+    # Same real WARP keys/endpoints, plus junk packets that confuse DPI while
+    # the stock WARP server ignores them. Import into AmneziaVPN / Hiddify /
+    # MahsaNG (AmneziaWG-compatible clients). Official WireGuard apps reject
+    # the Jc/I1 lines, that is what the stock conf above is for.
+    awg_conf = "\n".join([
+        f"# {wg_label} | AmneziaWG anti-DPI noise (WARP tested)",
+        "[Interface]",
+        f"PrivateKey = {reg.private_key}",
+        f"Address = {', '.join(local_addrs)}",
+        f"DNS = {wg_dns}",
+        f"MTU = {mtu}",
+        f"Jc = {WARP_AWG_JC}",
+        f"Jmin = {WARP_AWG_JMIN}",
+        f"Jmax = {WARP_AWG_JMAX}",
+        f"I1 = {WARP_AWG_I1_PROBE}",
+        "",
+        reserved_note,
+        "",
+        "[Peer]",
+        f"PublicKey = {reg.peer_public_key}",
+        f"AllowedIPs = {', '.join(allowed_ips)}",
+        f"Endpoint = {primary_hp}",
+        "PersistentKeepalive = 25",
+    ]) + "\n"
+
     safe_profile = "clean"
     return {
         "label": wg_label,
@@ -223,6 +263,8 @@ def build_warp_bundle(
         "wow_uri": wow_uri,
         "amnezia_conf": amnezia_conf,
         "amnezia_filename": f"autovless_wg_{safe_profile}_{ip_mode}_{platform}.conf",
+        "awg_conf": awg_conf,
+        "awg_filename": f"autovless_warp_awg_{ip_mode}_{platform}.conf",
         "stock_conf": stock_conf,
         "stock_filename": f"autovless_wg_{safe_profile}_{ip_mode}_{platform}.conf",
         "reserved": reserved,

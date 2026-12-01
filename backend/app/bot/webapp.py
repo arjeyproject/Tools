@@ -16,7 +16,6 @@ from urllib.parse import parse_qsl, quote, urlparse
 import httpx
 from aiohttp import web
 
-from app.bot import awg_manager
 from app.bot import ig_service
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
 from app.bot.warp_builder import build_warp_bundle, register_real_warp_device
@@ -32,15 +31,17 @@ from app.bot.yt_service import (
     web_cap_mb,
 )
 from app.core.config import get_settings
+from app.services.monitoring import collect_system_health
 
 logger = logging.getLogger(__name__)
 
-# V4.3 Mini App — mirrors the bot menu:
-# WG maker (WARP clean endpoints), Anti-Filter AmneziaWG configs (own server),
-# MTProto, Clean IPs, YouTube downloader with thumbnails (served through the
-# origin /thumb proxy so they render inside Iran), Instagram downloader,
-# in-app downloads and HTTP file delivery (bypasses the Telegram 45 MB cap),
-# support, language.
+# V4.4 Mini App — mirrors the bot menu:
+# WG maker (WARP clean endpoints + AmneziaWG anti-DPI noise, all free,
+# no server-routed traffic), MTProto with 1-tap connect, Clean IPs,
+# YouTube downloader with thumbnails (served through the origin /thumb proxy
+# so they render inside Iran), Instagram downloader, in-app downloads and
+# HTTP file delivery (bypasses the Telegram 45 MB cap), support, language,
+# and a full admin area (overview, WarpScout scan, user management).
 
 # --------------------------- media job store ---------------------------
 # Both the Mini App HTTP handlers and the Telegram bot (same process) use
@@ -373,7 +374,7 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         return web.Response(text=MINI_APP_HTML, content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"})
 
     async def handle_health(request: web.Request) -> web.Response:
-        return web.json_response({"ok": True, "service": "autovless_miniapp", "v": "v4.3"})
+        return web.json_response({"ok": True, "service": "autovless_miniapp", "v": "v4.4"})
 
     async def handle_bootstrap(request: web.Request) -> web.Response:
         cfg = store.data["settings"]
@@ -395,11 +396,12 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
         sup_u = str(cfg.get("support_username") or "").lstrip("@")
         sup_url = f"https://t.me/{sup_u}" if sup_u else ""
-        awg = awg_manager.server_summary()
+        ws = bg_engine.get_warpscout_status()
         return web.json_response({
             "ok": True,
             "authenticated": True,
             "lang": store.get_lang(uid),
+            "is_admin": bool(u["is_admin"]),
             "pools": {
                 "mci": len(pools.get("mci", [])),
                 "mtn": len(pools.get("mtn", [])),
@@ -412,7 +414,13 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
                 "v4_count": len(store.data.get("warp_v4_pool", [])),
                 "v6_count": len(store.data.get("warp_v6_pool", [])),
             },
-            "awg": {"endpoint": awg.get("endpoint", "-"), "peers": awg.get("peers", 0)},
+            "warpscout": {
+                "available": ws.get("available", False),
+                "last_scan_at": ws.get("last_scan_at"),
+                "interval_hours": ws.get("interval_hours", 12),
+                "best_v4": ws.get("best_v4"),
+                "best_v6": ws.get("best_v6"),
+            } if u["is_admin"] else None,
             "support_url": sup_url,
         })
 
@@ -458,26 +466,140 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         store.increment_stat(u["id"], "warp_generated")
         return web.json_response({"ok": True, **bundle})
 
-    async def handle_awg_generate(request: web.Request) -> web.Response:
-        """Anti-filter AmneziaWG config issued from OUR OWN obfuscated server."""
-        u = _auth_user(request)
-        if not u:
-            return web.json_response({"ok": False, "error": "Open inside Telegram"}, status=401)
-        body = await _safe_json(request)
-        platform = str(body.get("platform", "android")).lower()
-        if platform not in ("ios", "android", "windows"):
-            platform = "android"
-        res = await asyncio.to_thread(awg_manager.issue_config, u["id"], platform, "mini-app")
-        if not res.get("ok"):
-            return web.json_response({"ok": False, "error": res.get("error", "AWG issue failed")}, status=502)
-        store.increment_stat(u["id"], "wg_generated")
-        return web.json_response({"ok": True, "engine": "awg", **res})
-
     async def handle_ips(request: web.Request) -> web.Response:
         op = request.query.get("op", "mci").strip().lower()
         if op not in ("mci", "mtn", "mkh"):
             op = "mci"
         return web.json_response({"ok": True, "ips": bg_engine.get_best_operator_ips(op, 12), "ipv6": bg_engine.get_best_operator_ipv6(op, 6)})
+
+    # ---------- V4.4 admin API (Telegram initData guarded) ----------
+    def _admin_guard(request: web.Request) -> dict | None:
+        u = _auth_user(request)
+        if not u or not u.get("is_admin"):
+            return None
+        return u
+
+    async def handle_admin_overview(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        users = store.data.get("users", {})
+        now_iso = datetime.now(timezone.utc)
+        active_24h = 0
+        configs_total = 0
+        for u_ in users.values():
+            configs_total += int(u_.get("configs_generated", 0) or 0)
+            ls = u_.get("last_seen")
+            if ls:
+                try:
+                    if (now_iso - datetime.fromisoformat(ls)).total_seconds() < 86400:
+                        active_24h += 1
+                except Exception:
+                    pass
+        pools = store.data.get("operator_pools", {})
+        sys_h = collect_system_health()
+        cfg = store.data["settings"]
+        tickets = store.data.get("support_tickets", [])
+        return web.json_response({
+            "ok": True,
+            "users": {"total": len(users), "active_24h": active_24h, "configs_total": configs_total,
+                      "banned": sum(1 for u_ in users.values() if u_.get("is_banned")),
+                      "yt_verified": sum(1 for u_ in users.values() if u_.get("yt_verified"))},
+            "pools": {"mci": len(pools.get("mci", [])), "mtn": len(pools.get("mtn", [])), "mkh": len(pools.get("mkh", []))},
+            "warp": {"v4": len(store.data.get("warp_v4_pool", [])), "v6": len(store.data.get("warp_v6_pool", [])),
+                     "wg": len(store.data.get("warp_wg_pool", [])),
+                     "manual_v4": len(store.data.get("manual_warp_v4_pool", [])),
+                     "manual_v6": len(store.data.get("manual_warp_v6_pool", []))},
+            "warpscout": bg_engine.get_warpscout_status(),
+            "system": {"cpu_percent": sys_h.get("cpu_percent"), "memory_percent": sys_h.get("memory_percent"),
+                       "disk_percent": sys_h.get("disk_percent")},
+            "settings": {"auto_scan_interval_hours": cfg.get("auto_scan_interval_hours", 12),
+                         "auto_scan_enabled": cfg.get("auto_scan_enabled", True),
+                         "warpscout_enabled": cfg.get("warpscout_enabled", True),
+                         "maintenance_mode": cfg.get("maintenance_mode", False),
+                         "tg_lock_enabled": cfg.get("tg_lock_enabled", False),
+                         "yt_lock_enabled": cfg.get("yt_lock_enabled", False)},
+            "tickets": len(tickets),
+        })
+
+    async def handle_admin_users(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        try:
+            page = max(0, int(request.query.get("page", "0")))
+        except Exception:
+            page = 0
+        q = (request.query.get("q", "") or "").strip().lower().lstrip("@")
+        per = 20
+        all_users = list(store.data.get("users", {}).values())
+        if q:
+            all_users = [u_ for u_ in all_users if q in str(u_.get("telegram_id", "")) or q in (u_.get("username") or "").lower() or q in (u_.get("full_name") or "").lower()]
+        all_users.sort(key=lambda x: x.get("last_seen", ""), reverse=True)
+        total = len(all_users)
+        pages = max(1, (total + per - 1) // per)
+        chunk = all_users[page * per:(page + 1) * per]
+        items = [{
+            "telegram_id": u_.get("telegram_id"), "username": u_.get("username", ""),
+            "full_name": u_.get("full_name", ""), "lang": u_.get("lang", "fa"),
+            "is_banned": bool(u_.get("is_banned")), "yt_verified": bool(u_.get("yt_verified")),
+            "joined_at": u_.get("joined_at"), "last_seen": u_.get("last_seen"),
+            "configs_generated": u_.get("configs_generated", 0), "warp_generated": u_.get("warp_generated", 0),
+        } for u_ in chunk]
+        return web.json_response({"ok": True, "total": total, "page": page, "pages": pages, "items": items})
+
+    async def handle_admin_user_action(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        body = await _safe_json(request)
+        try:
+            uid = int(body.get("uid") or 0)
+        except Exception:
+            uid = 0
+        action = str(body.get("action", "")).lower()
+        if not uid:
+            return web.json_response({"ok": False, "error": "uid required"}, status=400)
+        settings_ids = set(get_settings().owner_telegram_ids)
+        if uid in settings_ids:
+            return web.json_response({"ok": False, "error": "Cannot modify the owner"}, status=400)
+        if action == "ban":
+            store.set_ban(uid, True)
+        elif action == "unban":
+            store.set_ban(uid, False)
+        else:
+            return web.json_response({"ok": False, "error": "Unknown action"}, status=400)
+        return web.json_response({"ok": True, "uid": uid, "action": action})
+
+    async def handle_admin_scan(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        if bg_engine.is_scanning:
+            return web.json_response({"ok": False, "error": "already_running", "progress": bg_engine.progress_pct}, status=409)
+        body = await _safe_json(request)
+        mode = str(body.get("mode", "full")).lower()
+        if mode == "v6":
+            do_v4, do_v6, do_wg = False, True, False
+        elif mode == "v4":
+            do_v4, do_v6, do_wg = True, False, False
+        else:
+            do_v4, do_v6, do_wg = True, True, True
+
+        async def _job() -> None:
+            try:
+                await bg_engine.run_warpscout_scan_cycle(trigger="miniapp_admin", do_v4=do_v4, do_v6=do_v6, do_wg=do_wg)
+            except Exception:
+                logger.exception("miniapp admin scan failed")
+
+        asyncio.create_task(_job())
+        return web.json_response({"ok": True, "started": True, "mode": mode})
+
+    async def handle_admin_scan_status(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        ws = bg_engine.get_warpscout_status()
+        v4 = store.data.get("warp_v4_pool", [])[:8]
+        v6 = store.data.get("warp_v6_pool", [])[:8]
+        ws["top_v4"] = v4
+        ws["top_v6"] = v6
+        return web.json_response({"ok": True, "warpscout": ws})
 
     async def handle_mtproto(request: web.Request) -> web.Response:
         force = request.query.get("refresh", "0") == "1"
@@ -715,7 +837,6 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         app.router.add_post(f"{pref}/lock/verify", handle_lock_verify)
         app.router.add_post(f"{pref}/lang", handle_lang)
         app.router.add_post(f"{pref}/warp/generate", handle_warp_generate)
-        app.router.add_post(f"{pref}/awg/generate", handle_awg_generate)
         app.router.add_get(f"{pref}/ips", handle_ips)
         app.router.add_get(f"{pref}/mtproto", handle_mtproto)
         app.router.add_post(f"{pref}/support/ticket", handle_support_ticket)
@@ -728,6 +849,12 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         app.router.add_post(f"{pref}/ig/start", handle_ig_start)
         app.router.add_get(f"{pref}/ig/status", handle_ig_status)
         app.router.add_get(f"{pref}/ig/file", handle_ig_file)
+        # V4.4 admin API
+        app.router.add_get(f"{pref}/admin/overview", handle_admin_overview)
+        app.router.add_get(f"{pref}/admin/users", handle_admin_users)
+        app.router.add_post(f"{pref}/admin/user", handle_admin_user_action)
+        app.router.add_post(f"{pref}/admin/scan", handle_admin_scan)
+        app.router.add_get(f"{pref}/admin/scan/status", handle_admin_scan_status)
     app.router.add_route("*", "/sub/{tail:.*}", handle_sub)
 
     runner = web.AppRunner(app)

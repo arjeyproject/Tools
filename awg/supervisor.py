@@ -154,6 +154,13 @@ def ensure_nat():
     if rc != 0:
         sh(rule.replace(" -C ", " -A "))
         log("NAT rule added for " + wan)
+    # V4.2.1 fix: Docker sets FORWARD policy DROP; tunnel traffic from awg0 was
+    # silently dropped (handshake OK but no internet). Accept it explicitly.
+    for frule in ("iptables -C FORWARD -i awg0 -j ACCEPT",
+                  "iptables -C FORWARD -o awg0 -j ACCEPT"):
+        if sh(frule).returncode != 0:
+            sh(frule.replace(" -C ", " -I "))
+            log("FORWARD rule added: " + frule)
 
 
 def iface_up():

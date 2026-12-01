@@ -45,7 +45,8 @@ class PersistentHubStore:
             "operator_pools": {"mci": [], "mtn": [], "mkh": []},
             "operator_v6_pools": {"mci": [], "mtn": [], "mkh": []},
             "manual_operator_ips": {"mci": [], "mtn": [], "mkh": []},
-            "warp_v4_pool": [], "warp_v6_pool": [], "warp_probe_device": None, "proxy_ip_pool": [],
+            "warp_v4_pool": [], "warp_v6_pool": [], "warp_wg_pool": [], "warp_probe_device": None, "proxy_ip_pool": [],
+            "warpscout_last": None,
             "support_tickets": [],
             "settings": {
                 "support_username": os.getenv("SUPPORT_USERNAME", "").lstrip("@"),
@@ -54,7 +55,9 @@ class PersistentHubStore:
                 "maintenance_mode": False,
                 "auto_apply_ip": True,
                 "auto_scan_enabled": True,
-                "auto_scan_interval_hours": 6,
+                "auto_scan_interval_hours": 12,
+                "warpscout_enabled": True,
+                "warpscout_sample": 3,
                 "scan_timeout_sec": 2.6,
                 # Real Telegram Force-Join Lock
                 "tg_lock_enabled": False,

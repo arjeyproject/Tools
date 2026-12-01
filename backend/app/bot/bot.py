@@ -16,7 +16,6 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BufferedInputFile, CallbackQuery, FSInputFile, Message
 
 from app.bot.bg_engine import BackgroundScannerEngine
-from app.bot.awg_manager import issue_config as awg_issue_config, probe_awg_selftest as awg_probe, server_summary as awg_summary
 from app.bot import ig_service
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
 from app.bot.i18n import op_label, tr
@@ -203,7 +202,7 @@ def _home_text(tg_id: int) -> str:
     return (
         f"{tr(lang, 'home_title')}\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        f"🛡️ <b>کانفیگ‌ساز وایرگارد:</b> 🌐 WARP رایگان | 🛡 ضد فیلترینگ AmneziaWG اختصاصی\n"
+        f"🛡️ <b>کانفیگ‌ساز وایرگارد:</b> 🌐 WARP رایگان با اندپوینت تمیز و نویز ضد اختلال\n"
         f"🏆 بهترین رله: <code>{html.escape(ep4)}</code> | {ping_lbl}{scan_age}\n"
         f"📦 استخر رله‌ها: <b>{len(shortlist)}</b> اندپوینت تست‌شده با Handshake واقعی\n"
         f"{tr(lang, 'home_warp', v4=len(store.data.get('warp_v4_pool', [])), v6=len(store.data.get('warp_v6_pool', [])))}\n"
@@ -919,52 +918,6 @@ def _wg_mode_title(lang: str, ip_mode: str) -> str:
     }.get(ip_mode, ip_mode)
 
 
-async def _wg_send_bundle(out_msg: Message, lang: str, b: dict, ip_mode: str, platform: str, retry_cb: str) -> None:
-    """Deliver ONE clean config: single message + single AmneziaWG file + tiny guide.
-    Buttons: [🔄 fresh clean IP] + [🏠 home]. No QR, no clutter."""
-    mode_title = _wg_mode_title(lang, ip_mode)
-    ping = b.get("ping_ms")
-    ping_lbl = f"🟢 {int(round(ping))}ms" if ping else ("🟢 سالم" if lang == "fa" else "🟢 healthy")
-    if lang == "fa":
-        txt = (
-            f"✅ <b>{tr(lang, 'wg_ready')}</b> — {mode_title}\n"
-            f"🎯 اندپوینت سالم: <code>{html.escape(b['endpoint'])}</code> — {ping_lbl}\n"
-            "🌐 DNS داخل کانفیگ: فعال (1.1.1.1 + شکان)\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "🔗 <b>لینک اتصال</b> — کپی کنید:\n"
-            f"<blockquote><code>{html.escape(b['wireguard_uri'])}</code></blockquote>\n\n"
-            f"{_wg_plat_apps(lang, platform)}\n"
-            "📄 <b>فایل ضمیمه:</b> سازگار با همه اپ‌ها (WireGuard / Amnezia / Hiddify)\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "📚 <b>آموزش کوتاه:</b> 1️⃣ لینک را کپی کنید  2️⃣ در اپ بزنید «Import from Clipboard»  3️⃣ اتصال را روشن کنید"
-        )
-        cap = "🛡️ <b>فایل کانفیگ وایرگارد</b> — در اپ وایرگارد یا Amnezia ایمپورت کنید"
-    else:
-        txt = (
-            f"✅ <b>{tr(lang, 'wg_ready')}</b> — {mode_title}\n"
-            f"🎯 Healthy endpoint: <code>{html.escape(b['endpoint'])}</code> — {ping_lbl}\n"
-            "🌐 Built-in DNS: ON (1.1.1.1 + Shecan)\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "🔗 <b>Connection link</b> — copy it:\n"
-            f"<blockquote><code>{html.escape(b['wireguard_uri'])}</code></blockquote>\n\n"
-            f"{_wg_plat_apps(lang, platform)}\n"
-            "📄 <b>Attached file:</b> works with every app (WireGuard / Amnezia / Hiddify)\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "📚 <b>Quick guide:</b> 1️⃣ copy the link  2️⃣ tap “Import from Clipboard” in the app  3️⃣ connect"
-        )
-        cap = "🛡️ <b>WireGuard config file</b> — import into WireGuard or Amnezia"
-    await out_msg.answer(txt, parse_mode="HTML", disable_web_page_preview=True)
-    await out_msg.answer_document(
-        document=BufferedInputFile(b["amnezia_conf"].encode("utf-8"), filename=b["amnezia_filename"]),
-        caption=cap,
-        parse_mode="HTML",
-        reply_markup=kb([
-            [btn("🔄 تعویض آی‌پی تمیز" if lang == "fa" else "🔄 Fresh clean IP", callback_data=retry_cb, style="success")],
-            [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
-        ]),
-    )
-
-
 @router.callback_query(F.data.in_({"wg:home", "m:warp"}))
 async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
     """Step 1/3 — device picker. Minimal flow: device -> IP mode -> config."""
@@ -980,7 +933,7 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
             "━━━━━━━━━━━━━━━━━━━━\n"
             "📱 <b>دستگاه خود را انتخاب کنید:</b>\n\n"
             f"🟢 استخر سالم: <b>{len(shortlist)}</b> اندپوینت | بهترین پینگ: {ping_lbl}\n"
-            "🛡 حالت «ضد فیلترینگ» با سرور اختصاصی AmneziaWG هم در مرحله بعد موجود است."
+            "🛰 همه اندپوینت‌ها با موتور WarpScout و تونل واقعی تست می‌شوند."
         )
     else:
         text = (
@@ -988,7 +941,7 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
             "━━━━━━━━━━━━━━━━━━━━\n"
             "📱 <b>Select your device:</b>\n\n"
             f"🟢 Healthy pool: <b>{len(shortlist)}</b> endpoints | best ping: {ping_lbl}\n"
-            "🛡 A strong Anti-Filter (AmneziaWG) option is available in the next step."
+            "🛰 Every endpoint is tunnel-verified by the WarpScout engine."
         )
     markup = kb([
         [btn(_wg_plat_label(lang, "android"), callback_data="wg:plat:android", style="primary")],
@@ -1014,9 +967,8 @@ async def cb_wg_plat(cb: CallbackQuery) -> None:
             "🌐 <b>یکی از دو مدل آی‌پی را انتخاب کنید:</b>\n\n"
             "• <b>IPv4</b> — مسیر اصلی، سازگار با اکثر اپراتورها\n"
             "• <b>IPv6</b> — مسیر جایگزین؛ وقتی IPv4 کند یا قطع است امتحانش کنید\n\n"
-            "🛡 یا <b>ضد فیلترینگ AmneziaWG</b> را بزنید تا کانفیگ با سرور اختصاصی\n"
-            "(نویز QUIC/TLS + هدرهای مخفی) صادر شود — قوی‌ترین حالت برای اختلال سنگین.\n\n"
-            "🎯 انتخاب اندپوینت سالم خودکار است؛ DNS هم داخل همه کانفیگ‌ها ساخته می‌شود."
+            "🎯 انتخاب اندپوینت سالم خودکار است؛ کانفیگ با <b>نویز ضد اختلال AmneziaWG</b>\n"
+            "(بسته‌های فریب DPI) تحویل داده می‌شود و DNS هم داخل کانفیگ ساخته می‌شود."
         )
     else:
         text = (
@@ -1025,14 +977,12 @@ async def cb_wg_plat(cb: CallbackQuery) -> None:
             "🌐 <b>Pick one of the two IP modes:</b>\n\n"
             "• <b>IPv4</b> — main path, works on most carriers\n"
             "• <b>IPv6</b> — alternative path; try it when IPv4 is slow or blocked\n\n"
-            "🛡 Or tap <b>Anti-Filter AmneziaWG</b> to get a config on our dedicated\n"
-            "server (QUIC/TLS junk + hidden headers) — strongest under heavy shutdowns.\n\n"
-            "🎯 Healthy endpoint selection is automatic; DNS is built into every config."
+            "🎯 Endpoint selection is automatic; the config ships with <b>AmneziaWG anti-DPI noise</b>\n"
+            "(junk packets that fool DPI) and DNS is built in."
         )
     markup = kb([
         [btn("🌐 IPv4", callback_data=f"wg:mode:ipv4:{platform}", style="primary")],
         [btn("🌐 IPv6", callback_data=f"wg:mode:ipv6:{platform}", style="primary")],
-        [btn("🛡 ضد فیلترینگ (AmneziaWG)" if lang == "fa" else "🛡 Anti-Filter (AmneziaWG)", callback_data=f"wg:mode:awg:{platform}", style="success")],
         [btn("🔙 تغییر دستگاه" if lang == "fa" else "🔙 Change device", callback_data="wg:home", style="primary")],
         [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
     ])
@@ -1041,13 +991,10 @@ async def cb_wg_plat(cb: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("wg:mode:"))
 async def cb_wg_mode(cb: CallbackQuery) -> None:
-    """Step 3/3 — one tap = fresh key + clean IP + ONE link + ONE file."""
+    """Step 3/3 — one tap = fresh key + clean IP + ONE link + noise conf + stock conf."""
     parts = cb.data.split(":")
-    if len(parts) != 4 or parts[2] not in ("ipv4", "ipv6", "awg") or parts[3] not in _WG_PLATFORMS:
+    if len(parts) != 4 or parts[2] not in ("ipv4", "ipv6") or parts[3] not in _WG_PLATFORMS:
         await _safe_answer(cb, "⚠️")
-        return
-    if parts[2] == "awg":
-        await _send_awg_config(cb, parts[3])
         return
     await _send_wg_config(cb, parts[2], parts[3], _WG_AUTO_PROFILE)
 
@@ -1080,58 +1027,60 @@ async def _send_wg_config(cb: CallbackQuery, ip_mode: str, platform: str, profil
     await _wg_send_bundle(cb.message, lang, b, ip_mode, platform, retry_cb=f"wg:mode:{ip_mode}:{platform}")
 
 
-async def _send_awg_config(cb: CallbackQuery, platform: str) -> None:
-    """Issue an anti-filter AmneziaWG config from OUR own server (junk + hidden headers + built-in DNS)."""
-    uid = cb.from_user.id
-    lang = store.get_lang(uid)
-    await _safe_answer(cb, "⏳...")
-    if not cb.message:
-        return
-    wait = await cb.message.answer(
-        "🛡 <b>در حال صدور کانفیگ ضد فیلترینگ روی سرور اختصاصی...</b>" if lang == "fa"
-        else "🛡 <b>Issuing an anti-filter config on the dedicated server...</b>",
-        parse_mode="HTML",
-    )
-    res = await asyncio.to_thread(awg_issue_config, uid, platform, "bot")
-    if not res.get("ok"):
-        await wait.edit_text(f"❌ <code>{html.escape(str(res.get('error', 'AWG error')))}</code>", parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang))
-        return
-    store.increment_stat(uid, "wg_generated")
-    conf = res["conf"]
+async def _wg_send_bundle(out_msg: Message, lang: str, b: dict, ip_mode: str, platform: str, retry_cb: str) -> None:
+    """Deliver clean configs: message + AmneziaWG-noised WARP file + stock file + tiny guide.
+    Buttons: [🔄 fresh clean IP] + [🏠 home]. No QR, no clutter."""
+    mode_title = _wg_mode_title(lang, ip_mode)
+    ping = b.get("ping_ms")
+    ping_lbl = f"🟢 {int(round(ping))}ms" if ping else ("🟢 سالم" if lang == "fa" else "🟢 healthy")
     if lang == "fa":
         txt = (
-            "🛡 <b>کانفیگ ضد فیلترینگ AmneziaWG آماده شد!</b>\n"
+            f"✅ <b>{tr(lang, 'wg_ready')}</b> — {mode_title}\n"
+            f"🎯 اندپوینت سالم: <code>{html.escape(b['endpoint'])}</code> — {ping_lbl}\n"
+            "🌐 DNS داخل کانفیگ: فعال (1.1.1.1 + شکان)\n"
+            "🎭 نویز ضد اختلال AmneziaWG: <b>فعال</b> (بسته‌های فریب DPI)\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🎯 سرور: <code>{html.escape(res['endpoint'])}</code>\n"
-            "🎭 نویز QUIC/TLS + هدرهای مخفی: <b>فعال</b>\n"
-            f"🌐 DNS داخل کانفیگ: <code>{html.escape(res['dns'])}</code>\n"
+            "🔗 <b>لینک اتصال</b> — کپی کنید:\n"
+            f"<blockquote><code>{html.escape(b['wireguard_uri'])}</code></blockquote>\n\n"
+            f"{_wg_plat_apps(lang, platform)}\n"
+            "📄 <b>دو فایل ضمیمه:</b>\n"
+            "🥇 فایل نویزدار → در اپ <b>Amnezia / Hiddify</b> (پیشنهادی برای ایران)\n"
+            "🥈 فایل استاندارد → در اپ رسمی WireGuard\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "📱 <b>اپ مناسب:</b> AmneziaVPN (اندروید / آیفون / ویندوز)\n"
-            "📚 1️⃣ فایل ضمیمه را دانلود کنید 2️⃣ در اپ Amnezia روی «+» بزنید 3️⃣ «Import» → فایل را انتخاب کنید\n"
-            "💡 اگر اولین اتصال وصل نشد، ۵ ثانیه بعد دوباره وصل شوید (ثبت دستگاه شما روی سرور چند ثانیه طول می‌کشد)."
+            "📚 <b>آموزش کوتاه:</b> 1️⃣ فایل را دانلود کنید 2️⃣ در اپ Import کنید 3️⃣ اتصال را روشن کنید"
         )
-        cap = "🛡 <b>فایل ضد فیلترینگ AmneziaWG</b> — در اپ AmneziaVPN ایمپورت کنید"
+        cap1 = "🥇 <b>فایل نویزدار AmneziaWG (WARP)</b> — ضد اختلال؛ در AmneziaVPN / Hiddify ایمپورت کنید"
+        cap2 = "🥈 <b>فایل استاندارد WireGuard</b> — در اپ رسمی WireGuard / WireSock ایمپورت کنید"
     else:
         txt = (
-            "🛡 <b>Anti-filter AmneziaWG config is ready!</b>\n"
+            f"✅ <b>{tr(lang, 'wg_ready')}</b> — {mode_title}\n"
+            f"🎯 Healthy endpoint: <code>{html.escape(b['endpoint'])}</code> — {ping_lbl}\n"
+            "🌐 Built-in DNS: ON (1.1.1.1 + Shecan)\n"
+            "🎭 AmneziaWG anti-DPI noise: <b>ON</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🎯 Server: <code>{html.escape(res['endpoint'])}</code>\n"
-            "🎭 QUIC/TLS junk + hidden headers: <b>ON</b>\n"
-            f"🌐 Built-in DNS: <code>{html.escape(res['dns'])}</code>\n"
+            "🔗 <b>Connection link</b> — copy it:\n"
+            f"<blockquote><code>{html.escape(b['wireguard_uri'])}</code></blockquote>\n\n"
+            f"{_wg_plat_apps(lang, platform)}\n"
+            "📄 <b>Two attached files:</b>\n"
+            "🥇 Noised file → import into <b>Amnezia / Hiddify</b> (recommended)\n"
+            "🥈 Stock file → import into the official WireGuard app\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "📱 <b>App:</b> AmneziaVPN (Android / iOS / Windows)\n"
-            "📚 1️⃣ download the attached file 2️⃣ tap «+» in Amnezia 3️⃣ Import → pick the file\n"
-            "💡 If the first connect fails, retry after 5 seconds (your peer registers server-side)."
+            "📚 <b>Quick guide:</b> 1️⃣ download a file 2️⃣ import it 3️⃣ connect"
         )
-        cap = "🛡 <b>AmneziaWG anti-filter file</b> — import into AmneziaVPN"
-    await wait.edit_text(txt, parse_mode="HTML")
-    await cb.message.answer_document(
-        document=BufferedInputFile(conf.encode("utf-8"), filename=res["filename"]),
-        caption=cap,
+        cap1 = "🥇 <b>AmneziaWG-noised WARP file</b> — anti-DPI; import into AmneziaVPN / Hiddify"
+        cap2 = "🥈 <b>Stock WireGuard file</b> — import into official WireGuard / WireSock"
+    await out_msg.answer(txt, parse_mode="HTML", disable_web_page_preview=True)
+    await out_msg.answer_document(
+        document=BufferedInputFile(b["awg_conf"].encode("utf-8"), filename=b["awg_filename"]),
+        caption=cap1,
+        parse_mode="HTML",
+    )
+    await out_msg.answer_document(
+        document=BufferedInputFile(b["amnezia_conf"].encode("utf-8"), filename=b["amnezia_filename"]),
+        caption=cap2,
         parse_mode="HTML",
         reply_markup=kb([
-            [btn("🛡 کانفیگ جدید" if lang == "fa" else "🛡 New config", callback_data=f"wg:mode:awg:{platform}", style="success")],
-            [btn("🌐 کانفیگ WARP" if lang == "fa" else "🌐 WARP config", callback_data="wg:home", style="primary")],
+            [btn("🔄 تعویض آی‌پی تمیز" if lang == "fa" else "🔄 Fresh clean IP", callback_data=retry_cb, style="success")],
             [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
         ]),
     )
@@ -1139,7 +1088,10 @@ async def _send_awg_config(cb: CallbackQuery, platform: str) -> None:
 
 @router.callback_query(F.data.in_({"warp:scan_live", "wg:scan"}))
 async def cb_warp_scan_live(cb: CallbackQuery) -> None:
-    """Admin-only live WARP handshake scan (kept for the admin dashboard button)."""
+    """Admin-only live WARP scan (WarpScout engine, tunnel-verified)."""
+    if not _is_admin(cb.from_user.id):
+        await _safe_answer(cb)
+        return
     lang = store.get_lang(cb.from_user.id)
     if bg_engine.is_scanning:
         await _safe_answer(cb, f"⏳ {bg_engine.progress_pct}%", show_alert=True)
@@ -1278,26 +1230,26 @@ def _build_admin_dashboard() -> tuple[str, object]:
     scan_st = f"⏳ {bg_engine.current_stage}" if bg_engine.is_scanning else "🟢 آماده"
     last_s = bg_engine.last_scan_at[:16].replace("T", " ") if bg_engine.last_scan_at else "-"
     man = bg_engine.get_manual_warp_overview()
-    awg_s = awg_summary()
+    ws = bg_engine.get_warpscout_status()
+    ws_last = (ws.get("last_scan_at") or "-")[:16].replace("T", " ")
 
     text = (
         f"🛠️ <b>پنل مدیریت ({CURRENT_WORKER_VERSION.upper()})</b>\n━━━━━━━━━━━━━━━━━━━━\n"
-        f"⚙️ اسکنر: <b>{scan_st}</b> | <code>{last_s}</code>\n"
-        f"🛡️ WARP: <b>{len(store.data.get('warp_v4_pool', []))}</b> v4 • <b>{len(store.data.get('warp_v6_pool', []))}</b> v6 | دستی: <b>{len(man['v4'])}</b>/<b>{len(man['v6'])}</b>\n"
-        f"🛡 ضد فیلترینگ AWG: <code>{html.escape(str(awg_s.get('endpoint', '-')))}</code> • <b>{awg_s.get('peers', 0)}</b> peer\n"
+        f"🛰 WarpScout: <b>{'🟢 فعال' if ws.get('available') else '🔴 نصب نیست'}</b> | آخرین اسکن: <code>{ws_last}</code>\n"
+        f"🛡️ WARP: <b>{ws.get('v4_count', 0)}</b> v4 • <b>{ws.get('v6_count', 0)}</b> v6 | دستی: <b>{len(man['v4'])}</b>/<b>{len(man['v6'])}</b> | بهترین v4: <code>{html.escape(str(ws.get('best_v4') or '-'))}</code>\n"
         f"📶 IP اپراتورها: 🔵{len(pools.get('mci', []))} 🟡{len(pools.get('mtn', []))} 🟢{len(pools.get('mkh', []))}\n"
         f"👥 کاربران: <b>{len(users)}</b>\n"
-        f"💻 CPU <b>{sys_h['cpu_percent']}%</b> | RAM <b>{sys_h['memory_percent']}%</b>"
+        f"💻 CPU <b>{sys_h['cpu_percent']}%</b> | RAM <b>{sys_h['memory_percent']}%</b> | اسکنر: {scan_st} ({last_s})"
     )
     markup = kb([
-        [btn("➕ اندپوینت تمیز IPv4", callback_data="adm:addep:4", style="success"),
-         btn("➕ اندپوینت تمیز IPv6", callback_data="adm:addep:6", style="success")],
+        [btn("🛰 WarpScout (موتور اسکن)", callback_data="adm:wscout", style="success")],
+        [btn("➕ اندپوینت تمیز IPv4", callback_data="adm:addep:4", style="primary"),
+         btn("➕ اندپوینت تمیز IPv6", callback_data="adm:addep:6", style="primary")],
         [btn("📋 مدیریت اندپوینت‌ها", callback_data="adm:eps", style="primary"),
-         btn("🛡️ اسکن WARP", callback_data="warp:scan_live", style="primary")],
-        [btn("🔄 اسکن کامل آی‌پی", callback_data="adm:scan_now", style="primary"),
-         btn("👥 مدیریت کاربران", callback_data="adm:users:0", style="primary")],
-        [btn("🔒 قفل تلگرام و یوتیوب", callback_data="adm:locks", style="primary")],
-        [btn("📢 ارسال همگانی", callback_data="adm:broadcast", style="success"),
+         btn("🔄 اسکن کامل آی‌پی", callback_data="adm:scan_now", style="primary")],
+        [btn("👥 مدیریت کاربران", callback_data="adm:users:0", style="primary"),
+         btn("📢 ارسال همگانی", callback_data="adm:broadcast", style="success")],
+        [btn("🔒 قفل تلگرام و یوتیوب", callback_data="adm:locks", style="primary"),
          btn("⚙️ تنظیمات", callback_data="adm:settings", style="primary")],
         [btn("🔙 صفحه اول", callback_data="m:home", style="danger")],
     ])
@@ -1396,7 +1348,6 @@ async def handle_adm_add_ep(message: Message, state: FSMContext) -> None:
 async def cb_adm_eps(cb: CallbackQuery) -> None:
     if not _is_admin(cb.from_user.id):
         return
-    await _safe_answer(cb)
     ov = bg_engine.get_manual_warp_overview()
 
     def _rows(fam: int) -> list:
@@ -1412,18 +1363,16 @@ async def cb_adm_eps(cb: CallbackQuery) -> None:
             )])
         return rows
 
-    awg_s = awg_summary()
     text = (
         "📋 <b>مدیریت اندپوینت‌های تمیز WARP</b>\n━━━━━━━━━━━━━━━━━━━━\n"
         "اندپوینت‌های دستی <b>اولویت اول</b> همه کانفیگ‌ها هستند (مخصوص اینترنت ایران).\n"
         "روی هر اندپوینت بزنید تا حذف شود.\n\n"
         f"IPv4 دستی: <b>{len(ov['v4'])}</b> | IPv6 دستی: <b>{len(ov['v6'])}</b>\n"
-        f"اسکن‌شده: <b>{len(store.data.get('warp_v4_pool', []))}</b> v4 / <b>{len(store.data.get('warp_v6_pool', []))}</b> v6\n\n"
-        f"🛡 سرور ضد فیلترینگ AWG: <code>{html.escape(str(awg_s.get('endpoint', '-')))}</code> • {awg_s.get('peers', 0)} peer"
+        f"اسکن‌شده (WarpScout): <b>{len(store.data.get('warp_v4_pool', []))}</b> v4 / <b>{len(store.data.get('warp_v6_pool', []))}</b> v6"
     )
     rows = _rows(4) + _rows(6)
-    rows.append([btn("🧪 تست سلامت سرور AWG", callback_data="adm:awgtest", style="primary")])
-    rows.append([btn("🔁 تست پینگ همه اندپوینت‌ها", callback_data="adm:eptest", style="success")])
+    rows.append([btn("🔁 تست پینگ همه اندپوینت‌های دستی", callback_data="adm:eptest", style="success")])
+    rows.append([btn("🛰 بخش WarpScout", callback_data="adm:wscout", style="primary")])
     rows.append([btn("🔙 پنل مدیریت", callback_data="adm:home", style="primary")])
     await _edit(cb, text, kb(rows))
 
@@ -1459,21 +1408,228 @@ async def cb_adm_eptest(cb: CallbackQuery) -> None:
     )
 
 
-@router.callback_query(F.data == "adm:awgtest")
-async def cb_adm_awgtest(cb: CallbackQuery) -> None:
+# ==================== 5.1 WARPSCOUT ENGINE (admin) ====================
+def _fmt_ts(ts: str | None) -> str:
+    if not ts:
+        return "-"
+    try:
+        return ts[:16].replace("T", " ") + " UTC"
+    except Exception:
+        return "-"
+
+
+def _render_warpscout_view() -> tuple[str, object]:
+    ws = bg_engine.get_warpscout_status()
+    last = store.data.get("warpscout_last") or {}
+    summ = ws.get("summaries") or {}
+    def _s(key: str) -> str:
+        s = summ.get(key) or {}
+        if s.get("ok"):
+            node = f" ({s.get('best_node') or '?'}/{s.get('best_country') or '?'})" if s.get("best_node") else ""
+            ping = f" • ⚡{int(s['best_ping'])}ms" if s.get("best_ping") else ""
+            return f"🟢 {s.get('working_count', 0)} سالم{node}{ping}"
+        return f"🔴 {s.get('error') or 'اجرا نشده'}"
+    text = (
+        "🛰 <b>موتور اسکن WarpScout</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+        f"⚙️ وضعیت: <b>{'🟢 فعال' if ws.get('available') else '🔴 باینری نصب نیست'}</b>"
+        f" | نسخه: <code>{html.escape(str(ws.get('version') or '?'))}</code>\n"
+        f"🗂 اکانت WARP: <b>{'🟢 آماده' if ws.get('account') else '🟡 ثبت نشده (اولین اسکن خودش می‌سازد)'}</b>\n"
+        f"⏱ اسکن خودکار: <b>هر {ws.get('interval_hours', 12)} ساعت</b> | آخرین اسکن: <code>{_fmt_ts(ws.get('last_scan_at'))}</code>\n"
+        f"⌛ طول آخرین اسکن: <b>{ws.get('last_elapsed_sec') or '-'}s</b> | محرک: <code>{html.escape(str(ws.get('last_trigger') or '-'))}</code>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"🛡 AWG IPv4: {_s('awg_v4')}\n"
+        f"🛡 AWG IPv6: {_s('awg_v6')}\n"
+        f"🌐 WG استوک IPv4: {_s('wg_v4')}\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"🏆 بهترین v4: <code>{html.escape(str(ws.get('best_v4') or '-'))}</code>\n"
+        f"🏆 بهترین v6: <code>{html.escape(str(ws.get('best_v6') or '-'))}</code>\n"
+        f"📦 استخر: <b>{ws.get('v4_count', 0)}</b> v4 • <b>{ws.get('v6_count', 0)}</b> v6 • <b>{ws.get('wg_count', 0)}</b> wg\n\n"
+        "<i>هر اندپوینت با تونل واقعی (AWG/WG) و پینگ داخلی + LOSS تست می‌شود؛\n"
+        "اندپوینت‌هایی که DPI وسط کار قطعشان می‌کند کنار گذاشته می‌شوند.</i>"
+    )
+    rows = [
+        [btn("🚀 اسکن کامل الان (AWG v4+v6 + WG)", callback_data="adm:wscout_run", style="success")],
+        [btn("🌐 فقط اسکن IPv6", callback_data="adm:wscout_v6", style="primary")],
+        [btn("🏆 برترین اندپوینت‌ها", callback_data="adm:wscout_list", style="primary")],
+        [btn("⏱ فاصله اسکن خودکار", callback_data="adm:wscout_int", style="primary")],
+        [btn(f"{'⏸ غیرفعال‌سازی' if ws.get('enabled') else '▶️ فعال‌سازی'} اسکن WarpScout", callback_data="adm:wscout_tog", style="primary")],
+        [btn("🔙 پنل مدیریت", callback_data="adm:home", style="danger")],
+    ]
+    return text, kb(rows)
+
+
+@router.callback_query(F.data == "adm:wscout")
+async def cb_adm_wscout(cb: CallbackQuery, state: FSMContext) -> None:
     if not _is_admin(cb.from_user.id):
         return
-    await _safe_answer(cb, "🧪 Testing...")
-    await _edit(cb, "🧪 <b>در حال تست Handshake واقعی AmneziaWG روی سرور اختصاصی...</b>", kb([[btn("⏳...", callback_data="noop", style="primary")]]))
-    res = await awg_probe()
-    if res.get("ok"):
-        txt = f"✅ <b>سرور ضد فیلترینگ سالم است</b> — Handshake در <b>{res.get('rtt_ms') or 0}ms</b> از <code>{html.escape(str(res.get('endpoint', '')))}</code>"
-    else:
-        txt = "⚠️ سرور AWG جواب Handshake نداد — سرویس awg-supervisor را روی سرور چک کنید (journalctl -u awg-supervisor)."
-    await _edit(cb, txt, kb([
-        [btn("📋 مدیریت اندپوینت‌ها", callback_data="adm:eps", style="primary")],
-        [btn("🔙 پنل مدیریت", callback_data="adm:home", style="primary")],
-    ]))
+    await state.clear()
+    await _safe_answer(cb)
+    t, m = _render_warpscout_view()
+    await _edit(cb, t, m)
+
+
+async def _run_warpscout_with_progress(cb: CallbackQuery, do_v4: bool, do_v6: bool, do_wg: bool) -> None:
+    last_edit = {"pct": -10}
+
+    async def _on_p(pct: int, msg: str) -> None:
+        if pct - last_edit["pct"] < 8 and pct < 100:
+            return
+        last_edit["pct"] = pct
+        try:
+            await _edit(
+                cb,
+                f"🛰 <b>اسکن WarpScout در حال اجرا...</b>\n<code>{_progress_bar(pct)}</code>\n{html.escape(msg)}",
+                kb([[btn(f"⏳ {pct}%", callback_data="cf:noop", style="primary")]]),
+            )
+        except Exception:
+            pass
+
+    res = await bg_engine.run_warpscout_scan_cycle(trigger="admin_live", do_v4=do_v4, do_v6=do_v6, do_wg=do_wg, on_progress=_on_p)
+    if res.get("status") == "already_running":
+        await _edit(cb, "⏳ یک اسکن دیگر در حال اجراست.", kb([[btn("🛰 WarpScout", callback_data="adm:wscout", style="primary")]]))
+        return
+    if not res.get("ok"):
+        await _edit(
+            cb,
+            f"❌ اسکن ناموفق: <code>{html.escape(str(res.get('error', '?')))}</code>",
+            kb([[btn("🛰 WarpScout", callback_data="adm:wscout", style="primary")]]),
+        )
+        return
+    summ = res.get("summaries") or {}
+    a4 = summ.get("awg_v4") or {}
+    a6 = summ.get("awg_v6") or {}
+    wg4 = summ.get("wg_v4") or {}
+    lines = [f"✅ <b>اسکن WarpScout کامل شد ({res.get('elapsed_sec', 0)}s)</b>", f"<code>{_progress_bar(100)}</code>", ""]
+    if a4:
+        lines.append(f"🛡 AWG v4: <b>{a4.get('working_count', 0)}</b> سالم | بهترین: <code>{html.escape(str(a4.get('best') or '-'))}</code> {a4.get('best_node') or ''}")
+    if a6:
+        lines.append(f"🛡 AWG v6: <b>{a6.get('working_count', 0)}</b> سالم | بهترین: <code>{html.escape(str(a6.get('best') or '-'))}</code> {a6.get('best_node') or ''}")
+    if wg4:
+        lines.append(f"🌐 WG v4: <b>{wg4.get('working_count', 0)}</b> سالم | بهترین: <code>{html.escape(str(wg4.get('best') or '-'))}</code>")
+    lines.append(f"\n📦 استخر نهایی: <b>{len(store.data.get('warp_v4_pool', []))}</b> v4 • <b>{len(store.data.get('warp_v6_pool', []))}</b> v6")
+    await _edit(
+        cb, "\n".join(lines),
+        kb([
+            [btn("🏆 برترین اندپوینت‌ها", callback_data="adm:wscout_list", style="primary")],
+            [btn("🛰 WarpScout", callback_data="adm:wscout", style="primary")],
+            [btn("🔙 پنل مدیریت", callback_data="adm:home", style="primary")],
+        ]),
+    )
+
+
+@router.callback_query(F.data == "adm:wscout_run")
+async def cb_adm_wscout_run(cb: CallbackQuery) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    if bg_engine.is_scanning:
+        await _safe_answer(cb, f"⏳ {bg_engine.progress_pct}%", show_alert=True)
+        return
+    await _safe_answer(cb, "🚀 اسکن WarpScout آغاز شد!")
+    await _edit(
+        cb,
+        f"🛰 <b>اسکن WarpScout در حال اجرا...</b>\n<code>{_progress_bar(3)}</code>\nفاز ۱: آماده‌سازی اکانت و رنج‌ها...",
+        kb([[btn("⏳ 3%", callback_data="cf:noop", style="primary")]]),
+    )
+    await _run_warpscout_with_progress(cb, do_v4=True, do_v6=True, do_wg=True)
+
+
+@router.callback_query(F.data == "adm:wscout_v6")
+async def cb_adm_wscout_v6(cb: CallbackQuery) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    if bg_engine.is_scanning:
+        await _safe_answer(cb, f"⏳ {bg_engine.progress_pct}%", show_alert=True)
+        return
+    await _safe_answer(cb, "🚀 اسکن IPv6 آغاز شد!")
+    await _edit(
+        cb,
+        f"🌐 <b>اسکن WarpScout IPv6 در حال اجرا...</b>\n<code>{_progress_bar(3)}</code>",
+        kb([[btn("⏳ 3%", callback_data="cf:noop", style="primary")]]),
+    )
+    await _run_warpscout_with_progress(cb, do_v4=False, do_v6=True, do_wg=False)
+
+
+@router.callback_query(F.data == "adm:wscout_list")
+async def cb_adm_wscout_list(cb: CallbackQuery) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    await _safe_answer(cb)
+    v4 = store.data.get("warp_v4_pool", [])[:10]
+    v6 = store.data.get("warp_v6_pool", [])[:8]
+    lines = ["🏆 <b>برترین اندپوینت‌های WARP (تست تونل واقعی)</b>", "━━━━━━━━━━━━━━━━━━━━", "<b>IPv4:</b>"]
+    for i, e in enumerate(v4, 1):
+        ms = e.get("tun_ping_ms") or e.get("latency_ms")
+        ms_s = f"{int(ms)}ms" if ms else "—"
+        loss = e.get("loss_pct")
+        loss_s = f" • LOSS {loss}%" if loss is not None else ""
+        node = f" • {e.get('node')}/{e.get('node_country')}" if e.get("node") else ""
+        proto = f" • {str(e.get('protocol') or '').upper()}" if e.get("protocol") else ""
+        src = "🛰" if e.get("source") == "warpscout" else ("✋" if e.get("manual") else "🔧")
+        lines.append(f"{src} <code>{html.escape(e['endpoint'])}</code> — ⚡{ms_s}{loss_s}{node}{proto}")
+    lines.append("\n<b>IPv6:</b>")
+    for i, e in enumerate(v6, 1):
+        ms = e.get("tun_ping_ms") or e.get("latency_ms")
+        ms_s = f"{int(ms)}ms" if ms else "—"
+        node = f" • {e.get('node')}/{e.get('node_country')}" if e.get("node") else ""
+        src = "🛰" if e.get("source") == "warpscout" else ("✋" if e.get("manual") else "🔧")
+        lines.append(f"{src} <code>{html.escape(e['endpoint'])}</code> — ⚡{ms_s}{node}")
+    lines.append("\n<i>🛰 = WarpScout • ✋ = دستی ادمین • 🔧 = اسکنر قدیمی\nاین لیست همان چیزی است که کانفیگ‌ساز به کاربران می‌دهد.</i>")
+    await _edit(
+        cb, "\n".join(lines),
+        kb([
+            [btn("🔄 اسکن مجدد", callback_data="adm:wscout_run", style="success")],
+            [btn("🛰 WarpScout", callback_data="adm:wscout", style="primary")],
+            [btn("🔙 پنل مدیریت", callback_data="adm:home", style="primary")],
+        ]),
+    )
+
+
+@router.callback_query(F.data == "adm:wscout_int")
+async def cb_adm_wscout_int(cb: CallbackQuery) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    await _safe_answer(cb)
+    cur = int(store.data["settings"].get("auto_scan_interval_hours", 12))
+    await _edit(
+        cb,
+        f"⏱ <b>فاصله اسکن خودکار WarpScout</b>\n\nفعلی: <b>هر {cur} ساعت</b>\n\nیک بازه انتخاب کنید:",
+        kb([
+            [btn("6 ساعت", callback_data="adm:wscout_int:6", style="primary"),
+             btn("12 ساعت ✅" if cur == 12 else "12 ساعت", callback_data="adm:wscout_int:12", style="success"),
+             btn("24 ساعت", callback_data="adm:wscout_int:24", style="primary")],
+            [btn("48 ساعت", callback_data="adm:wscout_int:48", style="primary"),
+             btn("3 ساعت", callback_data="adm:wscout_int:3", style="primary")],
+            [btn("🛰 WarpScout", callback_data="adm:wscout", style="primary")],
+        ]),
+    )
+
+
+@router.callback_query(F.data.startswith("adm:wscout_int:"))
+async def cb_adm_wscout_int_set(cb: CallbackQuery) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    try:
+        hours = int(cb.data.split(":")[2])
+    except Exception:
+        hours = 12
+    hours = max(1, min(72, hours))
+    store.data["settings"]["auto_scan_interval_hours"] = hours
+    store.save()
+    await _safe_answer(cb, f"✅ هر {hours} ساعت", show_alert=True)
+    t, m = _render_warpscout_view()
+    await _edit(cb, t, m)
+
+
+@router.callback_query(F.data == "adm:wscout_tog")
+async def cb_adm_wscout_tog(cb: CallbackQuery) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    cur = bool(store.data["settings"].get("warpscout_enabled", True))
+    store.data["settings"]["warpscout_enabled"] = not cur
+    store.save()
+    await _safe_answer(cb, "✅", show_alert=True)
+    t, m = _render_warpscout_view()
+    await _edit(cb, t, m)
 
 
 @router.callback_query(F.data.startswith("adm:users:"))

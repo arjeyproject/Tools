@@ -31,6 +31,7 @@ from app.bot.warp_builder import (
     split_endpoint,
 )
 from app.bot.wg_handshake import probe_real_warp_handshake
+from app.bot import warpscout
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +198,17 @@ class BackgroundScannerEngine:
 
     async def _scheduler_loop(self) -> None:
         await asyncio.sleep(2)
+        # First run: if the WARP pool is stale/empty and warpscout is available, do a real scan right away.
+        try:
+            if (
+                self.store.data["settings"].get("warpscout_enabled", True)
+                and warpscout.available()
+                and not self.store.data.get("warp_v4_pool")
+                and not self.is_scanning
+            ):
+                await self.run_warpscout_scan_cycle(trigger="startup")
+        except Exception as exc:
+            logger.exception("warpscout startup scan error: %s", exc)
         while True:
             try:
                 if self.store.data["settings"].get("auto_scan_enabled", True) and not self.is_scanning:
@@ -205,12 +217,17 @@ class BackgroundScannerEngine:
                 raise
             except Exception as exc:
                 logger.exception("V3.6 background scan error: %s", exc)
-            hours = max(1, int(self.store.data["settings"].get("auto_scan_interval_hours", 6)))
+            hours = max(1, int(self.store.data["settings"].get("auto_scan_interval_hours", 12)))
             await asyncio.sleep(hours * 3600)
 
     async def run_warp_only_scan(self, on_progress: ProgressCallback | None = None) -> dict[str, Any]:
         if self._scan_lock.locked():
             return {"status": "already_running"}
+        # V4.4: prefer the real WarpScout engine (multi-protocol, tunnel-verified).
+        if warpscout.available() and self.store.data["settings"].get("warpscout_enabled", True):
+            return await self.run_warpscout_scan_cycle(
+                trigger="admin_live", do_v4=True, do_v6=True, do_wg=False, on_progress=on_progress,
+            )
 
         async def _rep(pct: int, msg: str) -> None:
             self.progress_pct = pct
@@ -409,46 +426,68 @@ class BackgroundScannerEngine:
                     self.live_stats["steps"][op] = "done"
                     await _report(p_end, f"{op_fa} تکمیل شد ({len(valid_v4)} IPv4 سالم • اوج {round(peak_dl,1)} Mbps)")
 
-                # WARP quick sweep
+                # WARP sweep — V4.4: delegate to the WarpScout engine when present.
                 self.current_stage = "warp_udp"
                 self.live_stats["steps"]["warp"] = "active"
-                await _report(84, "اسکن رله‌های WARP (IPv4/IPv6) با Handshake واقعی...")
-                probe_dev = await self._ensure_probe_device()
                 now = datetime.now(timezone.utc)
-                wsem = asyncio.Semaphore(16)
-
-                async def _test_pair(host: str, port: int, version: int):
-                    async with wsem:
-                        ok, rtt = await probe_real_warp_handshake(
-                            host, port, probe_dev["private_key"], probe_dev["peer_public_key"],
-                            reserved=probe_dev["reserved"], timeout_sec=1.5,
+                if warpscout.available() and self.store.data["settings"].get("warpscout_enabled", True):
+                    await _report(84, "اسکن رله‌های WARP با موتور WarpScout (پروتکل AWG، تونل واقعی)...")
+                    try:
+                        r4 = await warpscout.scan(
+                            protocol="awg", ipv6=False, tun_ping=True, sample=2,
+                            on_progress=lambda p, m: _report(min(93, 84 + int(p * 0.09)), m),
                         )
-                        if not ok or rtt is None:
-                            ok, rtt = await _fallback_tcp_rtt(host, timeout_sec=1.5)
-                        if not ok or rtt is None:
-                            return None
-                        return {
-                            "endpoint": f"[{host}]:{port}" if version == 6 else f"{host}:{port}",
-                            "ip_version": version, "latency_ms": rtt, "tested_at": now.isoformat(),
-                        }
+                        if r4.get("entries"):
+                            self._merge_warpscout_pool(4, r4["entries"])
+                        self.live_stats["warp_v4_found"] = len(r4.get("entries") or [])
+                        if has_v6:
+                            r6 = await warpscout.scan(
+                                protocol="awg", ipv6=True, tun_ping=False, sample=2,
+                                on_progress=lambda p, m: _report(min(95, 93 + int(p * 0.02)), m),
+                            )
+                            if r6.get("entries"):
+                                self._merge_warpscout_pool(6, r6["entries"])
+                        self.live_stats["steps"]["warp"] = "done"
+                    except Exception as exc:
+                        logger.exception("warpscout sweep inside full cycle failed: %s", exc)
+                        self.live_stats["steps"]["warp"] = "failed"
+                else:
+                    await _report(84, "اسکن رله‌های WARP (IPv4/IPv6) با Handshake واقعی...")
+                    probe_dev = await self._ensure_probe_device()
+                    wsem = asyncio.Semaphore(16)
 
-                w_tasks = [asyncio.gather(*(_test_pair(h, p, 4) for h, p in generate_warp_v4_candidates(30)))]
-                if has_v6:
-                    w_tasks.append(asyncio.gather(*(_test_pair(*split_endpoint(ep), 6) for ep in OFFICIAL_WARP_IPV6_ENDPOINTS)))
-                w_out = await asyncio.gather(*w_tasks)
-                v4_ok = sorted([x for x in w_out[0] if x], key=lambda x: x["latency_ms"])[:18]
-                if v4_ok:
-                    self.store.data["warp_v4_pool"] = v4_ok
-                if has_v6 and len(w_out) > 1:
-                    v6_ok = sorted([x for x in w_out[1] if x], key=lambda x: x["latency_ms"])[:10]
-                    if v6_ok:
-                        self.store.data["warp_v6_pool"] = v6_ok
-                elif not self.store.data.get("warp_v6_pool"):
-                    self.store.data["warp_v6_pool"] = [
-                        {"endpoint": ep, "ip_version": 6, "latency_ms": None, "tested_at": now.isoformat()}
-                        for ep in OFFICIAL_WARP_IPV6_ENDPOINTS
-                    ]
-                self.live_stats["steps"]["warp"] = "done"
+                    async def _test_pair(host: str, port: int, version: int):
+                        async with wsem:
+                            ok, rtt = await probe_real_warp_handshake(
+                                host, port, probe_dev["private_key"], probe_dev["peer_public_key"],
+                                reserved=probe_dev["reserved"], timeout_sec=1.5,
+                            )
+                            if not ok or rtt is None:
+                                ok, rtt = await _fallback_tcp_rtt(host, timeout_sec=1.5)
+                            if not ok or rtt is None:
+                                return None
+                            return {
+                                "endpoint": f"[{host}]:{port}" if version == 6 else f"{host}:{port}",
+                                "ip_version": version, "latency_ms": rtt, "tested_at": now.isoformat(),
+                            }
+
+                    w_tasks = [asyncio.gather(*(_test_pair(h, p, 4) for h, p in generate_warp_v4_candidates(30)))]
+                    if has_v6:
+                        w_tasks.append(asyncio.gather(*(_test_pair(*split_endpoint(ep), 6) for ep in OFFICIAL_WARP_IPV6_ENDPOINTS)))
+                    w_out = await asyncio.gather(*w_tasks)
+                    v4_ok = sorted([x for x in w_out[0] if x], key=lambda x: x["latency_ms"])[:18]
+                    if v4_ok:
+                        self.store.data["warp_v4_pool"] = v4_ok
+                    if has_v6 and len(w_out) > 1:
+                        v6_ok = sorted([x for x in w_out[1] if x], key=lambda x: x["latency_ms"])[:10]
+                        if v6_ok:
+                            self.store.data["warp_v6_pool"] = v6_ok
+                    elif not self.store.data.get("warp_v6_pool"):
+                        self.store.data["warp_v6_pool"] = [
+                            {"endpoint": ep, "ip_version": 6, "latency_ms": None, "tested_at": now.isoformat()}
+                            for ep in OFFICIAL_WARP_IPV6_ENDPOINTS
+                        ]
+                    self.live_stats["steps"]["warp"] = "done"
 
                 self.last_scan_at = now.isoformat()
                 self.live_stats["elapsed_sec"] = round(time.time() - self.scan_started_ts, 1)
@@ -466,6 +505,159 @@ class BackgroundScannerEngine:
             finally:
                 self.is_scanning = False
                 self.current_stage = "idle"
+
+    # ------------------------------------------------------------------ #
+    #  V4.4 — WarpScout engine: real multi-protocol WARP endpoint scans   #
+    # ------------------------------------------------------------------ #
+    async def run_warpscout_scan_cycle(
+        self,
+        trigger: str = "manual",
+        do_v4: bool = True,
+        do_v6: bool = True,
+        do_wg: bool = True,
+        on_progress: ProgressCallback | None = None,
+    ) -> dict[str, Any]:
+        """Full WarpScout cycle:
+          1. AmneziaWG (obfuscated) IPv4 pool   <- the mode that works under Iranian DPI
+          2. AmneziaWG IPv6 pool
+          3. stock WireGuard IPv4 quick sweep   <- telemetry: what plain WG can reach
+        Results replace the scanned WARP pools (admin manual endpoints stay on top),
+        and a compact summary is persisted to store['warpscout_last'].
+        """
+        if self._scan_lock.locked():
+            return {"status": "already_running"}
+
+        async def _rep(pct: int, msg: str) -> None:
+            self.progress_pct = pct
+            self.stage_label = msg
+            if on_progress:
+                try:
+                    await on_progress(pct, msg)
+                except Exception:
+                    pass
+
+        if not warpscout.available():
+            return {"ok": False, "error": "warpscout binary not available"}
+        if not self.store.data["settings"].get("warpscout_enabled", True):
+            return {"ok": False, "error": "warpscout disabled in settings"}
+
+        async with self._scan_lock:
+            self.is_scanning = True
+            self.scan_started_ts = time.time()
+            self.current_stage = "warpscout"
+            started = datetime.now(timezone.utc)
+            summaries: dict[str, Any] = {}
+            try:
+                has_v6 = await check_vps_ipv6_capable()
+                sample = int(self.store.data["settings"].get("warpscout_sample", 3))
+                if do_v4:
+                    self.current_stage = "warpscout_awg_v4"
+                    await _rep(6, "🛰 WarpScout: اسکن AWG رله‌های IPv4 (تونل واقعی)...")
+                    r4 = await warpscout.scan(
+                        protocol="awg", ipv6=False, tun_ping=True, sample=sample,
+                        on_progress=lambda p, m: _rep(int(p * 0.45), m),
+                    )
+                    summaries["awg_v4"] = warpscout.summarize(r4)
+                    if r4.get("entries"):
+                        self._merge_warpscout_pool(4, r4["entries"])
+                if do_v6:
+                    self.current_stage = "warpscout_awg_v6"
+                    if has_v6:
+                        await _rep(50, "🛰 WarpScout: اسکن AWG رله‌های IPv6...")
+                        r6 = await warpscout.scan(
+                            protocol="awg", ipv6=True, tun_ping=True, sample=max(2, sample - 1),
+                            on_progress=lambda p, m: _rep(50 + int(p * 0.22), m),
+                        )
+                        summaries["awg_v6"] = warpscout.summarize(r6)
+                        if r6.get("entries"):
+                            self._merge_warpscout_pool(6, r6["entries"])
+                    else:
+                        summaries["awg_v6"] = {"ok": False, "error": "VPS has no IPv6 routing"}
+                        if not self.store.data.get("warp_v6_pool"):
+                            now = datetime.now(timezone.utc)
+                            self.store.data["warp_v6_pool"] = [
+                                {"endpoint": ep, "ip_version": 6, "latency_ms": None,
+                                 "tested_at": now.isoformat(), "source": "official"}
+                                for ep in OFFICIAL_WARP_IPV6_ENDPOINTS
+                            ]
+                if do_wg:
+                    self.current_stage = "warpscout_wg_v4"
+                    await _rep(76, "🛰 WarpScout: اسکن WireGuard استوک (IPv4)...")
+                    rw = await warpscout.scan(
+                        protocol="wg", ipv6=False, tun_ping=False, sample=1,
+                        on_progress=lambda p, m: _rep(76 + int(p * 0.18), m),
+                    )
+                    summaries["wg_v4"] = warpscout.summarize(rw)
+                    if rw.get("entries"):
+                        self.store.data["warp_wg_pool"] = rw["entries"][:12]
+
+                best4, best6, ping = self.get_best_warp_endpoints()
+                elapsed = round(time.time() - self.scan_started_ts, 1)
+                last_doc = {
+                    "at": started.isoformat(), "trigger": trigger,
+                    "elapsed_sec": elapsed, "summaries": summaries,
+                    "best_v4": best4, "best_v6": best6,
+                    "v4_count": len(self.store.data.get("warp_v4_pool", [])),
+                    "v6_count": len(self.store.data.get("warp_v6_pool", [])),
+                    "engine": f"warpscout {warpscout.version() or '?'}",
+                }
+                self.store.data["warpscout_last"] = last_doc
+                self.store.data["last_warp_scan_at"] = started.isoformat()
+                self.last_scan_at = started.isoformat()
+                self.store.save()
+                await _rep(100, f"✅ اسکن WarpScout کامل شد ({elapsed}s)")
+                return {"ok": True, "elapsed_sec": elapsed, "summaries": summaries,
+                        "best_v4": best4, "best_v6": best6,
+                        "warp_v4": len(self.store.data.get("warp_v4_pool", [])),
+                        "warp_v6": len(self.store.data.get("warp_v6_pool", []))}
+            finally:
+                self.is_scanning = False
+                self.current_stage = "idle"
+
+    def _merge_warpscout_pool(self, family: int, entries: list[dict[str, Any]]) -> None:
+        """Merge warpscout entries into the scanned WARP pool (manual endpoints stay first)."""
+        key = f"warp_v{family}_pool"
+        existing = self.store.data.get(key, [])
+        seen = set()
+        merged: list[dict[str, Any]] = []
+        for e in entries + existing:
+            ep = e.get("endpoint")
+            if not ep or ep in seen:
+                continue
+            seen.add(ep)
+            merged.append(e)
+        merged.sort(key=lambda x: (
+            x.get("source") != "warpscout",
+            x.get("tun_ping_ms") is None,
+            (x.get("tun_ping_ms") or 9e9) if x.get("source") == "warpscout" else 9e9,
+            x.get("latency_ms") is None,
+            x.get("latency_ms") or 9e9,
+        ))
+        self.store.data[key] = merged[:24]
+
+    def get_warpscout_status(self) -> dict[str, Any]:
+        last = self.store.data.get("warpscout_last") or {}
+        wg = self.store.data.get("warp_wg_pool", [])
+        return {
+            "available": warpscout.available(),
+            "account": warpscout.has_account(),
+            "version": warpscout.version(),
+            "enabled": bool(self.store.data["settings"].get("warpscout_enabled", True)),
+            "interval_hours": int(self.store.data["settings"].get("auto_scan_interval_hours", 12)),
+            "last_scan_at": last.get("at"),
+            "last_trigger": last.get("trigger"),
+            "last_elapsed_sec": last.get("elapsed_sec"),
+            "engine": last.get("engine"),
+            "best_v4": last.get("best_v4"),
+            "best_v6": last.get("best_v6"),
+            "v4_count": len(self.store.data.get("warp_v4_pool", [])),
+            "v6_count": len(self.store.data.get("warp_v6_pool", [])),
+            "wg_count": len(wg),
+            "summaries": last.get("summaries", {}),
+            "is_scanning": self.is_scanning,
+            "progress_pct": self.progress_pct,
+            "stage": self.stage_label,
+        }
 
     def get_best_operator_ips(self, op: str = "mci", count: int = 8) -> list[dict[str, Any]]:
         raw = [x for x in self.store.data.get("operator_pools", {}).get(op, []) if not is_restricted_1034_ip(x.get("ip", ""))]
