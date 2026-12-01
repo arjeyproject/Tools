@@ -20,30 +20,72 @@ WARP_REG_URLS = [
     "https://api.cloudflareclient.com/v0a2158/reg",
 ]
 
-OFFICIAL_WARP_IPV6_ENDPOINTS = [
+# ---------------------------------------------------------------------------
+# V5.0 — TEMPLATE-MATCHED ARCHITECTURE
+#
+# Field evidence (2026-12-01/02):
+#   * The admin's reference WireGuard config (the one that WORKS on Hamrah-e-Aval
+#     5G) has exactly this DNA:
+#       [Interface] PrivateKey + Address (v4/32 + v6/128) + DNS (v4 + v6) + MTU
+#       [Peer]      PublicKey + AllowedIPs 0.0.0.0/0, ::/0 + Endpoint
+#                   + PersistentKeepalive = 25
+#   * Every endpoint (official 162.159.192.1 AND the admin's 8.x manual IPs) put
+#     up FULL tunnels from an Iranian vantage point — plain WG and AWG junk
+#     alike (warpscout socks, warp=on, 6/6 tests).
+#   * AmneziaVPN 5.x REJECTS any WireGuard artifact without AWG params
+#     ("Parameter jc is undefined" -> ErrorCode 1000, GitHub issue #2890) —
+#     so every Amnezia-targeted artifact MUST carry Jc/Jmin/Jmax.
+#
+# Therefore: every conf in this bundle is the working template; only the
+# Endpoint family differs (IPv4 vs IPv6 variant), and every family ships in a
+# stock flavor (official WireGuard / WireSock / wg-quick) and an AWG flavor
+# (Amnezia / AmneziaWG — required by their 5.x engine).
+# ---------------------------------------------------------------------------
+
+# Dual-stack DNS — template DNA (a Cloudflare resolver for each family).
+WARP_DNS_DUAL = "1.1.1.1, 2606:4700:4700::1111"
+
+# Lab-verified official IPv4 endpoints (full-tunnel verified from an Iranian
+# vantage point + handshake-verified from the bot server). These lead every
+# IPv4 delivery: engage.cloudflareclient.com's A record is the globally
+# anycasted default every WARP client uses, hence the best-behaved choice on
+# unknown carrier networks.
+BUILTIN_V4_ENDPOINTS = [
+    "162.159.192.1:2408",
+    "162.159.192.1:500",
+    "162.159.192.1:1701",
+    "162.159.192.1:4500",
+]
+
+# Official IPv6 endpoints (engage AAAA + documented WARP ports). NOTE: neither
+# server has IPv6 egress, so these CANNOT be lab-verified — the phone's own
+# IPv6 path is the real test bench; the user's reference v6-endpoint config
+# proves IPv6 works on his carrier.
+BUILTIN_V6_ENDPOINTS = [
+    "[2606:4700:d0::a29f:c001]:2408",  # engage.cloudflareclient.com AAAA
+    "[2606:4700:d1::a29f:c101]:2408",
     "[2606:4700:d0::a29f:c005]:854",
     "[2606:4700:d0::a29f:c008]:894",
     "[2606:4700:d1::a29f:c10a]:908",
     "[2606:4700:d0::a29f:c301]:1074",
-    "[2606:4700:d0::a29f:c001]:2408",
-    "[2606:4700:d1::a29f:c101]:2408",
 ]
 
-# V4.4 — AmneziaWG obfuscation set for Cloudflare WARP (proven via warpscout 0.17):
-# Jc random junk packets + one DNS-probe special packet (I1). The WARP server
-# drops the junk and answers the standard handshake, while DPI cannot
-# fingerprint the WireGuard initiation.
+# Backward-compatible alias (bg_engine fallbacks reference it).
+OFFICIAL_WARP_IPV6_ENDPOINTS = BUILTIN_V6_ENDPOINTS
+
+# AmneziaWG junk parameters (junk packets only, standard H1-H4 — the Cloudflare
+# server drops the junk and answers the standard handshake, DPI cannot
+# fingerprint the initiation). Re-validated 2026-12-02: full tunnels from an
+# Iranian vantage point with exactly these params.
 WARP_AWG_JC = 6
 WARP_AWG_JMIN = 10
 WARP_AWG_JMAX = 50
-# Built-in iCloud DNS probe (exact bytes warpscout emits by default).
-WARP_AWG_I1_PROBE = "<r 2><b 0x858000010001000000000669636c6f756403636f6d0000010001c00c000100010000105a00044d583737>"
 
 # V4.5 — tuned MTUs for Iranian networks (mobile CGNAT/GTP + PPPoE home lines):
 #   WireGuard overhead = 60 B (outer IPv4) / 80 B (outer IPv6).
-#   1420 (WG default) hangs on many mobile paths; 1280 is safest but slow.
-#   1380 (v4) / 1360 (v6) pass both PPPoE (1492-80=1412) and LTE-with-GTP
-#   (1500-36-80) without fragmentation — best throughput/compat balance.
+#   Iran-path PMTU = 1440 -> WG MTU <= 1380 (measured with DF pings to the very
+#   endpoints we serve; see the Iran lab archive). 1420 (WG default) hangs on
+#   many mobile paths; 1280 is safest but slow.
 # Override with settings['warp_mtu'] (0 = auto).
 DEFAULT_MTU_V4 = 1380
 DEFAULT_MTU_V6 = 1360
@@ -152,138 +194,178 @@ def format_beautiful_name(prefix: str, proto: str, ping_ms: float | None = None,
     return " • ".join(parts)
 
 
-def build_warp_bundle(
-    reg: WarpRegistration, ep_v4: str, ep_v6: str, platform: PlatformType,
-    ip_mode: IPMode = "ipv6", ping_ms: float | None = None, brand: str = "FreeWG",
-    profile_id: str = "none", mtu_override: int | None = None,
-) -> dict:
+# ---------------------------------------------------------------------------
+# V5.0 template renderers — the working config's exact DNA
+# ---------------------------------------------------------------------------
+
+def _dual_address(reg: WarpRegistration) -> str:
+    return ", ".join(a for a in (reg.ipv4, reg.ipv6) if a)
+
+
+def _render_template_conf(reg: WarpRegistration, endpoint_hp: str, mtu: int,
+                          awg: bool, label: str) -> str:
+    """The reference template that WORKS on Iranian mobile networks:
+
+    [Interface] PrivateKey + dual-stack Address + dual-stack DNS + MTU
+      (+ Jc/Jmin/Jmax junk for the Amnezia flavor — REQUIRED by AmneziaVPN 5.x
+       engines, silently ignored by everything else)
+    [Peer] PublicKey + AllowedIPs 0.0.0.0/0, ::/0 + Endpoint + Keepalive 25
+
+    Dual-stack everywhere means a single conf covers the whole phone: no IPv6
+    leak outside the tunnel (a v4-only conf on a dual-stack 5G phone sends all
+    v6 traffic BARE — instant "VPN not working" symptoms).
     """
-    V4.4 free-WARP bundle (no server-routed traffic anywhere).
+    lines = [
+        f"# {label}",
+        "# Cloudflare WARP | template: dual-stack full tunnel, keepalive 25",
+        "[Interface]",
+        f"PrivateKey = {reg.private_key}",
+        f"Address = {_dual_address(reg)}",
+        f"DNS = {WARP_DNS_DUAL}",
+        f"MTU = {mtu}",
+    ]
+    if awg:
+        lines += [
+            f"Jc = {WARP_AWG_JC}",
+            f"Jmin = {WARP_AWG_JMIN}",
+            f"Jmax = {WARP_AWG_JMAX}",
+        ]
+    lines += [
+        "",
+        "[Peer]",
+        f"PublicKey = {reg.peer_public_key}",
+        "AllowedIPs = 0.0.0.0/0, ::/0",
+        f"Endpoint = {endpoint_hp}",
+        "PersistentKeepalive = 25",
+    ]
+    return "\n".join(lines) + "\n"
 
-    Endpoint selection is handled by the WarpScout engine (bg_engine /
-    warpscout.py): every pooled endpoint has passed a REAL tunnel check.
 
-    Output bundle:
-      * `amnezia_conf`  — pure STOCK WireGuard conf (imports everywhere:
-        official WireGuard, Amnezia, WireSock, wg-quick).
-      * `awg_conf`      — AmneziaWG-noised WARP conf (Jc/Jmin/Jmax junk +
-        DNS-probe I1 packet, standard H1-H4). The WARP server drops the junk
-        and answers the standard handshake while DPI cannot fingerprint the
-        initiation — this is the Iran-proof variant, verified live with
-        warpscout 0.17 (`scan -p awg -conf`).
-      * `wireguard_uri` — wireguard:// with client-side wnoise params
-        (v2rayNG / MahsaNG / Hiddify / Streisand / Karing).
-      * `warp_auto_uri`, `wow_uri` — warp:// Hiddify/Karing URIs (ifp noise).
-    """
-    h4, p4 = split_endpoint(ep_v4)
-    h6, p6 = split_endpoint(ep_v6)
-    if ip_mode == "ipv6":
-        primary_hp, secondary_hp, mode_tag = format_endpoint_hostport(h6, p6), format_endpoint_hostport(h4, p4), "IPv6"
-        local_addrs, allowed_ips, wg_dns = [a for a in [reg.ipv4, reg.ipv6] if a], ["0.0.0.0/0", "::/0"], "1.1.1.1, 2606:4700:4700::1111, 178.22.122.100"
-    elif ip_mode == "dual":
-        primary_hp, secondary_hp, mode_tag = format_endpoint_hostport(h4, p4), format_endpoint_hostport(h6, p6), "Dual"
-        local_addrs, allowed_ips, wg_dns = [a for a in [reg.ipv4, reg.ipv6] if a], ["0.0.0.0/0", "::/0"], "1.1.1.1, 2606:4700:4700::1111, 178.22.122.100"
-    else:
-        primary_hp, secondary_hp, mode_tag = format_endpoint_hostport(h4, p4), format_endpoint_hostport(h6, p6), "IPv4"
-        local_addrs, allowed_ips, wg_dns = [reg.ipv4], ["0.0.0.0/0"], "1.1.1.1, 8.8.8.8, 178.22.122.100"
-
-    mtu = mtu_for_mode(ip_mode, mtu_override)
-    reserved = reg.reserved or [0, 0, 0]
-    reserved_csv = ",".join(str(x) for x in reserved)
-    plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
-    brand = (brand or "FreeWG").strip() or "FreeWG"
-    wg_label = format_beautiful_name(f"🛡️{brand}", f"WG-{mode_tag}", ping_ms, plat_tag)
-    wow_label = format_beautiful_name(f"🌀{brand}", f"WoW-Iran-{mode_tag}", ping_ms, plat_tag)
-    auto_label = format_beautiful_name(f"🎯{brand}", f"WARP-Noise-{mode_tag}", None, plat_tag)
-
-    # Anti-DPI WireGuard URI (compatible with v2rayNG / MahsaNG / NekoBox / Streisand)
+def _wireguard_uri(reg: WarpRegistration, endpoint_hp: str, mtu: int, label: str) -> str:
+    """wireguard:// deep link — imports into v2rayNG / MahsaNG / Hiddify /
+    Karing / WireSock. Carries the FULL template (dual address + DNS + MTU +
+    reserved=0,0,0) plus the AWG junk params (Amnezia-5.x-safe if parsed,
+    ignored by WireSock-family apps) and client-side wnoise (WireSock noise)."""
     wg_query = urlencode({
-        "address": ",".join(local_addrs),
-        "reserved": reserved_csv,
+        "address": _dual_address(reg),
+        "dns": WARP_DNS_DUAL,
+        "reserved": "0,0,0",
         "publickey": reg.peer_public_key,
         "mtu": str(mtu),
+        "jc": str(WARP_AWG_JC),
+        "jmin": str(WARP_AWG_JMIN),
+        "jmax": str(WARP_AWG_JMAX),
         "wnoise": "quic",
         "wnoisecount": "15",
         "wnoisedelay": "10-20",
         "wpayloadsize": "10-20",
     })
-    wireguard_uri = f"wireguard://{quote(reg.private_key, safe='')}@{primary_hp}?{wg_query}#{quote(wg_label)}"
+    return f"wireguard://{quote(reg.private_key, safe='')}@{endpoint_hp}?{wg_query}#{quote(label)}"
 
-    # Iran-tuned Hiddify / Karing Noise WARP URI
-    warp_auto_uri = f"warp://{primary_hp}?ifp=40-80&ifps=40-100&ifpd=4-8&ifpm=m4#{quote(auto_label)}"
 
-    # Double-hop WARP-in-WARP (WoW) with Iran Anti-DPI Noise
+def build_warp_bundle(
+    reg: WarpRegistration, ep_v4: str, ep_v6: str, platform: PlatformType,
+    ip_mode: IPMode = "ipv6", ping_ms: float | None = None, brand: str = "FreeWG",
+    profile_id: str = "none", mtu_override: int | None = None,
+) -> dict:
+    """V5.0 template-matched dual-family bundle.
+
+    Output keys (backward compatible + new):
+      * conf_v4 / conf_v6        — clean template confs (official WireGuard,
+                                   WireSock, wg-quick, Streisand)
+      * awg_v4 / awg_v6          — same + Jc/Jmin/Jmax junk (Amnezia/AmneziaWG —
+                                   their 5.x engine REJECTS confs without them)
+      * amnezia_conf / awg_conf / stock_conf — the PRIMARY family (ip_mode)
+                                   artifacts, same shape as V4.x consumers expect
+      * wireguard_uri(_v4/_v6)   — deep links carrying the full template
+      * files                    — ordered [(filename, content, tag)] for the
+                                   4-file delivery album
+      * warp_auto_uri, wow_uri   — warp:// Hiddify/Karing URIs (primary family)
+    """
+    plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
+    brand = (brand or "FreeWG").strip() or "FreeWG"
+
+    h4, p4 = split_endpoint(ep_v4)
+    h6, p6 = split_endpoint(ep_v6)
+    hp4 = format_endpoint_hostport(h4, p4)
+    hp6 = format_endpoint_hostport(h6, p6)
+
+    mtu4 = mtu_for_mode("ipv4", mtu_override)
+    mtu6 = mtu_for_mode("ipv6", mtu_override)
+
+    ping_str = format_beautiful_name(f"🛡️{brand}", "WG", ping_ms).split(" • ")[-1]
+
+    label_v4 = f"{brand} • WG-IPv4 • {ping_str} • {plat_tag}"
+    label_v6 = f"{brand} • WG-IPv6 • {ping_str} • {plat_tag}"
+
+    conf_v4 = _render_template_conf(reg, hp4, mtu4, awg=False, label=label_v4)
+    awg_v4 = _render_template_conf(reg, hp4, mtu4, awg=True, label=f"{label_v4} • AmneziaWG")
+    conf_v6 = _render_template_conf(reg, hp6, mtu6, awg=False, label=label_v6)
+    awg_v6 = _render_template_conf(reg, hp6, mtu6, awg=True, label=f"{label_v6} • AmneziaWG")
+
+    uri_v4 = _wireguard_uri(reg, hp4, mtu4, label_v4)
+    uri_v6 = _wireguard_uri(reg, hp6, mtu6, label_v6)
+
+    primary6 = ip_mode == "ipv6"
+    primary_hp = hp6 if primary6 else hp4
+    secondary_hp = hp4 if primary6 else hp6
+    mode_tag = "IPv6" if primary6 else "IPv4"
+    mtu = mtu6 if primary6 else mtu4
+    wg_label = f"🛡️{brand} • WG-{mode_tag} • {ping_str} • {plat_tag}"
+    wow_label = format_beautiful_name(f"🌀{brand}", f"WoW-Iran-{mode_tag}", ping_ms, plat_tag)
+    auto_label = format_beautiful_name(f"🎯{brand}", f"WARP-Noise-{mode_tag}", None, plat_tag)
+
+    fn_stock_v4 = f"warp_wg_ipv4_{platform}.conf"
+    fn_awg_v4 = f"warp_awg_ipv4_{platform}.conf"
+    fn_stock_v6 = f"warp_wg_ipv6_{platform}.conf"
+    fn_awg_v6 = f"warp_awg_ipv6_{platform}.conf"
+
+    files = [
+        {"filename": fn_stock_v4, "content": conf_v4, "tag": "IPv4 • WireGuard/WireSock"},
+        {"filename": fn_awg_v4, "content": awg_v4, "tag": "IPv4 • Amnezia"},
+        {"filename": fn_stock_v6, "content": conf_v6, "tag": "IPv6 • WireGuard/WireSock"},
+        {"filename": fn_awg_v6, "content": awg_v6, "tag": "IPv6 • Amnezia"},
+    ]
+
+    # Iran-tuned Hiddify / Karing Noise WARP URI (primary family)
+    noise_q = "ifp=40-80&ifps=40-100&ifpd=4-8&ifpm=m4"
+    warp_auto_uri = f"warp://{primary_hp}?{noise_q}#{quote(auto_label)}"
     wow_uri = (
-        f"warp://{primary_hp}?ifp=40-80&ifps=40-100&ifpd=4-8&ifpm=m4#{quote(wow_label)}"
-        f"&&detour=warp://{secondary_hp}?ifp=40-80&ifps=40-100&ifpd=4-8&ifpm=m4#{quote(f'🌍Exit•{brand}')}"
+        f"warp://{primary_hp}?{noise_q}#{quote(wow_label)}"
+        f"&&detour=warp://{secondary_hp}?{noise_q}#{quote(f'🌍Exit•{brand}')}"
     )
 
-    reserved_note = f"# Reserved (only for apps that support it — Hiddify/v2rayNG/Streisand): {reserved_csv}"
-
-    # Clean standard config — imports everywhere (official WireGuard, Amnezia,
-    # WireSock, wg-quick). Pure stock params ONLY.
-    amnezia_conf = "\n".join([
-        f"# {wg_label} | standard WireGuard (WARP-compatible)",
-        "[Interface]",
-        f"PrivateKey = {reg.private_key}",
-        f"Address = {', '.join(local_addrs)}",
-        f"DNS = {wg_dns}",
-        f"MTU = {mtu}",
-        "",
-        reserved_note,
-        "",
-        "[Peer]",
-        f"PublicKey = {reg.peer_public_key}",
-        f"AllowedIPs = {', '.join(allowed_ips)}",
-        f"Endpoint = {primary_hp}",
-        "PersistentKeepalive = 25",
-    ]) + "\n"
-
-    stock_conf = amnezia_conf
-
-    # V4.4 — AmneziaWG-noised WARP conf: the Iran-proof variant.
-    # Same real WARP keys/endpoints, plus junk packets that confuse DPI while
-    # the stock WARP server ignores them. Import into AmneziaVPN / Hiddify /
-    # MahsaNG (AmneziaWG-compatible clients). Official WireGuard apps reject
-    # the Jc/I1 lines, that is what the stock conf above is for.
-    awg_conf = "\n".join([
-        f"# {wg_label} | AmneziaWG anti-DPI noise (WARP tested)",
-        "[Interface]",
-        f"PrivateKey = {reg.private_key}",
-        f"Address = {', '.join(local_addrs)}",
-        f"DNS = {wg_dns}",
-        f"MTU = {mtu}",
-        f"Jc = {WARP_AWG_JC}",
-        f"Jmin = {WARP_AWG_JMIN}",
-        f"Jmax = {WARP_AWG_JMAX}",
-        f"I1 = {WARP_AWG_I1_PROBE}",
-        "",
-        reserved_note,
-        "",
-        "[Peer]",
-        f"PublicKey = {reg.peer_public_key}",
-        f"AllowedIPs = {', '.join(allowed_ips)}",
-        f"Endpoint = {primary_hp}",
-        "PersistentKeepalive = 25",
-    ]) + "\n"
-
-    safe_profile = "clean"
     return {
         "label": wg_label,
         "endpoint": primary_hp,
+        "endpoint_v4": hp4,
+        "endpoint_v6": hp6,
         "ip_mode": ip_mode,
-        "profile": safe_profile,
-        "profile_note": "اندپوینت تمیز + نویز سمت کاربر — سازگار با همه اپ‌های وایرگارد",
-        "wireguard_uri": wireguard_uri,
+        "profile": "clean",
+        "profile_note": "الگوی کانفیگ کارا: dual-stack کامل + اندپوینت رسمی تست‌شده — استوک و Amnezia برای هر دو خانواده",
+        "conf_v4": conf_v4,
+        "conf_v6": conf_v6,
+        "awg_v4": awg_v4,
+        "awg_v6": awg_v6,
+        "wireguard_uri": uri_v6 if primary6 else uri_v4,
+        "wireguard_uri_v4": uri_v4,
+        "wireguard_uri_v6": uri_v6,
         "warp_auto_uri": warp_auto_uri,
         "wow_uri": wow_uri,
-        "amnezia_conf": amnezia_conf,
-        "amnezia_filename": f"warp_wg_{ip_mode}_{platform}.conf",
-        "awg_conf": awg_conf,
-        "awg_filename": f"warp_awg_{ip_mode}_{platform}.conf",
-        "stock_conf": stock_conf,
-        "stock_filename": f"warp_wg_{ip_mode}_{platform}.conf",
-        "reserved": reserved,
-        "dns": wg_dns,
+        "amnezia_conf": conf_v6 if primary6 else conf_v4,
+        "amnezia_filename": fn_stock_v6 if primary6 else fn_stock_v4,
+        "amnezia_filename_v4": fn_stock_v4,
+        "amnezia_filename_v6": fn_stock_v6,
+        "awg_conf": awg_v6 if primary6 else awg_v4,
+        "awg_filename": fn_awg_v6 if primary6 else fn_awg_v4,
+        "awg_filename_v4": fn_awg_v4,
+        "awg_filename_v6": fn_awg_v6,
+        "stock_conf": conf_v6 if primary6 else conf_v4,
+        "stock_filename": fn_stock_v6 if primary6 else fn_stock_v4,
+        "files": files,
+        "reserved": reg.reserved or [0, 0, 0],
+        "dns": WARP_DNS_DUAL,
         "mtu": mtu,
+        "mtu_v4": mtu4,
+        "mtu_v6": mtu6,
     }

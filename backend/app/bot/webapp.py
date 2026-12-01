@@ -17,6 +17,7 @@ import httpx
 from aiohttp import web
 
 from app.bot import ig_service
+from app.bot.bg_engine import _rank_pooled as _rank_pooled_w
 from app.bot.ir_probe_agent import render_agent_script
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
 from app.bot.warp_builder import build_warp_bundle, register_real_warp_device
@@ -375,7 +376,7 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         return web.Response(text=MINI_APP_HTML, content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"})
 
     async def handle_health(request: web.Request) -> web.Response:
-        return web.json_response({"ok": True, "service": "autovless_miniapp", "v": "v4.4"})
+        return web.json_response({"ok": True, "service": "autovless_miniapp", "v": "v4.7"})
 
     async def handle_bootstrap(request: web.Request) -> web.Response:
         cfg = store.data["settings"]
@@ -584,40 +585,16 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
             return web.json_response({"ok": False, "error": "Unknown action"}, status=400)
         return web.json_response({"ok": True, "uid": uid, "action": action})
 
-    async def handle_admin_scan(request: web.Request) -> web.Response:
-        if not _admin_guard(request):
-            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
-        if bg_engine.is_scanning:
-            return web.json_response({"ok": False, "error": "already_running", "progress": bg_engine.progress_pct}, status=409)
-        body = await _safe_json(request)
-        mode = str(body.get("mode", "full")).lower()
-        if mode == "v6":
-            do_v4, do_v6, do_wg = False, True, False
-        elif mode == "v4":
-            do_v4, do_v6, do_wg = True, False, False
-        else:
-            do_v4, do_v6, do_wg = True, True, True
+    # ---------- V4.7 admin warp API (single-card management) ----------
+    def _ranked_rows_w(fam: int, limit: int = 12):
+        """Combined ranked rows (manual -> ir-verified -> scanned) with pool coordinates."""
+        rows = []
+        for kind, key in (("manual", f"manual_warp_v{fam}_pool"), ("scan", f"warp_v{fam}_pool")):
+            for idx, e in enumerate(store.data.get(key, [])):
+                rows.append((_rank_pooled_w(e), kind, idx, e))
+        rows.sort(key=lambda x: x[0])
+        return [(kind, idx, e) for _r, kind, idx, e in rows[:limit]]
 
-        async def _job() -> None:
-            try:
-                await bg_engine.run_warpscout_scan_cycle(trigger="miniapp_admin", do_v4=do_v4, do_v6=do_v6, do_wg=do_wg)
-            except Exception:
-                logger.exception("miniapp admin scan failed")
-
-        asyncio.create_task(_job())
-        return web.json_response({"ok": True, "started": True, "mode": mode})
-
-    async def handle_admin_scan_status(request: web.Request) -> web.Response:
-        if not _admin_guard(request):
-            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
-        ws = bg_engine.get_warpscout_status()
-        v4 = store.data.get("warp_v4_pool", [])[:8]
-        v6 = store.data.get("warp_v6_pool", [])[:8]
-        ws["top_v4"] = v4
-        ws["top_v6"] = v6
-        return web.json_response({"ok": True, "warpscout": ws})
-
-    # ---------- V4.6 endpoint manager + Iran-verified pool (admin API) ----------
     def _pool_payload(fam: int, kind: str) -> list[dict]:
         key = f"manual_warp_v{fam}_pool" if kind == "manual" else f"warp_v{fam}_pool"
         out = []
@@ -635,12 +612,26 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         if not _admin_guard(request):
             return web.json_response({"ok": False, "error": "Admin only"}, status=403)
         ir = bg_engine.ir_stats()
+        gate = bg_engine.gate_status()
+        # V4.7: combined ranked view (the exact order configs are handed out in)
+        ranked = []
+        for fam in (4, 6):
+            for kind, idx, e in _ranked_rows_w(fam, 12):
+                ranked.append({
+                    "family": fam, "kind": kind, "i": idx,
+                    "endpoint": e.get("endpoint"),
+                    "ir_ok": bool(e.get("ir_ok")), "ir_rtt": e.get("ir_rtt"),
+                    "ping": e.get("tun_ping_ms") if e.get("source") == "warpscout" else e.get("latency_ms"),
+                    "manual": bool(e.get("pinned") or e.get("manual")),
+                    "enabled": e.get("enabled", True), "fails": int(e.get("ir_fails") or 0),
+                })
         return web.json_response({
             "ok": True,
             "v4": _pool_payload(4, "manual") + _pool_payload(4, "scan"),
             "v6": _pool_payload(6, "manual") + _pool_payload(6, "scan"),
+            "ranked": ranked,
             "ir": ir,
-            "has_token": bool(store.data["settings"].get("probe_token")),
+            "gate": gate,
         })
 
     async def handle_admin_endpoint_action(request: web.Request) -> web.Response:
@@ -659,6 +650,9 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
             return web.json_response({"ok": True, "cleared": sum(counts.values())})
         if action == "remove_dead":
             return web.json_response({"ok": True, "removed": bg_engine.remove_dead_endpoints()})
+        if action == "check_pings":
+            res = await bg_engine.test_all_pings()
+            return web.json_response({"ok": True, "summary": res, "gate": bg_engine.gate_status()})
         if action == "add":
             res = await bg_engine.add_manual_warp_endpoint(fam, str(body.get("endpoint") or ""))
             return web.json_response(res)
@@ -726,8 +720,31 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         if not _probe_token_ok(str(body.get("token") or "")):
             return web.json_response({"ok": False, "error": "bad token"}, status=403)
         results = body.get("results") or []
-        summary = bg_engine.apply_ir_results(results, src="probe")
+        src = str(body.get("src") or "probe").strip()
+        if src not in ("probe", "urgent", "tunnel", "gate"):
+            src = "probe"
+        # mark the Iranian worker as alive (it just reached us over HTTPS)
+        store.data["worker_last_seen"] = {"ts": time.time(), "agent": str(body.get("agent") or "ir-warp")}
+        summary = bg_engine.apply_ir_results(results, src=src)
         return web.json_response({"ok": True, **summary})
+
+    async def handle_probe_urgent(request: web.Request) -> web.Response:
+        """V4.9: PASSIVE leftover queue (always empty) — the bot is fully
+        standalone and never initiates any Iran-side verification. The Iranian
+        server was research-only (config architecture: MTU/noise), never a
+        runtime dependency."""
+        if not _probe_token_ok(request.query.get("token", "")):
+            return web.json_response({"ok": False, "error": "bad token"}, status=403)
+        store.data["worker_last_seen"] = {"ts": time.time(), "agent": "ir-warp"}
+        store.save()
+        urgent = list(store.data.get("ir_urgent") or [])
+        store.data["ir_urgent"] = []
+        dev = await bg_engine._ensure_probe_device()
+        return web.json_response({
+            "ok": True,
+            "urgent": urgent,
+            "device": {"private_key": dev["private_key"], "peer_public_key": dev["peer_public_key"], "reserved": dev["reserved"]},
+        })
 
     async def handle_support_ticket(request: web.Request) -> web.Response:
         u = _auth_user(request)
@@ -977,14 +994,13 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         app.router.add_get(f"{pref}/admin/overview", handle_admin_overview)
         app.router.add_get(f"{pref}/admin/users", handle_admin_users)
         app.router.add_post(f"{pref}/admin/user", handle_admin_user_action)
-        app.router.add_post(f"{pref}/admin/scan", handle_admin_scan)
-        app.router.add_get(f"{pref}/admin/scan/status", handle_admin_scan_status)
-        # V4.6 endpoint manager + Iran probe
+        # V4.7 endpoint manager + Iran gate
         app.router.add_get(f"{pref}/admin/endpoints", handle_admin_endpoints)
         app.router.add_post(f"{pref}/admin/endpoint", handle_admin_endpoint_action)
         app.router.add_get(f"{pref}/admin/probe/file", handle_admin_probe_file)
     # V4.6 Iran probe agent (external, token-guarded, no initData)
     app.router.add_get("/api/probe/queue", handle_probe_queue)
+    app.router.add_get("/api/probe/urgent", handle_probe_urgent)
     app.router.add_post("/api/probe/results", handle_probe_results)
     app.router.add_route("*", "/sub/{tail:.*}", handle_sub)
 
@@ -992,5 +1008,5 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
-    logger.info("Mini App server (V4.6) listening on :%s", port)
+    logger.info("Mini App server (V4.7) listening on :%s", port)
     return runner

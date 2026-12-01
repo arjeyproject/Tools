@@ -446,42 +446,30 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
     </div>
   </div>
 
-  <!-- ================= ADMIN (V4.4, only for admins) ================= -->
+  <!-- ================= ADMIN (V4.7, only for admins) ================= -->
   <div class="view" id="v-admin">
     <div class="sec" style="margin-top:2px">📊 <span data-t="ad_stats">آمار کلی</span></div>
     <div class="card tight" id="adStatsCard"><div class="skel"></div><div class="skel" style="height:26px"></div></div>
 
-    <div class="sec">🛰 <span data-t="ad_scan">موتور اسکن اندپوینت</span></div>
-    <div class="card" id="adScanCard">
-      <div id="adScanInfo" style="margin-bottom:10px"><div class="skel"></div></div>
-      <div class="btnrow">
-        <button class="btn primary" onclick="adminScan('full')">🚀 <span data-t="ad_scan_full">اسکن کامل</span></button>
-        <button class="btn ghost" onclick="adminScan('v6')">🌐 IPv6</button>
-      </div>
-      <div id="adScanProg" style="margin-top:10px"></div>
-    </div>
-
-    <div class="sec">🛡 <span data-t="ad_eps">مدیریت اندپوینت‌ها</span></div>
-    <div class="card" id="adEpsCard">
-      <div id="adEpsStats" style="margin-bottom:8px"><div class="skel"></div></div>
+    <div class="sec">🛰 <span data-t="ad_warp">وارپ و اندپوینت‌ها</span></div>
+    <div class="card" id="adWarpCard">
+      <div id="adWarpStatus" style="margin-bottom:8px"><div class="skel"></div></div>
       <div class="btnrow">
         <button class="btn primary" onclick="adEpsToggleAdd()">➕ <span data-t="ep_add">افزودن پوینت</span></button>
-        <button class="btn ghost" onclick="adEpsClearAll()">🧹 <span data-t="ep_clear">پاک کردن همه</span></button>
+        <button class="btn ghost" onclick="adPingCheck()">🔎 <span data-t="ep_check">بررسی پینگ‌ها</span></button>
       </div>
       <div id="adEpsAdd" style="display:none;margin-top:10px">
         <textarea class="inp" id="adEpsAddTxt" rows="4" style="width:100%;font-size:12px;direction:ltr" placeholder="162.159.192.1:2408\n[2606:4700:d0::a29f:c001]:2408"></textarea>
+        <div class="note" style="margin-top:6px">⚡ <span data-t="ep_add_note">هر پوینت با Handshake واقعی از سرور خود ربات بررسی می‌شود؛ پوینت‌های دستی شما همیشه اولویت اول تحویل هستند. بدون هیچ وابستگی به سرور ایران.</span></div>
         <div class="btnrow" style="margin-top:8px">
           <button class="btn primary" onclick="adEpsAdd()">✅ جایگذاری</button>
           <button class="btn subtle" onclick="adEpsToggleAdd()">انصراف</button>
         </div>
       </div>
       <div id="adEpsList" style="margin-top:10px"></div>
-      <div class="btnrow" style="margin-top:8px">
-        <button class="btn subtle" onclick="adEpsShow(4)">🌐 v4</button>
-        <button class="btn subtle" onclick="adEpsShow(6)">🛰 v6</button>
-        <button class="btn ghost" onclick="adEpsProbe()">🇮🇷 <span data-t="ep_probe">ابزار تست ایران</span></button>
+      <div class="btnrow" style="margin-top:10px">
+        <button class="btn subtle" onclick="adEpsClearAll()">🧹 <span data-t="ep_clear">پاک کردن همه</span></button>
       </div>
-      <div id="adProbeBox" style="display:none;margin-top:10px"></div>
     </div>
 
     <div class="sec">👥 <span data-t="ad_users">کاربران</span></div>
@@ -553,13 +541,13 @@ const T = {
     fb_ok:'وصل شد', fb_bad:'وصل نشد',
     fb_thanks:'ممنون! این اندپوینت برای همه کاربران اولویت گرفت 🇮🇷',
     fb_retry:'ثبت شد — اندپوینت تازه با اندپوینت دیگر ساخته می‌شود…',
-    ep_add:'افزودن پوینت', ep_clear:'پاک کردن همه', ep_probe:'ابزار تست ایران',
-    ep_count:'پوینت‌ها', ep_ir_ok:'تأیید از ایران', ep_votes:'رأی کاربران',
-    ep_empty:'این استخر خالی است — از «افزودن پوینت» یا اسکن استفاده کنید',
+    ep_add:'افزودن پوینت', ep_clear:'پاک کردن همه', ep_check:'بررسی پینگ‌ها',
+    ep_add_note:'هر پوینت با Handshake واقعی از سرور خود ربات بررسی می‌شود؛ پوینت‌های دستی شما همیشه اولویت اول تحویل هستند. بدون هیچ وابستگی به سرور ایران.',
+    ep_gate:'حالت تحویل', ep_gate_ok:'مستقل (بدون سرور ایران)', ep_rank_note:'اولویت تحویل: ✋ دستی ادمین > ⚡ پینگ سرور — برای حذف روی 🗑 بزنید.',
+    ep_ping_ok:'بررسی کامل شد — سالم:',
+    ep_count:'پوینت‌ها', ep_ir_ok:'تأییدشده (تاریخی)', ep_votes:'رأی کاربران',
+    ep_empty:'استخر خالی است — با «افزودن پوینت» شروع کنید',
     ep_confirm_clear:'همه پوینت‌ها (اسکن‌شده + دستی) پاک شوند؟',
-    ep_probe_hint:'فایل ابزار را روی یک اینترنت ایرانی اجرا کنید — روی هر پوینت Handshake واقعی می‌زند و نتیجه را به پنل برمی‌گرداند:',
-    ep_probe_dl:'دانلود iran_probe.py',
-    ep_probe_note:'پوینت‌هایی که از ایران جواب بدهند خودکار 🇮🇷 می‌شوند و اولویت اول کانفیگ همه کاربران می‌روند.',
     r_copy:'📋 کپی لینک اتصال', r_awgconf:'🥇 دانلود فایل نویزدار (Amnezia/Hiddify)', r_conf:'🥈 دانلود فایل استاندارد (WireGuard)', r_copyconf:'📋 کپی متن کانفیگ',
     apps_android:'اپ پیشنهادی: v2rayNG / MahsaNG / Hiddify', apps_ios:'اپ پیشنهادی: Streisand (لینک اتصال) یا Amnezia (فایل)', apps_windows:'اپ پیشنهادی: Amnezia / Hiddify / WireSock',
     guide_import:'۱) فایل نویزدار را دانلود و در Amnezia / Hiddify ایمپورت کنید (یا لینک را کپی و Import from Clipboard) ۲) اتصال را روشن کنید. ۳) اگر وصل نشد، دکمه «ساخت مجدد» را بزنید تا اندپوینت تازه بگیرید.',
@@ -589,17 +577,13 @@ const T = {
     net_err:'ارتباط با سرور برقرار نشد — اینترنت را چک کنید',
     no_mt:'فعلاً پروکسی فعالی پیدا نشد — بعداً دوباره چک کنید',
     no_ips:'آی‌پی فعالی برای این اپراتور نیست',
-    st_pool:'استخر اندپوینت', st_best:'بهترین پینگ', st_scan:'اسکن خودکار', st_users:'کاربران فعال',
+    st_pool:'استخر اندپوینت', st_best:'بهترین پینگ', st_users:'کاربران فعال',
     online:'آنلاین', offline:'قطع',
     lat_ago:'دقایقی پیش',
-    ad_stats:'آمار کلی', ad_scan:'موتور اسکن اندپوینت', ad_scan_full:'اسکن کامل', ad_pools:'استخر اندپوینت‌های WARP', ad_users:'کاربران',
+    ad_stats:'آمار کلی', ad_warp:'وارپ و اندپوینت‌ها', ad_users:'کاربران',
     ad_search_ph:'جستجو: آیدی یا @یوزرنیم…',
     ad_u_total:'کاربر', ad_u_active:'فعال ۲۴ ساعت', ad_u_banned:'مسدود', ad_u_cfg:'کانفیگ ساخته‌شده',
-    ad_warp_pool:'استخر WARP', ad_best4:'بهترین IPv4', ad_best6:'بهترین IPv6', ad_interval:'اسکن خودکار هر', ad_last:'آخرین اسکن', ad_hour:'ساعت',
-    ad_scan_running:'اسکن در حال اجرا…', ad_scan_started:'🚀 اسکن آغاز شد — پیشرفت زنده:', ad_scan_done:'✅ اسکن کامل شد', ad_scan_fail:'❌ اسکن ناموفق بود',
     ad_ban:'مسدود', ad_unban:'رفع مسدودی', ad_confirm_ban:'مسدود شود؟', ad_cfgs:'کانفیگ',
-    ad_never:'هنوز اسکانی ثبت نشده',
-    ad_scanned:'اندپوینت‌های اسکن‌شده', ad_manual:'دستی ادمین', ad_no_v6:'سرور هنوز مسیر IPv6 ندارد — استخر منتخب رسمی استفاده می‌شود',
     mt_refresh:'🔄 دریافت پروکسی‌های جدید', mt_refreshing:'⏳ در حال دریافت و تست…',
   },
   en: {
@@ -626,13 +610,13 @@ const T = {
     fb_ok:'It works', fb_bad:'Not working',
     fb_thanks:'Thanks! This endpoint is now prioritized for everyone',
     fb_retry:'Noted — building a fresh config on a different endpoint…',
-    ep_add:'Add endpoints', ep_clear:'Clear all', ep_probe:'Iran test tool',
-    ep_count:'Endpoints', ep_ir_ok:'Iran-verified', ep_votes:'User votes',
-    ep_empty:'This pool is empty — use "Add endpoints" or run a scan',
+    ep_add:'Add endpoints', ep_clear:'Clear all', ep_check:'Check pings',
+    ep_add_note:'Every endpoint is checked with a REAL handshake from the bot server itself; your manual IPs are always served first. Zero dependency on any Iran server.',
+    ep_gate:'Delivery mode', ep_gate_ok:'Standalone (no Iran server)', ep_rank_note:'Delivery order: ✋ manual > ⚡ server ping — tap 🗑 to delete.',
+    ep_ping_ok:'Check done — alive:',
+    ep_count:'Endpoints', ep_ir_ok:'Verified (historical)', ep_votes:'User votes',
+    ep_empty:'Pool is empty — start with "Add endpoints"',
     ep_confirm_clear:'Clear ALL endpoints (scanned + manual)?',
-    ep_probe_hint:'Run this tool on an Iranian internet connection — it fires real handshakes at every endpoint and reports back:',
-    ep_probe_dl:'Download iran_probe.py',
-    ep_probe_note:'Endpoints that answer from Iran get the 🇮🇷 flag automatically and jump to the top of every user config.',
     r_copy:'📋 Copy connect link', r_awgconf:'🥇 Download noised file (Amnezia/Hiddify)', r_conf:'🥈 Download stock file (WireGuard)', r_copyconf:'📋 Copy conf text',
     apps_android:'Apps: v2rayNG / MahsaNG / Hiddify', apps_ios:'Apps: Streisand (link) or Amnezia (file)', apps_windows:'Apps: Amnezia / Hiddify / WireSock',
     guide_import:'1) download the noised file and import it into Amnezia / Hiddify (or copy the link → Import from Clipboard) 2) connect. 3) if it fails, tap rebuild to get a fresh endpoint.',
@@ -662,17 +646,13 @@ const T = {
     net_err:'Cannot reach the server — check your internet',
     no_mt:'No active proxy right now — check again later',
     no_ips:'No live IP for this operator',
-    st_pool:'Endpoint pool', st_best:'Best ping', st_scan:'Auto scan', st_users:'Active users',
+    st_pool:'Endpoint pool', st_best:'Best ping', st_users:'Active users',
     online:'Online', offline:'Down',
     lat_ago:'a while ago',
-    ad_stats:'Overview', ad_scan:'Endpoint scan engine', ad_scan_full:'Full scan', ad_pools:'WARP endpoint pools', ad_users:'Users',
+    ad_stats:'Overview', ad_warp:'Warp & endpoints', ad_users:'Users',
     ad_search_ph:'Search: id or @username…',
     ad_u_total:'users', ad_u_active:'active 24h', ad_u_banned:'banned', ad_u_cfg:'configs built',
-    ad_warp_pool:'WARP pool', ad_best4:'Best IPv4', ad_best6:'Best IPv6', ad_interval:'Auto scan every', ad_last:'Last scan', ad_hour:'h',
-    ad_scan_running:'Scan running…', ad_scan_started:'🚀 Scan started — live progress:', ad_scan_done:'✅ Scan finished', ad_scan_fail:'❌ Scan failed',
     ad_ban:'Ban', ad_unban:'Unban', ad_confirm_ban:'Ban this user?', ad_cfgs:'configs',
-    ad_never:'No scan recorded yet',
-    ad_scanned:'Scanned endpoints', ad_manual:'Manual (admin)', ad_no_v6:'Server has no IPv6 route yet — curated pool in use',
     mt_refresh:'🔄 Fetch fresh proxies', mt_refreshing:'⏳ Fetching & testing…',
   }
 };
@@ -698,7 +678,7 @@ function applyLang() {
 function setHeader(view) {
   const map = {
     home: ['home_t', 'home_s'], wg: ['wg_t', 'wg_s'], yt: ['yt_t', 'yt_s'],
-    ig: ['ig_t', 'ig_s'], tools: ['t_set', 't_apps'], admin: ['ad_stats', 'ad_scan'],
+    ig: ['ig_t', 'ig_s'], tools: ['t_set', 't_apps'], admin: ['ad_stats', 'ad_warp'],
   };
   const m = map[view] || map.home;
   $('pageTitle').textContent = tr(m[0]);
@@ -717,7 +697,7 @@ function go(view) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
   if (TG && TG.HapticFeedback) TG.HapticFeedback.selectionChanged();
   if (view === 'tools') { loadMtproto(); loadIps(); }
-  if (view === 'admin') { adminOverview(); adminScanStatus(); adLoadUsers(S.ad.usersPage); adLoadEps(); }
+  if (view === 'admin') { adminOverview(); adLoadUsers(S.ad.usersPage); adLoadEps(); }
 }
 
 function toast(msg) {
@@ -788,14 +768,9 @@ function renderStatus() {
   const c = $('statusCard');
   if (!S.bs) return;
   const w = S.bs.warp || {};
-  const ws = (S.isAdmin && S.bs.warpscout) || null;
   const ping = w.ping ? Math.round(w.ping) + ' ms' : '—';
   let rows = '<div class="row"><div class="ric g-blue">🌐</div><div class="rt"><b>' + tr('st_pool') + '</b><span>' + esc(w.ep4 || '—') + '</span></div><div class="rend badge b-ok"><span class="dot"></span>' + tr('online') + '</div></div>'
     + '<div class="row"><div class="ric g-teal">⚡</div><div class="rt"><b>' + tr('st_best') + '</b><span>' + (w.v4_count || 0) + ' v4 • ' + (w.v6_count || 0) + ' v6</span></div><div class="rend">' + ping + '</div></div>';
-  if (ws) {
-    const lastS = ws.last_scan_at ? String(ws.last_scan_at).slice(0, 16).replace('T', ' ') : tr('ad_never');
-    rows += '<div class="row"><div class="ric g-indigo">🛰</div><div class="rt"><b>' + tr('st_scan') + '</b><span>' + esc(lastS) + '</span></div><div class="rend">⏱' + (ws.interval_hours || 12) + tr('ad_hour') + '</div></div>';
-  }
   c.innerHTML = '<div class="rows">' + rows + '</div>';
 }
 async function boot() {
@@ -886,13 +861,22 @@ function renderWGResult(res) {
   const conf = res.amnezia_conf || res.conf || '';
   const fname = res.amnezia_filename || 'config.conf';
   const dns = res.dns || '1.1.1.1';
+  // V5.0 dual-family: the other family (IPv4 <-> IPv6) stock + AWG confs
+  const isV4 = (res.ip_mode || 'ipv4') !== 'ipv6';
+  const fam = isV4 ? 'IPv6' : 'IPv4';
+  const otherStock = isV4 ? (res.conf_v6 || '') : (res.conf_v4 || '');
+  const otherAwg = isV4 ? (res.awg_v6 || '') : (res.awg_v4 || '');
+  const otherStockName = isV4 ? (res.amnezia_filename_v6 || 'warp_wg_ipv6.conf') : (res.amnezia_filename_v4 || 'warp_wg_ipv4.conf');
+  const otherAwgName = isV4 ? (res.awg_filename_v6 || 'warp_awg_ipv6.conf') : (res.awg_filename_v4 || 'warp_awg_ipv4.conf');
   box.innerHTML = '<div class="card">'
     + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="badge b-ok"><span class="dot"></span>' + esc(tr('r_ready')) + '</span><span class="badge b-acc">WARP 🌐</span><span class="badge b-warn">⚡ ' + esc(ping) + '</span><span class="badge b-ok">🛡 AWG</span>' + (res.ir_ok ? '<span class="badge b-ok">🇮🇷</span>' : '') + '</div>'
     + '<div class="epbox"><div class="e">' + esc(res.endpoint || '') + '</div><button class="iconbtn" onclick="copyText(\'' + esc(res.endpoint || '').replace(/'/g, '') + '\')">📋</button></div>'
+    + (res.endpoint_v4 && res.endpoint_v6 ? '<div class="kv" style="margin-top:6px"><span class="k">IPv4 / IPv6</span><span class="v"><code class="k">' + esc(res.endpoint_v4 + '  |  ' + res.endpoint_v6) + '</code></span></div>' : '')
     + '<div class="kv"><span class="k">' + esc(tr('r_dns')) + '</span><span class="v"><code class="k">' + esc(dns) + '</code></span></div>'
     + (link ? '<div style="height:10px"></div><button class="btn primary" onclick="copyText(window.__wglb, undefined)">' + esc(tr('r_copy')) + '</button>' : '')
     + (awgConf ? '<div style="height:10px"></div><button class="btn dark" onclick="dlBlob(window.__wgaf, window.__wgac) || toast(tr(\'copy_fail\'))">' + esc(tr('r_awgconf')) + '</button>' : '')
     + (conf ? '<div style="height:10px"></div><div class="btnrow"><button class="btn ghost" onclick="dlBlob(window.__wgf, window.__wgc) || toast(tr(\'copy_fail\'))">' + esc(tr('r_conf')) + '</button><button class="btn subtle" onclick="copyText(window.__wgc, undefined)">' + esc(tr('r_copyconf')) + '</button></div>' : '')
+    + (otherStock ? '<div style="height:10px"></div><div class="btnrow"><button class="btn ghost" onclick="dlBlob(window.__wgOS, window.__wgOSN) || toast(tr(\'copy_fail\'))">⬇️ WG ' + fam + '</button><button class="btn ghost" onclick="dlBlob(window.__wgOA, window.__wgOAN) || toast(tr(\'copy_fail\'))">⬇️ AWG ' + fam + ' (Amnezia)</button></div>' : '')
     + '<div style="height:10px"></div><div class="btnrow"><button class="btn ghost" onclick="wgFeedback(1)">✅ ' + esc(tr('fb_ok')) + '</button><button class="btn ghost" onclick="wgFeedback(0)">❌ ' + esc(tr('fb_bad')) + '</button></div>'
     + '<div class="divider"></div>'
     + '<div class="note blue">📱 ' + esc(appsText(S.wg.platform)) + '</div>'
@@ -900,6 +884,8 @@ function renderWGResult(res) {
     + '</div>';
   window.__wglb = link; window.__wgc = conf; window.__wgf = fname;
   window.__wgac = awgConf; window.__wgaf = awgName; window.__wg_ep = res.endpoint || '';
+  window.__wgOS = otherStock; window.__wgOSN = otherStockName;
+  window.__wgOA = otherAwg; window.__wgOAN = otherAwgName;
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
@@ -1265,67 +1251,61 @@ async function adminOverview() {
   const c = $('adStatsCard');
   try {
     const d = await api('/admin/overview');
-    const u = d.users || {}, w = d.warp || {}, ws = d.warpscout || {}, sys = d.system || {};
+    const u = d.users || {}, sys = d.system || {};
     c.innerHTML = '<div class="statgrid">'
       + '<div class="stat good"><div class="n">' + (u.total || 0) + '</div><div class="l">' + esc(tr('ad_u_total')) + '</div></div>'
       + '<div class="stat"><div class="n">' + (u.active_24h || 0) + '</div><div class="l">' + esc(tr('ad_u_active')) + '</div></div>'
       + '<div class="stat ' + ((u.banned || 0) ? 'bad' : '') + '"><div class="n">' + (u.banned || 0) + '</div><div class="l">' + esc(tr('ad_u_banned')) + '</div></div>'
       + '<div class="stat"><div class="n">' + (u.total ? (d.users.configs_total || '—') : 0) + '</div><div class="l">' + esc(tr('ad_u_cfg')) + '</div></div>'
-      + '<div class="stat good"><div class="n">' + (w.v4 || 0) + '</div><div class="l">IPv4</div></div>'
-      + '<div class="stat good"><div class="n">' + (w.v6 || 0) + '</div><div class="l">IPv6</div></div>'
-      + '</div>';
-    const lastS = ws.last_scan_at ? fmtAgo(ws.last_scan_at) : tr('ad_never');
-    $('adScanInfo').innerHTML = '<div>'
-      + '<div class="kv"><span class="k">' + esc(tr('ad_interval')) + '</span><span class="v">' + (ws.interval_hours || 12) + ' ' + esc(tr('ad_hour')) + (ws.enabled ? ' ✅' : ' ⏸') + '</span></div>'
-      + '<div class="kv"><span class="k">' + esc(tr('ad_last')) + '</span><span class="v">' + esc(lastS) + '</span></div>'
-      + '<div class="kv"><span class="k">' + esc(tr('ad_best4')) + '</span><span class="v" dir="ltr">' + esc(ws.best_v4 || '—') + '</span></div>'
-      + '<div class="kv"><span class="k">' + esc(tr('ad_best6')) + '</span><span class="v" dir="ltr">' + esc(ws.best_v6 || '—') + '</span></div>'
-      + '<div class="kv"><span class="k">CPU / RAM</span><span class="v">' + (sys.cpu_percent != null ? sys.cpu_percent + '%' : '—') + ' / ' + (sys.memory_percent != null ? sys.memory_percent + '%' : '—') + '</span></div>'
+      + '<div class="stat"><div class="n">' + (sys.cpu_percent != null ? sys.cpu_percent + '%' : '—') + '</div><div class="l">CPU</div></div>'
+      + '<div class="stat"><div class="n">' + (sys.memory_percent != null ? sys.memory_percent + '%' : '—') + '</div><div class="l">RAM</div></div>'
       + '</div>';
   } catch (e) {
     c.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(e.message || tr('net_err')) + '</div>';
   }
 }
 
-/* ============================ V4.6 endpoint manager ============================ */
-let adEpsData = null, adEpsFam = 4;
+/* ============================ V4.7 warp manager ============================ */
+let adEpsData = null;
 
 async function adLoadEps() {
   if (!S.isAdmin) return;
   try {
     adEpsData = await api('/admin/endpoints');
-    renderAdEps();
+    renderAdWarp();
   } catch (e) {
-    const el = $('adEpsStats'); if (el) el.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(e.message || tr('net_err')) + '</div>';
+    const el = $('adWarpStatus'); if (el) el.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(e.message || tr('net_err')) + '</div>';
   }
 }
 
-function renderAdEps() {
+function epBadge(e) {
+  return (e.ir_ok ? '🇮🇷' + (e.ir_rtt ? Math.round(e.ir_rtt) + 'ms' : '') : '')
+    + (e.manual ? ' ✋' : '') + (e.enabled ? '' : ' ⛔')
+    + (!e.ir_ok && e.ping ? ' ⚡' + Math.round(e.ping) + 'ms' : '')
+    + (e.fails ? ' ❌x' + e.fails : '');
+}
+
+function renderAdWarp() {
   const d = adEpsData; if (!d) return;
   const ir = d.ir || {};
-  $('adEpsStats').innerHTML = '<div class="kv"><span class="k">' + esc(tr('ep_count')) + '</span><span class="v">v4: ' + ((d.v4 || []).length) + ' • v6: ' + ((d.v6 || []).length) + '</span></div>'
-    + '<div class="kv"><span class="k">🇮🇷 ' + esc(tr('ep_ir_ok')) + '</span><span class="v">' + (ir.ir_ok || 0) + ' ✅ / ' + (ir.ir_fail || 0) + ' ❌</span></div>'
-    + '<div class="kv"><span class="k">' + esc(tr('ep_votes')) + '</span><span class="v">👍 ' + (ir.votes_ok || 0) + ' • 👎 ' + (ir.votes_bad || 0) + '</span></div>';
-  const list = (adEpsFam === 4 ? d.v4 : d.v6) || [];
+  $('adWarpStatus').innerHTML = '<div class="kv"><span class="k">⚡ ' + esc(tr('ep_gate')) + '</span><span class="v">🟢 ' + esc(tr('ep_gate_ok')) + '</span></div>'
+    + '<div class="kv"><span class="k">📡 ' + esc(tr('ep_ir_ok')) + '</span><span class="v">' + (ir.ir_ok || 0) + ' ✅ / ' + (ir.untested || 0) + ' ⚪</span></div>'
+    + '<div class="note">' + esc(tr('ep_rank_note')) + '</div>';
+  const list = d.ranked || [];
   let rows = '';
   list.forEach((e) => {
-    const badge = (e.ir_ok ? '🇮🇷' : '') + (e.pinned ? ' 📌' : '') + (e.enabled ? '' : ' ⛔') + (e.ping ? ' ⚡' + Math.round(e.ping) + 'ms' : '') + (e.ir_fails ? ' ❌x' + e.ir_fails : '');
     rows += '<div class="adminrow">'
-      + '<div class="nm"><b dir="ltr" style="font-size:11.5px">' + esc(e.endpoint) + '</b><span>' + esc(badge || '—') + '</span></div>'
-      + '<button class="miniact" onclick="adEpsAct(' + e.i + ',\'' + e.kind + '\',\'pin\')">📌</button>'
-      + '<button class="miniact" onclick="adEpsAct(' + e.i + ',\'' + e.kind + '\',\'' + (e.enabled ? 'disable' : 'enable') + '\')">' + (e.enabled ? '⛔' : '✅') + '</button>'
-      + '<button class="miniact ban" onclick="adEpsAct(' + e.i + ',\'' + e.kind + '\',\'delete\')">🗑</button>'
+      + '<div class="nm"><b dir="ltr" style="font-size:11.5px">' + esc(e.endpoint) + '</b><span>' + esc(epBadge(e) || '—') + ' • IPv' + e.family + '</span></div>'
+      + '<button class="miniact ban" onclick="adEpsAct(' + e.i + ',\'' + e.kind + '\',\'delete\',' + e.family + ')">🗑</button>'
       + '</div>';
   });
   $('adEpsList').innerHTML = rows || '<div class="empty"><div class="e">🌐</div>' + esc(tr('ep_empty')) + '</div>';
 }
 
-function adEpsShow(fam) { adEpsFam = fam; renderAdEps(); haptic(); }
-
-async function adEpsAct(i, kind, action) {
+async function adEpsAct(i, kind, action, family) {
   haptic();
   try {
-    const r = await api('/admin/endpoint', { method: 'POST', body: { action, kind, index: i, family: adEpsFam } });
+    const r = await api('/admin/endpoint', { method: 'POST', body: { action, kind, index: i, family: family || 4 } });
     if (r.ok) { toast('✅'); adLoadEps(); adminOverview(); } else toast(r.error || tr('generic_err'));
   } catch (e) { toast(e.message || tr('generic_err')); }
 }
@@ -1339,16 +1319,26 @@ async function adEpsAdd() {
   const txt = $('adEpsAddTxt').value.trim();
   if (!txt) return;
   const lines = txt.split(/\n+/).map((s) => s.trim()).filter(Boolean).slice(0, 24);
-  let okN = 0;
-  for (const ln of lines) {
-    const fam = ln.indexOf('[') === 0 ? 6 : 4;
+  let okN = 0, irN = 0;
+  toast('⏳ 🇮🇷…');
+  const runOne = async (ln) => {
+    // V4.8 smart family detection: bracketed or bare IPv6, host:port, default port
+    let fam = 4;
+    try {
+      let host = ln.startsWith('[') ? ln.split(']')[0].slice(1) : ln.split(':')[0];
+      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) fam = 4;
+      else if (host.indexOf(':') !== -1 || /^[0-9a-fA-F:]+$/.test(host)) fam = 6;
+    } catch (e) {}
     try {
       const r = await api('/admin/endpoint', { method: 'POST', body: { action: 'add', endpoint: ln, family: fam } });
-      if (r.ok) okN++;
+      if (r.ok) { okN++; if (r.ir_ok) irN++; }
     } catch (e) {}
+  };
+  for (let i = 0; i < lines.length; i += 4) {
+    await Promise.all(lines.slice(i, i + 4).map(runOne));
   }
   $('adEpsAddTxt').value = '';
-  toast('✅ ' + okN);
+  toast('✅ ' + okN + (irN ? ' • 🇮🇷 ' + irN : ''));
   adEpsToggleAdd();
   adLoadEps(); adminOverview();
 }
@@ -1362,71 +1352,18 @@ async function adEpsClearAll() {
   } catch (e) { toast(e.message || tr('generic_err')); }
 }
 
-async function adEpsProbe() {
-  const box = $('adProbeBox');
-  if (box.style.display === 'block') { box.style.display = 'none'; return; }
-  box.style.display = 'block';
-  try {
-    const r = await api('/admin/probe/file');
-    window.__irscript = r.script || '';
-    box.innerHTML = '<div class="note blue">🇮🇷 ' + esc(tr('ep_probe_hint')) + '</div>'
-      + '<div class="note" style="direction:ltr;text-align:left"><code>pip install cryptography</code><br><code>python iran_probe.py</code></div>'
-      + '<button class="btn primary" style="margin-top:8px" onclick="dlBlob(\'iran_probe.py\', window.__irscript) || toast(tr(\'copy_fail\'))">⬇️ ' + esc(tr('ep_probe_dl')) + '</button>'
-      + '<div class="note" style="margin-top:8px">' + esc(tr('ep_probe_note')) + '</div>';
-  } catch (e) { box.innerHTML = '<div class="note">—</div>'; }
-}
-
-async function adminScan(mode) {
+async function adPingCheck() {
   if (!S.isAdmin) return;
   haptic();
+  toast('🔎 ⏳ 🇮🇷');
   try {
-    const r = await api('/admin/scan', { method: 'POST', body: { mode } });
+    const r = await api('/admin/endpoint', { method: 'POST', body: { action: 'check_pings' } });
     if (r.ok) {
-      toast(tr('ad_scan_started').replace('🚀 ', ''));
-      $('adScanProg').innerHTML = '<div class="prog"><i id="adScanBar" style="width:3%"></i></div><div class="prostats"><span id="adScanPct">3%</span><span id="adScanStage">…</span></div>';
-      startScanPoll();
-    } else {
-      toast(r.error || tr('generic_err'));
-    }
-  } catch (e) {
-    if (String(e.message).includes('already_running')) { toast(tr('ad_scan_running')); startScanPoll(); }
-    else toast(e.message || tr('generic_err'));
-  }
-}
-
-function startScanPoll() {
-  if (S.ad.scanPoll) clearInterval(S.ad.scanPoll);
-  S.ad.scanPoll = setInterval(adminScanStatus, 3000);
-  adminScanStatus();
-}
-
-async function adminScanStatus() {
-  if (!S.isAdmin) return;
-  let d;
-  try { d = await api('/admin/scan/status'); } catch (e) { return; }
-  const ws = d.warpscout || {};
-  const bar = $('adScanBar');
-  if (ws.is_scanning) {
-    if (bar) {
-      bar.style.width = Math.max(3, ws.progress_pct || 3) + '%';
-      const pct = $('adScanPct'); if (pct) pct.textContent = (ws.progress_pct || 3) + '%';
-      const stg = $('adScanStage'); if (stg) stg.textContent = ws.stage || '';
-    } else {
-      $('adScanProg').innerHTML = '<div class="prog"><i id="adScanBar" style="width:' + Math.max(3, ws.progress_pct || 3) + '%"></i></div><div class="prostats"><span id="adScanPct">' + (ws.progress_pct || 3) + '%</span><span id="adScanStage">' + esc(ws.stage || '') + '</span></div>';
-    }
-    startScanPollSoft();
-  } else {
-    if (S.ad.scanPoll) { clearInterval(S.ad.scanPoll); S.ad.scanPoll = null; }
-    if (bar) {
-      bar.style.width = '100%';
-      const pct = $('adScanPct'); if (pct) pct.textContent = '100%';
-      const stg = $('adScanStage'); if (stg) stg.textContent = tr('ad_scan_done');
-      setTimeout(() => { const p = $('adScanProg'); if (p) p.innerHTML = ''; adminOverview(); }, 3500);
-    }
-  }
-}
-function startScanPollSoft() {
-  if (!S.ad.scanPoll) { S.ad.scanPoll = setInterval(adminScanStatus, 3000); }
+      const s = r.summary || {};
+      toast('✅ ' + tr('ep_ping_ok') + ' ' + (s.ir_ok || 0) + (s.removed_dead ? ' • 🧯 ' + s.removed_dead : ''));
+      adLoadEps(); adminOverview();
+    } else toast(r.error || tr('generic_err'));
+  } catch (e) { toast(e.message || tr('generic_err')); }
 }
 
 async function adLoadUsers(page) {

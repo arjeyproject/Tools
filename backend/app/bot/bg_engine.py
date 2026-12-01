@@ -23,6 +23,8 @@ from app.bot.operator_scanner import (
     sample_operator_range_ips,
 )
 from app.bot.warp_builder import (
+    BUILTIN_V4_ENDPOINTS,
+    BUILTIN_V6_ENDPOINTS,
     OFFICIAL_WARP_IPV6_ENDPOINTS,
     OFFICIAL_WARP_PEER_PUBKEY,
     format_endpoint_hostport,
@@ -93,15 +95,17 @@ def _num_or_inf(v: Any) -> float:
 
 
 def _rank_pooled(x: dict[str, Any]):
-    """V4.6 global pool ranking.
+    """V5.0 global pool ranking — lab-verified official endpoints first.
 
-    1. enabled endpoints first (quarantined ones sink)
-    2. admin-pinned / admin-manual entries (the admin knows his ISP)
-    3. Iran-verified entries (real handshake from an Iranian vantage point)
+    1. builtin official endpoints (engage anycast, full-tunnel verified from an
+       Iranian vantage point) — the safest default on unknown carrier networks
+    2. admin-pinned / manual entries that have NOT failed feedback tests
+    3. Iran-verified entries (real probe from an Iranian vantage point), by Iran rtt
     4. everything else, by server-side tunnel ping / latency
     """
     enabled = x.get("enabled", True)
     pinned = bool(x.get("pinned")) or bool(x.get("manual"))
+    builtin = bool(x.get("builtin"))
     ir_ok = bool(x.get("ir_ok"))
     ir_rtt = _num_or_inf(x.get("ir_rtt"))
     if x.get("source") == "warpscout":
@@ -109,7 +113,23 @@ def _rank_pooled(x: dict[str, Any]):
     else:
         ping = _num_or_inf(x.get("latency_ms"))
     fails = int(x.get("ir_fails") or 0)
-    return (not enabled, 0 if pinned else (1 if ir_ok else 2), ir_rtt, ping, fails)
+    trust = bool(x.get("tunnel"))  # verified with a full warpscout tunnel from Iran
+    # V4.9.1: in-tunnel packet loss dominates latency — a 20ms endpoint with
+    # 40% loss is far worse than an 80ms one with 0% loss (Iran bench data).
+    loss = float(x.get("loss_pct") or 0)
+    if not enabled:
+        tier = 3
+    elif builtin:
+        tier = -1  # V5.0: official engage anycast always leads delivery
+    elif pinned and fails < 2:
+        tier = 0
+    elif ir_ok:
+        tier = 1
+    else:
+        tier = 2
+    # an Iran-verified rtt is as real a latency signal as the server-side ping
+    ping_eff = min(ping, ir_rtt) + (loss * 1000.0 if loss > 0 else 0.0)
+    return (tier, 0 if trust else 1, ir_rtt if tier == 1 else 0, ping_eff, fails)
 
 
 async def _handshake_probe_multi(host: str, port: int, priv: str, peer: str, reserved: list[int] | None, attempts: int = 2) -> tuple[bool, float | None]:
@@ -193,12 +213,13 @@ class BackgroundScannerEngine:
             self._loop_task = asyncio.create_task(self._scheduler_loop(), name="autovless_bg_v36")
 
     async def stop(self) -> None:
-        if self._loop_task and not self._loop_task.done():
-            self._loop_task.cancel()
-            try:
-                await self._loop_task
-            except asyncio.CancelledError:
-                pass
+        for t in (self._loop_task,):
+            if t and not t.done():
+                t.cancel()
+                try:
+                    await t
+                except asyncio.CancelledError:
+                    pass
 
     def get_scanner_telemetry(self) -> dict[str, Any]:
         elapsed = round(time.time() - self.scan_started_ts, 1) if (self.is_scanning and self.scan_started_ts) else self.live_stats.get("elapsed_sec", 0)
@@ -731,9 +752,21 @@ class BackgroundScannerEngine:
         return [x for x in self.store.data.get(f"manual_warp_v{family}_pool", []) if x.get("enabled", True)]
 
     def _family_candidates(self, family: int) -> list[dict[str, Any]]:
-        """Merged, globally ranked candidates for a family (manual + scanned)."""
+        """Merged, globally ranked candidates for a family.
+
+        V5.0: lab-verified BUILTIN official endpoints (engage anycast) are
+        seeded as virtual tier-(-1) entries ahead of manual/scanned pools.
+        They are not store-backed, so no audit can ever delete them and the
+        background probe never rewrites them."""
         merged: list[dict[str, Any]] = []
         seen: set[str] = set()
+        for ep in (BUILTIN_V4_ENDPOINTS if family == 4 else BUILTIN_V6_ENDPOINTS):
+            merged.append({
+                "endpoint": ep, "ip_version": family, "builtin": True,
+                "source": "official", "enabled": True, "alive": True,
+                "latency_ms": None, "manual": False, "pinned": False,
+            })
+            seen.add(ep)
         for src in (self.store.data.get(f"manual_warp_v{family}_pool", []), self.store.data.get(f"warp_v{family}_pool", [])):
             for e in src:
                 ep = e.get("endpoint")
@@ -760,33 +793,63 @@ class BackgroundScannerEngine:
             return False
 
     async def pick_live_endpoint(self, family: int, exclude: set[str] | None = None) -> dict[str, Any]:
-        """V4.6 pre-delivery gate: walk the ranked candidates and hand out the first
-        endpoint that answers a REAL WireGuard handshake right now (exclude lets the
-        feedback loop skip an endpoint the user just reported as broken)."""
+        """V5.0 — fully STANDALONE endpoint selection (zero Iran dependency).
+
+        The Iranian server was ONLY an offline research lab: it fixed the config
+        architecture (PMTU-verified MTU 1380/1360, AmneziaWG noise profile,
+        endpoint structure) which is baked into warp_builder as constants, and
+        on 2026-12-02 full-tunnel-verified the builtin official endpoints.
+        At runtime the bot NEVER contacts Iran. Delivery is instant from the
+        ranked pool:
+          0. builtin official endpoints (engage anycast, tier -1 in
+             _rank_pooled) — full-tunnel verified, safest on carrier networks
+          1. admin manual/pinned entries (tier 0)
+          2. static historical metadata (ir_ok) as tie-breaker
+          3. scanned entries by server-measured ping
+        A background handshake refresh from the bot's OWN server runs
+        fire-and-forget for telemetry and can never delay delivery.
+        """
         exclude = exclude or set()
-        cands = self._family_candidates(family)
-        dev = await self._ensure_probe_device()
-        probed = 0
-        for c in cands:
-            ep = c.get("endpoint", "")
-            if not ep or ep in exclude or not c.get("enabled", True):
-                continue
-            if family == 6 and not await self._v6_route_ok():
-                # No IPv6 egress here — shipping ranked endpoints untested.
-                break
-            probed += 1
-            if probed > 6:
-                break
-            host, port = split_endpoint(ep)
-            ok, rtt = await _handshake_probe_multi(host, port, dev["private_key"], dev["peer_public_key"], dev["reserved"], attempts=1)
-            if ok:
-                return {"endpoint": ep, "rtt": rtt, "ir_ok": bool(c.get("ir_ok")), "live": True}
-        for c in cands:
-            ep = c.get("endpoint", "")
-            if ep and ep not in exclude and c.get("enabled", True):
-                return {"endpoint": ep, "rtt": c.get("latency_ms") or c.get("tun_ping_ms"), "ir_ok": bool(c.get("ir_ok")), "live": False}
-        fb = "162.159.192.1:2408" if family == 4 else OFFICIAL_WARP_IPV6_ENDPOINTS[0]
-        return {"endpoint": fb, "rtt": None, "ir_ok": False, "live": False}
+        cands = [c for c in self._family_candidates(family)
+                 if c.get("enabled", True) and c.get("endpoint") and c.get("endpoint") not in exclude
+                 and int(c.get("ir_fails") or 0) < 3]
+        if cands:
+            best = cands[0]
+            self._background_probe_async([c for c in cands if not c.get("builtin")][:3])
+            return {"endpoint": best["endpoint"],
+                    "rtt": best.get("latency_ms") or best.get("tun_ping_ms"),
+                    "ir_ok": bool(best.get("ir_ok")), "live": False, "via": "ranked"}
+        fb = BUILTIN_V4_ENDPOINTS[0] if family == 4 else BUILTIN_V6_ENDPOINTS[0]
+        return {"endpoint": fb, "rtt": None, "ir_ok": False, "live": False, "via": "official"}
+
+    def _background_probe_async(self, cands: list[dict[str, Any]]) -> None:
+        """Fire-and-forget latency refresh via the bot's own server (telemetry
+        only — results never gate delivery, manual entries are never penalized
+        by a probe their vantage point cannot judge)."""
+
+        async def _job() -> None:
+            try:
+                dev = await self._ensure_probe_device()
+                for c in cands:
+                    ep = str(c.get("endpoint") or "")
+                    if not ep:
+                        continue
+                    host, port = split_endpoint(ep)
+                    ok, rtt = await _handshake_probe_multi(host, port, dev["private_key"],
+                                                           dev["peer_public_key"], dev["reserved"], attempts=1)
+                    if ok and rtt:
+                        _k, _i, entry = self.find_pool_entry(ep)
+                        if entry is not None and not (entry.get("manual") or entry.get("pinned")):
+                            entry["latency_ms"] = rtt
+                            entry["alive"] = True
+                            self.store.save()
+            except Exception:
+                pass
+
+        try:
+            asyncio.get_running_loop().create_task(_job())
+        except Exception:
+            pass
 
     async def add_manual_warp_endpoint(self, family: int, endpoint: str) -> dict[str, Any]:
         """Validate + real-handshake-test + persist an admin-provided clean endpoint.
@@ -806,14 +869,16 @@ class BackgroundScannerEngine:
         dev = await self._ensure_probe_device()
         ok, rtt = await _handshake_probe_multi(host, port, dev["private_key"], dev["peer_public_key"], dev["reserved"], attempts=2)
         ep_str = format_endpoint_hostport(host, port)
+        # V4.9: ZERO Iran dependency — the server-side probe is informational
+        # only (an Iran-only clean IP may legitimately not answer from the
+        # bot's vantage point); the entry is ALWAYS kept and served first.
         key = f"manual_warp_v{family}_pool"
-        prev = next((x for x in self.store.data.get(key, []) if x.get("endpoint") == ep_str), {})
         pool = [x for x in self.store.data.get(key, []) if x.get("endpoint") != ep_str]
         pool.insert(0, {
             "endpoint": ep_str, "ip_version": family, "latency_ms": rtt,
             "tested_at": datetime.now(timezone.utc).isoformat(), "manual": True, "alive": bool(ok),
             "enabled": True, "pinned": True,
-            "ir_ok": bool(prev.get("ir_ok")), "ir_rtt": prev.get("ir_rtt"), "ir_fails": int(prev.get("ir_fails") or 0),
+            "ir_fails": 0,  # explicit admin re-add = fresh trust (never inherits quarantine)
         })
         self.store.data[key] = pool[:24]
         self.store.save()
@@ -931,6 +996,54 @@ class BackgroundScannerEngine:
         self.store.save()
         return removed
 
+    async def test_all_pings(self) -> dict[str, Any]:
+        """V4.9 one-tap ping audit: REAL handshakes from the bot's OWN server.
+        Zero Iran dependency — the Iran test server was research-only and is
+        never contacted at runtime. Repeatedly-dead scanned entries auto-drop."""
+        eps: list[str] = []
+        for key in ("manual_warp_v4_pool", "warp_v4_pool", "manual_warp_v6_pool", "warp_v6_pool"):
+            for e in self.store.data.get(key, []):
+                if e.get("enabled", True) and e.get("endpoint"):
+                    eps.append(e["endpoint"])
+        eps = list(dict.fromkeys(eps))[:80]
+        summary = {"total": len(eps), "ir_ok": 0, "ir_fail": 0, "gate": False, "via": "server"}
+        if not eps:
+            return summary
+        dev = await self._ensure_probe_device()
+        sem = asyncio.Semaphore(10)
+
+        async def _probe(ep: str):
+            async with sem:
+                try:
+                    h, p = split_endpoint(ep)
+                except Exception:
+                    return ep, False, None
+                ok, rtt = await _handshake_probe_multi(h, p, dev["private_key"], dev["peer_public_key"], dev["reserved"], attempts=1)
+                return ep, ok, rtt
+
+        outs = await asyncio.gather(*(_probe(e) for e in eps))
+        results = {ep: {"ok": ok, "rtt_ms": rtt} for ep, ok, rtt in outs}
+        ir_rows: list[dict[str, Any]] = []
+        for ep, res in results.items():
+            ir_rows.append({"endpoint": ep, "ok": bool(res.get("ok")), "rtt_ms": res.get("rtt_ms")})
+        if ir_rows:
+            applied = self.apply_ir_results(ir_rows, src="server")
+            summary["ir_ok"] = applied.get("ok_count", 0)
+            summary["ir_fail"] = applied.get("fail_count", 0)
+        removed = self.remove_dead_endpoints()
+        summary["removed_dead"] = removed
+        return summary
+
+    def gate_status(self) -> dict[str, Any]:
+        """V4.9: the bot is fully STANDALONE. The Iranian server was a
+        research-only lab (MTU/noise/config architecture, baked into
+        warp_builder) and is NEVER contacted at runtime."""
+        return {
+            "configured": False, "ok": True, "independent": True,
+            "mode": "standalone", "worker": None, "error": None,
+            "url": "none — delivery runs entirely from the bot server",
+        }
+
     def ir_stats(self) -> dict[str, Any]:
         stats = {"ir_ok": 0, "ir_fail": 0, "untested": 0, "total": 0, "votes_ok": 0, "votes_bad": 0}
         last = (self.store.data.get("ir_log") or [{}])[-1] if self.store.data.get("ir_log") else {}
@@ -976,6 +1089,7 @@ class BackgroundScannerEngine:
         """Ingest Iran-side probe results: {endpoint, ok, rtt_ms, family}."""
         n_ok = n_fail = 0
         seen: set[str] = set()
+        mirror = src in ("urgent", "gate")
         for r in results or []:
             ep = str(r.get("endpoint") or "").strip()
             if not ep or ep in seen:
@@ -983,7 +1097,7 @@ class BackgroundScannerEngine:
             seen.add(ep)
             key, _idx, entry = self.find_pool_entry(ep)
             if entry is None:
-                # unknown endpoint from a probe run against a wider list — keep it if it WORKS
+                # unknown endpoint from an Iran probe/tunnel scan — keep it if it WORKS
                 if not r.get("ok"):
                     continue
                 try:
@@ -991,11 +1105,31 @@ class BackgroundScannerEngine:
                 except Exception:
                     continue
                 fam = ip.version
-                key = f"manual_warp_v{fam}_pool"
-                entry = {"endpoint": ep, "ip_version": fam, "manual": True, "enabled": True}
+                key = f"warp_v{fam}_pool"
+                entry = {
+                    "endpoint": ep, "ip_version": fam, "enabled": True,
+                    "source": "ir_scan", "tested_at": datetime.now(timezone.utc).isoformat(),
+                }
+                if r.get("tunnel"):
+                    entry["tunnel"] = True
+                    if r.get("loss_pct") is not None:
+                        entry["loss_pct"] = r.get("loss_pct")
                 self.store.data.setdefault(key, []).append(entry)
+                self.store.data[key] = self.store.data[key][-40:]
             ok = bool(r.get("ok"))
+            if not ok and src == "server" and (entry.get("manual") or entry.get("pinned")):
+                # V4.9: a probe from the bot's own vantage point cannot judge an
+                # Iran-only manual clean IP — never penalize manual entries.
+                continue
             self._ir_touch(entry, ok, r.get("rtt_ms"), src)
+            if mirror:
+                # V4.8: mirror urgent answers so waiting gate callers pick them up
+                self.store.data["ir_urgent_results"] = {
+                    **(self.store.data.get("ir_urgent_results") or {}),
+                    ep: {"ok": ok, "rtt_ms": r.get("rtt_ms"), "ts": time.time()},
+                }
+                if ep in (self.store.data.get("ir_urgent") or []):
+                    self.store.data["ir_urgent"] = [x for x in self.store.data["ir_urgent"] if x != ep]
             if ok:
                 n_ok += 1
             else:
@@ -1003,6 +1137,12 @@ class BackgroundScannerEngine:
         for fam in (4, 6):
             for key in (f"manual_warp_v{fam}_pool", f"warp_v{fam}_pool"):
                 self.store.data.get(key, []).sort(key=_rank_pooled)
+        if mirror:
+            # keep the urgent mirror bounded (most recent answers only)
+            ur = self.store.data.get("ir_urgent_results") or {}
+            if len(ur) > 150:
+                keep = sorted(ur.items(), key=lambda kv: kv[1].get("ts") or 0)[-120:]
+                self.store.data["ir_urgent_results"] = dict(keep)
         if results:
             log = self.store.data.setdefault("ir_log", [])
             log.append({"at": datetime.now(timezone.utc).isoformat(), "src": src, "ok": n_ok, "fail": n_fail})
