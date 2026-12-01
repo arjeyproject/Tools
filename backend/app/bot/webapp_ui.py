@@ -324,7 +324,7 @@ textarea.inp{min-height:96px;resize:vertical}
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
 try { if (tg) { tg.ready(); tg.expand(); } } catch(e) {}
 
-const API = '';
+const API = '/api/v4.1';
 const state = { lang:'fa', data:null, view:'home', wg:{plat:null,mode:null,bundle:null}, op:'mci', yt:null };
 
 const I18N = {

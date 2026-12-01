@@ -300,7 +300,8 @@ async def start_mini_app_server(store, bg_engine, cf_service, bot=None, port: in
     # ---------- routes ----------
     app.router.add_get("/", handle_index)
     app.router.add_get("/health", handle_health)
-    for pref in ("/api/v4.1", "/api/v3.6"):
+    # Bare aliases so the app also answers /bootstrap, /warp/generate ... directly.
+    for pref in ("/api/v4.1", "/api/v3.6", ""):
         app.router.add_get(f"{pref}/bootstrap", handle_bootstrap)
         app.router.add_post(f"{pref}/lock/verify", handle_lock_verify)
         app.router.add_post(f"{pref}/lang", handle_lang)
