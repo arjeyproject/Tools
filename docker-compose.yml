@@ -33,6 +33,8 @@ services:
 
   telegram_bot:
     restart: always
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # bot serves /health on 8080, not the API on 8000
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=4)"]
@@ -49,6 +51,10 @@ services:
     command: ["python", "-m", "app.bot.bot"]
     depends_on:
       backend_api: { condition: service_started }
+
+  yt_pot:
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    restart: unless-stopped
 
 volumes:
   pg_data:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import os
 import secrets
 import uuid
 from datetime import datetime, timezone
@@ -13,7 +14,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BufferedInputFile, CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, FSInputFile, Message
 
 from app.bot.bg_engine import BackgroundScannerEngine
 from app.bot.cf_manager import CloudflarePanelService, _new_neutral_name
@@ -30,10 +31,18 @@ from app.bot.ui import (
     main_menu_kb,
 )
 from app.bot.warp_builder import build_warp_bundle, register_real_warp_device
-from app.bot.wg_profiles import list_profiles
 from app.bot.webapp import start_mini_app_server
 from app.bot.worker_template import CURRENT_WORKER_VERSION
 from app.bot.ws_tester import check_http_port80_routes_worker, check_ip_routes_worker, test_worker_tunnel_e2e, test_worker_xhttp_e2e
+from app.bot.yt_service import (
+    MAX_MB as yt_MAX_MB,
+    choice_label as yt_choice_label,
+    download as yt_download,
+    extract_info as yt_extract_info,
+    parse_url as yt_parse_url,
+    pick_choices as yt_pick_choices,
+    safe_filename as yt_safe_filename,
+)
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.services.monitoring import collect_system_health
@@ -87,6 +96,7 @@ class Flow(StatesGroup):
     waiting_panel_proxyip = State()
     waiting_custom_domain = State()
     waiting_support_msg = State()
+    yt_link = State()
     adm_import_op_ips = State()
     adm_user_search = State()
     adm_dm_text = State()
@@ -908,213 +918,350 @@ async def cb_mtproto_proxies(cb: CallbackQuery, state: FSMContext) -> None:
     await _edit(cb, text, kb(rows))
 
 
+# ==================== 2.6 YOUTUBE DOWNLOADER (MP4 / MP3) ====================
+_YT_JOBS: dict[int, dict] = {}   # uid -> pending job {url, title, choices}
+_YT_BUSY: set[int] = set()
+
+
+@router.callback_query(F.data == "yt:open")
+async def cb_yt_open(cb: CallbackQuery, state: FSMContext) -> None:
+    """YouTube downloader entry — wait for a link."""
+    await state.clear()
+    await _safe_answer(cb)
+    lang = store.get_lang(cb.from_user.id)
+    if lang == "fa":
+        text = (
+            "🎬 <b>دانلودر یوتیوب</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "لینک ویدیوی یوتیوب را بفرستید تا با کیفیت‌های مختلف\n"
+            "<b>MP4 (ویدیو)</b> و <b>MP3 (فقط صوت)</b> آماده دانلود شود.\n\n"
+            "📎 مثال:\n<code>https://youtu.be/dQw4w9WgXcQ</code>\n\n"
+            "💡 حداکثر حجم قابل ارسال در تلگرام: ۴۵ مگابایت"
+        )
+    else:
+        text = (
+            "🎬 <b>YouTube Downloader</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "Send a YouTube link and pick a quality —\n"
+            "<b>MP4 (video)</b> or <b>MP3 (audio only)</b>.\n\n"
+            "📎 Example:\n<code>https://youtu.be/dQw4w9WgXcQ</code>\n\n"
+            "💡 Max deliverable size: 45 MB"
+        )
+    await _edit(cb, text, kb([[btn("❌ انصراف" if lang == "fa" else "❌ Cancel", callback_data="yt:cancel", style="danger")]]))
+    await state.set_state(Flow.yt_link)
+
+
+@router.callback_query(F.data == "yt:cancel")
+async def cb_yt_cancel(cb: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    _YT_JOBS.pop(cb.from_user.id, None)
+    await _safe_answer(cb)
+    uid = cb.from_user.id
+    lang = store.get_lang(uid)
+    await _edit(cb, _home_text(uid), main_menu_kb(_is_admin(uid), _has_panel(uid), lang, store.data["settings"].get("webapp_url", "")))
+
+
+@router.message(Flow.yt_link)
+async def handle_yt_link(message: Message, state: FSMContext) -> None:
+    u = message.from_user
+    if not u or not message.text:
+        return
+    uid = u.id
+    lang = store.get_lang(uid)
+    url = yt_parse_url(message.text)
+    if not url:
+        await message.answer(
+            "⚠️ <b>لینک معتبر نیست.</b> لطفاً فقط لینک یوتیوب بفرستید (ویدیو، Shorts یا Live).\n\n🎬 دوباره تلاش کنید:"
+            if lang == "fa" else
+            "⚠️ <b>Invalid link.</b> Send a YouTube video / Shorts / Live link only.\n\n🎬 Try again:",
+            parse_mode="HTML",
+        )
+        return  # stay in Flow.yt_link so the user can retry
+    wait = await message.answer(
+        "🔎 <b>در حال دریافت اطلاعات ویدیو...</b>" if lang == "fa" else "🔎 <b>Fetching video info...</b>",
+        parse_mode="HTML",
+    )
+    try:
+        info = await asyncio.to_thread(yt_extract_info, url)
+    except Exception as exc:
+        await wait.edit_text(
+            f"❌ <b>دریافت اطلاعات ناموفق بود.</b>\n<code>{html.escape(str(exc)[:180])}</code>\n\nدوباره لینک را بفرستید."
+            if lang == "fa" else
+            f"❌ <b>Failed to fetch video info.</b>\n<code>{html.escape(str(exc)[:180])}</code>",
+            parse_mode="HTML",
+        )
+        return
+    choices = yt_pick_choices(info)
+    if not choices:
+        await wait.edit_text(
+            "❌ <b>هیچ خروجی قابل ارسالی پیدا نشد</b> — ویدیو خیلی طولانی یا محدود است. ویدیوی کوتاه‌تری امتحان کنید."
+            if lang == "fa" else
+            "❌ <b>No deliverable quality found</b> — the video is too long or restricted. Try a shorter one.",
+            parse_mode="HTML",
+        )
+        return
+    await state.clear()
+    _YT_JOBS[uid] = {"url": url, "title": str(info.get("title") or "video")[:70], "choices": choices}
+    dur = int(info.get("duration") or 0)
+    dur_lbl = f"{dur // 60}:{dur % 60:02d}" if dur else "-"
+    rows = []
+    for fid, ch in choices.items():
+        emo = "🎬" if ch["kind"] == "mp4" else "🎵"
+        rows.append([btn(f"{emo} {yt_choice_label(ch)}", callback_data=f"yt:dl:{fid}", style="primary")])
+    rows.append([btn("❌ انصراف" if lang == "fa" else "❌ Cancel", callback_data="yt:cancel", style="danger")])
+    title = html.escape(_YT_JOBS[uid]["title"])
+    txt = (
+        f"✅ <b>{title}</b>\n⏱ مدت: {dur_lbl}\n\n👇 کیفیت مورد نظر را انتخاب کنید:"
+        if lang == "fa" else
+        f"✅ <b>{title}</b>\n⏱ Duration: {dur_lbl}\n\n👇 Pick a quality:"
+    )
+    try:
+        await wait.edit_text(txt, parse_mode="HTML", reply_markup=kb(rows), disable_web_page_preview=True)
+    except TelegramBadRequest:
+        try:
+            await wait.delete()
+        except Exception:
+            pass
+        await message.answer(txt, parse_mode="HTML", reply_markup=kb(rows))
+
+
+@router.callback_query(F.data.startswith("yt:dl:"))
+async def cb_yt_dl(cb: CallbackQuery) -> None:
+    uid = cb.from_user.id
+    lang = store.get_lang(uid)
+    job = _YT_JOBS.get(uid)
+    fid = cb.data.split(":")[2] if cb.data and cb.data.count(":") >= 2 else ""
+    if not job or fid not in job["choices"]:
+        await _safe_answer(cb, "⏳ این پیشنهاد منقضی شده — لینک را دوباره بفرستید." if lang == "fa" else "Expired — send the link again.", show_alert=True)
+        return
+    if uid in _YT_BUSY:
+        await _safe_answer(cb, "⏳ یک دانلود دیگر در جریان است — کمی صبر کنید." if lang == "fa" else "Another download is running — please wait.", show_alert=True)
+        return
+    choice = job["choices"][fid]
+    mb = choice["size_bytes"] / (1024 * 1024)
+    if mb > yt_MAX_MB:
+        await _safe_answer(cb, f"⚠️ حجم ~{mb:.0f}MB از حد مجاز بیشتر است — کیفیت پایین‌تر را انتخاب کنید." if lang == "fa" else f"⚠️ ~{mb:.0f}MB is too large — pick a lower quality.", show_alert=True)
+        return
+    await _safe_answer(cb, "⏳ دانلود شروع شد...")
+    if not cb.message:
+        return
+    _YT_BUSY.add(uid)
+    status = await cb.message.answer(
+        f"⏳ <b>در حال دانلود {yt_choice_label(choice)} ...</b>\n💡 بسته به حجم ممکن است تا یک دقیقه طول بکشد."
+        if lang == "fa" else
+        f"⏳ <b>Downloading {yt_choice_label(choice)} ...</b>\n💡 This can take up to a minute.",
+        parse_mode="HTML",
+    )
+    tmp_dir = f"/tmp/yt_{uid}"
+    path = ""
+    try:
+        path = await asyncio.to_thread(yt_download, job["url"], choice, tmp_dir)
+        title = job["title"]
+        if choice["kind"] == "mp4":
+            await cb.message.answer_video(
+                FSInputFile(path, filename=yt_safe_filename(title, "mp4")),
+                caption=f"🎬 <b>{html.escape(title)}</b>"[:250],
+                parse_mode="HTML",
+                supports_streaming=True,
+            )
+        else:
+            await cb.message.answer_audio(
+                FSInputFile(path, filename=yt_safe_filename(title, "mp3")),
+                title=title[:60],
+                performer="YouTube",
+            )
+        try:
+            await status.delete()
+        except Exception:
+            pass
+        _YT_JOBS.pop(uid, None)
+        await cb.message.answer(
+            "✅ <b>آماده شد!</b> برای دانلود بعدی دوباره لینک یوتیوب بفرستید."
+            if lang == "fa" else
+            "✅ <b>Done!</b> Send another YouTube link anytime.",
+            parse_mode="HTML",
+            reply_markup=back_home_kb("m:home", lang),
+        )
+    except Exception as exc:
+        logger.exception("YouTube download failed for %s", uid)
+        try:
+            await status.edit_text(
+                f"❌ <b>دانلود ناموفق بود:</b>\n<code>{html.escape(str(exc)[:200])}</code>\n\n💡 کیفیت پایین‌تر را امتحان کنید."
+                if lang == "fa" else
+                f"❌ <b>Download failed:</b>\n<code>{html.escape(str(exc)[:200])}</code>\n\n💡 Try a lower quality.",
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
+    finally:
+        _YT_BUSY.discard(uid)
+        if path:
+            try:
+                import os as _os
+                _os.remove(path)
+            except Exception:
+                pass
+
+
 # ==================== 3. WIREGUARD (WARP) — MAIN ENGINE (WarpScout architecture) ====================
 
 # Strong anti-censorship applied automatically — users never pick profiles.
 _WG_AUTO_PROFILE = "quic"  # WarpScout QUIC junk with random Iran SNI -> AmneziaWG I1/I2
+
+_WG_PLATFORMS = ("android", "ios", "windows")
+
+
+def _wg_plat_label(lang: str, platform: str) -> str:
+    fa = {"android": "🤖 اندروید", "ios": "🍏 آیفون / آیپد", "windows": "🪟 ویندوز"}
+    en = {"android": "🤖 Android", "ios": "🍏 iPhone / iPad", "windows": "🪟 Windows"}
+    return (fa if lang == "fa" else en).get(platform, platform)
+
+
+def _wg_plat_apps(lang: str, platform: str) -> str:
+    fa = {
+        "android": "🤖 <b>اپ‌های مناسب:</b> v2rayNG / MahsaNG",
+        "ios": "🍏 <b>اپ مناسب:</b> Streisand",
+        "windows": "🪟 <b>اپ‌های مناسب:</b> AmneziaWG / Hiddify",
+    }
+    en = {
+        "android": "🤖 <b>Apps:</b> v2rayNG / MahsaNG",
+        "ios": "🍏 <b>App:</b> Streisand",
+        "windows": "🪟 <b>Apps:</b> AmneziaWG / Hiddify",
+    }
+    return (fa if lang == "fa" else en).get(platform, fa["android"])
 
 
 def _wg_mode_title(lang: str, ip_mode: str) -> str:
     return {
         "ipv4": "🌐 IPv4",
         "ipv6": "🌐 IPv6",
-        "dual": "⚡ ترکیبی (IPv4 + IPv6)" if lang == "fa" else "⚡ Dual-Stack (IPv4+IPv6)",
+        "dual": "🌐 IPv4 + IPv6",
     }.get(ip_mode, ip_mode)
 
 
-async def _wg_send_bundle(out_msg: Message, lang: str, b: dict, ip_mode: str, retry_cb: str, extra_line: str = "") -> None:
-    """Deliver ONE clean config: single message + single AmneziaWG file + tiny guide. No QR, no clutter."""
+async def _wg_send_bundle(out_msg: Message, lang: str, b: dict, ip_mode: str, platform: str, retry_cb: str) -> None:
+    """Deliver ONE clean config: single message + single AmneziaWG file + tiny guide.
+    Buttons: [🔄 fresh clean IP] + [🏠 home]. No QR, no clutter."""
     mode_title = _wg_mode_title(lang, ip_mode)
     ping = b.get("ping_ms")
-    ping_lbl = f"🟢 {int(round(ping))}ms" if ping else "🟢 سالم"
+    ping_lbl = f"🟢 {int(round(ping))}ms" if ping else ("🟢 سالم" if lang == "fa" else "🟢 healthy")
     if lang == "fa":
         txt = (
             f"✅ <b>{tr(lang, 'wg_ready')}</b> — {mode_title}\n"
             f"🎯 اندپوینت سالم: <code>{html.escape(b['endpoint'])}</code> — {ping_lbl}\n"
-            f"🛡️ ضدسانسور: فعال (نویز QUIC + پروفایل AmneziaWG)\n"
+            "🛡️ ضدسانسور: فعال (نویز QUIC + پروفایل AmneziaWG)\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🔗 <b>لینک اتصال</b> — کپی کنید:\n"
+            "🔗 <b>لینک اتصال</b> — کپی کنید:\n"
             f"<blockquote><code>{html.escape(b['wireguard_uri'])}</code></blockquote>\n\n"
-            f"📱 <b>اپ‌های مناسب:</b> v2rayNG / MahsaNG / Streisand\n"
-            f"📄 <b>فایل ضمیمه:</b> برای اپ AmneziaWG (قوی‌ترین ضدسانسور)\n"
+            f"{_wg_plat_apps(lang, platform)}\n"
+            "📄 <b>فایل ضمیمه:</b> برای AmneziaWG (قوی‌ترین ضدسانسور)\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            + extra_line
-            + "📚 <b>آموزش کوتاه:</b> 1️⃣ لینک را کپی کنید  2️⃣ در اپ بزنید «Import from Clipboard»  3️⃣ اتصال را روشن کنید"
+            "📚 <b>آموزش کوتاه:</b> 1️⃣ لینک را کپی کنید  2️⃣ در اپ بزنید «Import from Clipboard»  3️⃣ اتصال را روشن کنید"
         )
+        cap = "🛡️ <b>فایل ضدسانسور</b> — در اپ AmneziaWG ایمپورت کنید"
     else:
         txt = (
             f"✅ <b>{tr(lang, 'wg_ready')}</b> — {mode_title}\n"
             f"🎯 Healthy endpoint: <code>{html.escape(b['endpoint'])}</code> — {ping_lbl}\n"
-            f"🛡️ Anti-censorship: ON (QUIC noise + AmneziaWG profile)\n"
+            "🛡️ Anti-censorship: ON (QUIC noise + AmneziaWG profile)\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🔗 <b>Connection link</b> — copy it:\n"
+            "🔗 <b>Connection link</b> — copy it:\n"
             f"<blockquote><code>{html.escape(b['wireguard_uri'])}</code></blockquote>\n\n"
-            f"📱 <b>Apps:</b> v2rayNG / MahsaNG / Streisand\n"
-            f"📄 <b>Attached file:</b> for AmneziaWG (strongest anti-DPI)\n"
+            f"{_wg_plat_apps(lang, platform)}\n"
+            "📄 <b>Attached file:</b> for AmneziaWG (strongest anti-DPI)\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            + extra_line
-            + "📚 <b>Quick guide:</b> 1️⃣ copy the link  2️⃣ tap “Import from Clipboard” in the app  3️⃣ connect"
+            "📚 <b>Quick guide:</b> 1️⃣ copy the link  2️⃣ tap “Import from Clipboard” in the app  3️⃣ connect"
         )
+        cap = "🛡️ <b>Anti-DPI file</b> — import into AmneziaWG"
     await out_msg.answer(txt, parse_mode="HTML", disable_web_page_preview=True)
-    cap = (
-        f"🛡️ <b>فایل ضدسانسور ({ip_mode.upper()})</b> — در اپ AmneziaWG ایمپورت کنید"
-        if lang == "fa" else
-        f"🛡️ <b>Anti-DPI file ({ip_mode.upper()})</b> — import into AmneziaWG"
-    )
     await out_msg.answer_document(
         document=BufferedInputFile(b["amnezia_conf"].encode("utf-8"), filename=b["amnezia_filename"]),
         caption=cap,
         parse_mode="HTML",
         reply_markup=kb([
-            [btn("🔄 ساخت مجدد" if lang == "fa" else "🔄 Regenerate", callback_data=retry_cb, style="success")],
-            [btn("📖 آموزش" if lang == "fa" else "📖 Guide", callback_data="wg:guide", style="primary"),
-             btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+            [btn("🔄 تعویض آی‌پی تمیز" if lang == "fa" else "🔄 Fresh clean IP", callback_data=retry_cb, style="success")],
+            [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
         ]),
     )
 
 
-@router.callback_query(F.data == "m:warp")
-async def cb_warp_menu(cb: CallbackQuery, state: FSMContext) -> None:
-    """Legacy alias: old WARP button now opens the WireGuard hub."""
+@router.callback_query(F.data.in_({"wg:home", "m:warp"}))
+async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
+    """Step 1/3 — device picker. Minimal flow: device -> IP mode -> config."""
     await state.clear()
     await _safe_answer(cb)
-    uid = cb.from_user.id
-    lang = store.get_lang(uid)
+    lang = store.get_lang(cb.from_user.id)
     ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
     shortlist = bg_engine.get_warp_shortlist()
-    ping_lbl = f" {int(round(ping))}ms" if ping else "—"
+    ping_lbl = f"⚡ {int(round(ping))}ms" if ping else "—"
     if lang == "fa":
         text = (
-            f"🛡️ <b>کانفیگ‌ساز رایگان وایرگارد</b>\n\n"
-            f"یک حالت را انتخاب کنید — کلید تازه، اندپوینت سالم و ضدسانسور قوی خودکار اعمال می‌شود. «سنگین» مخصوص سخت‌گیرانه‌ترین زمان‌های فیلترینگ است.\n"
-            f"🟢 استخر سالم: <b>{len(shortlist)}</b> اندپوینت | بهترین: {ping_lbl}"
+            f"🛡️ <b>کانفیگ‌ساز رایگان وایرگارد</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "📱 <b>دستگاه خود را انتخاب کنید:</b>\n\n"
+            f"🟢 استخر سالم: <b>{len(shortlist)}</b> اندپوینت | بهترین پینگ: {ping_lbl}\n"
+            "🛡 ضدسانسور قوی (نویز QUIC) خودکار اعمال می‌شود."
         )
     else:
         text = (
-            f"🛡️ <b>Free WireGuard Config Maker</b>\n\n"
-            f"Pick a mode — fresh key, healthy endpoint & strong anti-censorship are automatic. “Heavy” is for the harshest filtering waves.\n"
-            f"🟢 Healthy pool: <b>{len(shortlist)}</b> | best: {ping_lbl}"
+            f"🛡️ <b>Free WireGuard Config Maker</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "📱 <b>Select your device:</b>\n\n"
+            f"🟢 Healthy pool: <b>{len(shortlist)}</b> endpoints | best ping: {ping_lbl}\n"
+            "🛡 Strong anti-censorship (QUIC noise) applied automatically."
         )
     markup = kb([
-        [btn(tr(lang, "btn_wg_v4"), callback_data="wg:mode:ipv4", style="primary")],
-        [btn(tr(lang, "btn_wg_v6"), callback_data="wg:mode:ipv6", style="primary")],
-        [btn(tr(lang, "btn_wg_dual"), callback_data="wg:mode:dual", style="success")],
-        [btn("🚀 ضد فیلترینگ سنگین" if lang == "fa" else "🚀 Heavy Anti-Censorship", callback_data="wg:heavy", style="danger")],
-        [btn(tr(lang, "btn_wg_guide"), callback_data="wg:guide", style="primary")],
+        [btn(_wg_plat_label(lang, "android"), callback_data="wg:plat:android", style="primary")],
+        [btn(_wg_plat_label(lang, "ios"), callback_data="wg:plat:ios", style="primary")],
+        [btn(_wg_plat_label(lang, "windows"), callback_data="wg:plat:windows", style="primary")],
         [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
     ])
     await _edit(cb, text, markup)
 
 
-@router.callback_query(F.data == "wg:home")
-async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
-    await state.clear()
-    await cb_warp_menu(cb, state)
-
-
-@router.callback_query(F.data == "wg:quick")
-async def cb_wg_quick(cb: CallbackQuery) -> None:
-    """Legacy button from old chats -> one clean dual-stack config."""
-    await _send_wg_config(cb, "dual", "android", _WG_AUTO_PROFILE)
-
-
-def _pick_alt_endpoint(current: str) -> str | None:
-    """Pick a healthy shortlist endpoint on a DIFFERENT port than `current` (port-blocking fallback)."""
-    try:
-        cur_port = str(current).rsplit(":", 1)[-1]
-    except Exception:
-        cur_port = ""
-    for it in bg_engine.get_warp_shortlist(30):
-        ep = str(it.get("endpoint") or "")
-        if ep and ep.rsplit(":", 1)[-1] != cur_port:
-            return ep
-    return None
-
-
-@router.callback_query(F.data == "wg:heavy")
-async def cb_wg_heavy(cb: CallbackQuery) -> None:
-    """Heavy anti-censorship mode for the harshest filtering waves:
-    alternate-port endpoint + DNS-mask junk profile + optional WoW double-hop link."""
-    uid = cb.from_user.id
-    lang = store.get_lang(uid)
-    await _safe_answer(cb, "⏳...")
-    if not cb.message:
-        return
-    wait = await cb.message.answer(
-        "🚀 <b>در حال ساخت کانفیگ سنگین: پورت جایگزین + ماسک DNS + دو-هوپ...</b>", parse_mode="HTML")
-    reg = await register_real_warp_device()
-    if not reg.ok:
-        await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>", parse_mode="HTML",
-                             reply_markup=back_home_kb("wg:home", lang))
-        return
-    ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
-    alt4 = _pick_alt_endpoint(ep4)
-    if alt4:
-        ep4 = alt4
-    b = build_warp_bundle(reg, ep4, ep6, "android", ip_mode="dual", ping_ms=ping,
-                          brand="AutoVless", profile_id="dns")
-    b["ping_ms"] = ping
-    store.increment_stat(uid, "wg_generated")
-    store.increment_stat(uid, "warp_generated")
-    try:
-        await wait.delete()
-    except Exception:
-        pass
-    wow_line = (
-        "🌀 <b>لینک دوم (دو-هوپ WoW — وقتی حالت عادی وصل نشد، در Hiddify/Karing):</b>\n"
-        f"<blockquote><code>{html.escape(b['wow_uri'])}</code></blockquote>\n\n"
-        if lang == "fa" else
-        "🌀 <b>Second link (WoW double-hop — for Hiddify/Karing if the main one fails):</b>\n"
-        f"<blockquote><code>{html.escape(b['wow_uri'])}</code></blockquote>\n\n"
-    )
-    await _wg_send_bundle(cb.message, lang, b, "dual", retry_cb="wg:heavy", extra_line=wow_line)
+@router.callback_query(F.data.startswith("wg:plat:"))
+async def cb_wg_plat(cb: CallbackQuery) -> None:
+    """Step 2/3 — IP mode picker (IPv4 / IPv6 only, clean & simple)."""
+    await _safe_answer(cb)
+    lang = store.get_lang(cb.from_user.id)
+    platform = cb.data.split(":")[2]
+    if platform not in _WG_PLATFORMS:
+        platform = "android"
+    if lang == "fa":
+        text = (
+            f"📱 <b>{_wg_plat_label(lang, platform)}</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "🌐 <b>یکی از دو مدل آی‌پی را انتخاب کنید:</b>\n\n"
+            "• <b>IPv4</b> — مسیر اصلی، سازگار با اکثر اپراتورها\n"
+            "• <b>IPv6</b> — مسیر جایگزین؛ وقتی IPv4 کند یا قطع است امتحانش کنید\n\n"
+            "🛡 ضدسانسور و انتخاب اندپوینت سالم خودکار است."
+        )
+    else:
+        text = (
+            f"📱 <b>{_wg_plat_label(lang, platform)}</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "🌐 <b>Pick one of the two IP modes:</b>\n\n"
+            "• <b>IPv4</b> — main path, works on most carriers\n"
+            "• <b>IPv6</b> — alternative path; try it when IPv4 is slow or blocked\n\n"
+            "🛡 Anti-censorship & healthy endpoint selection are automatic."
+        )
+    markup = kb([
+        [btn("🌐 IPv4", callback_data=f"wg:mode:ipv4:{platform}", style="primary")],
+        [btn("🌐 IPv6", callback_data=f"wg:mode:ipv6:{platform}", style="primary")],
+        [btn("🔙 تغییر دستگاه" if lang == "fa" else "🔙 Change device", callback_data="wg:home", style="primary")],
+        [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+    ])
+    await _edit(cb, text, markup)
 
 
 @router.callback_query(F.data.startswith("wg:mode:"))
 async def cb_wg_mode(cb: CallbackQuery) -> None:
-    """One tap on a mode = direct generation. No OS picker, no profile picker."""
-    mode = cb.data.split(":")[2]
-    await _send_wg_config(cb, mode, "android", _WG_AUTO_PROFILE)
-
-
-@router.callback_query(F.data.startswith("wg:go:"))
-async def cb_wg_go(cb: CallbackQuery) -> None:
-    _, _, ip_mode, platform = cb.data.split(":")
-    await _send_wg_config(cb, ip_mode, platform, _WG_AUTO_PROFILE)
-
-
-@router.callback_query(F.data == "wg:dpi")
-async def cb_wg_dpi(cb: CallbackQuery) -> None:
-    await _safe_answer(cb)
-    lang = store.get_lang(cb.from_user.id)
-    rows = []
-    profs = list_profiles()
-    for i in range(0, len(profs), 2):
-        row = []
-        for p in profs[i:i + 2]:
-            row.append(btn(p["title"], callback_data=f"wg:prof:{p['pid']}", style="primary"))
-        rows.append(row)
-    rows.append([btn(tr(lang, "btn_back"), callback_data="wg:home", style="danger")])
-    await _edit(cb, f"{tr(lang, 'wg_dpi_title')}\n━━━━━━━━━━━━━━━━━━━━\n{tr(lang, 'wg_dpi_body')}", kb(rows))
-
-
-@router.callback_query(F.data.startswith("wg:prof:"))
-async def cb_wg_prof(cb: CallbackQuery) -> None:
-    await _safe_answer(cb)
-    lang = store.get_lang(cb.from_user.id)
-    pid = cb.data.split(":", 2)[2]
-    markup = kb([
-        [btn("🌐 IPv4", callback_data=f"wg:go2:ipv4:{pid}", style="primary"), btn("🌐 IPv6", callback_data=f"wg:go2:ipv6:{pid}", style="primary")],
-        [btn("⚡ ترکیبی (IPv4+IPv6)", callback_data=f"wg:go2:dual:{pid}", style="success")],
-        [btn(tr(lang, "btn_back"), callback_data="wg:dpi", style="danger")],
-    ])
-    await _edit(cb, f"🎭 <b>{tr(lang, 'wg_profile_chosen')}:</b> <code>{html.escape(pid)}</code>\n━━━━━━━━━━━━━━━━━━━━\n{tr(lang, 'wg_pick')}", markup)
-
-
-@router.callback_query(F.data.startswith("wg:go2:"))
-async def cb_wg_go2(cb: CallbackQuery) -> None:
-    _, _, ip_mode, pid = cb.data.split(":")
-    await _send_wg_config(cb, ip_mode, "android", pid)
+    """Step 3/3 — one tap = fresh key + clean IP + ONE link + ONE file."""
+    parts = cb.data.split(":")
+    if len(parts) != 4 or parts[2] not in ("ipv4", "ipv6") or parts[3] not in _WG_PLATFORMS:
+        await _safe_answer(cb, "⚠️")
+        return
+    await _send_wg_config(cb, parts[2], parts[3], _WG_AUTO_PROFILE)
 
 
 async def _send_wg_config(cb: CallbackQuery, ip_mode: str, platform: str, profile_id: str) -> None:
@@ -1123,7 +1270,11 @@ async def _send_wg_config(cb: CallbackQuery, ip_mode: str, platform: str, profil
     await _safe_answer(cb, "⏳...")
     if not cb.message:
         return
-    wait = await cb.message.answer("⏳ <b>در حال ساخت کانفیگ و انتخاب اندپوینت سالم...</b>", parse_mode="HTML")
+    wait = await cb.message.answer(
+        "⏳ <b>در حال ساخت کانفیگ و انتخاب اندپوینت سالم...</b>" if lang == "fa"
+        else "⏳ <b>Building config & picking a healthy endpoint...</b>",
+        parse_mode="HTML",
+    )
     reg = await register_real_warp_device()
     if not reg.ok:
         await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>", parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang))
@@ -1138,36 +1289,12 @@ async def _send_wg_config(cb: CallbackQuery, ip_mode: str, platform: str, profil
         await wait.delete()
     except Exception:
         pass
-    await _wg_send_bundle(cb.message, lang, b, ip_mode, retry_cb=f"wg:mode:{ip_mode}")
+    await _wg_send_bundle(cb.message, lang, b, ip_mode, platform, retry_cb=f"wg:mode:{ip_mode}:{platform}")
 
 
-@router.callback_query(F.data == "wg:top")
-async def cb_wg_top(cb: CallbackQuery) -> None:
-    await _safe_answer(cb)
-    lang = store.get_lang(cb.from_user.id)
-    shortlist = bg_engine.get_warp_shortlist(10)
-    if not shortlist:
-        await _edit(cb, f"📊 {tr(lang, 'wg_top_empty')}", back_home_kb("wg:home", lang))
-        return
-    lines = []
-    for i, it in enumerate(shortlist, 1):
-        rtt = it.get("latency_ms")
-        badge = f"🟢{int(round(rtt))}ms" if rtt and rtt < 120 else (f"🟡{int(round(rtt))}ms" if rtt else "⏳")
-        fam = "v4" if it.get("ip_version") == 4 else "v6"
-        lines.append(f"{i:>2}. [{fam}] <code>{html.escape(it['endpoint'])}</code> — {badge}")
-    await _edit(
-        cb,
-        f"🏆 <b>{tr(lang, 'wg_top_title')}</b>\n━━━━━━━━━━━━━━━━━━━━\n" + "\n".join(lines) + "\n\n" + tr(lang, "wg_top_note"),
-        kb([
-            [btn(tr(lang, "btn_warp_scan"), callback_data="wg:scan", style="success")],
-            [btn(tr(lang, "btn_wg_quick"), callback_data="wg:quick", style="success")],
-            [btn(tr(lang, "btn_back"), callback_data="wg:home", style="danger")],
-        ]),
-    )
-
-
-@router.callback_query(F.data.in_({"wg:scan", "warp:scan_live"}))
+@router.callback_query(F.data.in_({"warp:scan_live", "wg:scan"}))
 async def cb_warp_scan_live(cb: CallbackQuery) -> None:
+    """Admin-only live WARP handshake scan (kept for the admin dashboard button)."""
     lang = store.get_lang(cb.from_user.id)
     if bg_engine.is_scanning:
         await _safe_answer(cb, f"⏳ {bg_engine.progress_pct}%", show_alert=True)
@@ -1188,64 +1315,10 @@ async def cb_warp_scan_live(cb: CallbackQuery) -> None:
         f"IPv4: <code>{html.escape(ep4)}</code> ({res.get('warp_v4', 0)})\n"
         f"IPv6: <code>{html.escape(ep6)}</code> ({res.get('warp_v6', 0)}) | ⚡ {ping or 'Auto'}ms",
         kb([
-            [btn(tr(lang, "btn_wg_quick"), callback_data="wg:quick", style="success")],
-            [btn(tr(lang, "btn_wg_top"), callback_data="wg:top", style="primary")],
-            [btn(tr(lang, "btn_back"), callback_data="wg:home", style="success")],
+            [btn("🛡️ ساخت کانفیگ وایرگارد" if lang == "fa" else "🛡️ Build WireGuard config", callback_data="wg:home", style="success")],
             [btn(tr(lang, "btn_home"), callback_data="m:home", style="primary")],
         ]),
     )
-
-
-@router.callback_query(F.data == "wg:guide")
-async def cb_wg_guide(cb: CallbackQuery) -> None:
-    """Short, beginner-friendly guide - one screen, no clutter."""
-    await _safe_answer(cb)
-    lang = store.get_lang(cb.from_user.id)
-    if lang == "fa":
-        txt = (
-            "\U0001F4D6 <b>آموزش کوتاه — وایرگارد</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "1\u20e3 یک اپ نصب کنید:\n"
-            "• اندروید: v2rayNG یا MahsaNG\n"
-            "• آیفون: Streisand\n"
-            "• قوی\u200cترین ضدسانسور: AmneziaWG\n\n"
-            "2\u20e3 در منوی وایرگارد یکی از ۳ حالت (IPv4 / IPv6 / ترکیبی) را بزنید — کانفیگ خودکار ساخته می\u200cشود.\n\n"
-            "3\u20e3 لینک را کپی کنید \u2192 در اپ بزنید «Import from Clipboard» \u2192 اتصال را روشن کنید.\n\n"
-            "\U0001F4A1 وصل نشد؟ دکمه\u200cی «ساخت مجدد» کلید و اندپوینت تازه می\u200cدهد.\n"
-            "🚀 در موج‌های سنگین فیلترینگ، حالت «ضد فیلترینگ سنگین» را امتحان کنید (پورت جایگزین + ماسک DNS).\n"
-            "\U0001F6E1 ضدسانسور و انتخاب اندپوینت سالم همه\u200cچیز خودکار است — نیازی به تنظیم دستی نیست."
-        )
-    else:
-        txt = (
-            "\U0001F4D6 <b>Quick Guide - WireGuard</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "1\u20e3 Install an app:\n"
-            "• Android: v2rayNG or MahsaNG\n"
-            "• iOS: Streisand\n"
-            "• Strongest anti-DPI: AmneziaWG\n\n"
-            "2\u20e3 In the WireGuard menu tap one of the 3 modes (IPv4 / IPv6 / Dual) - config is generated automatically.\n\n"
-            "3\u20e3 Copy the link \u2192 tap \u201cImport from Clipboard\u201d in the app \u2192 connect.\n\n"
-            "\U0001F4A1 Not connecting? Tap \u201cRegenerate\u201d for a fresh key & endpoint.\n"
-            "\U0001F680 During harsh filtering waves try the \u201cHeavy Anti-Censorship\u201d mode (alt port + DNS mask).\n"
-            "\U0001F6E1 Anti-censorship & healthy endpoint selection are fully automatic."
-        )
-    await _edit(cb, txt, kb([[btn(tr(lang, "btn_back"), callback_data="wg:home", style="danger")]]))
-
-
-@router.callback_query(F.data.startswith("warp:mode:"))
-async def cb_warp_plat(cb: CallbackQuery) -> None:
-    """Legacy alias -> straight generation with default profile."""
-    mode = cb.data.split(":")[2]
-    await _send_wg_config(cb, mode, "android", _WG_AUTO_PROFILE)
-
-
-@router.callback_query(F.data.startswith("warp:go:"))
-async def cb_warp_go_legacy(cb: CallbackQuery) -> None:
-    """Legacy alias -> straight generation with default profile."""
-    _, _, ip_mode, platform = cb.data.split(":")
-    await _send_wg_config(cb, ip_mode, platform, _WG_AUTO_PROFILE)
-
-
 # ==================== 4. CLEAN IPS, APPS, GUIDE, SUPPORT ====================
 @router.callback_query(F.data == "m:isp")
 async def cb_isp(cb: CallbackQuery) -> None:
@@ -1831,7 +1904,7 @@ async def run_polling() -> None:
     try:
         while True:
             try:
-                logger.info("Starting AutoVless V4.0 Pro Bot (Always-Alive).")
+                logger.info("Starting AutoVless V4.1 Bot (Always-Alive).")
                 await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types(), handle_signals=False)
                 backoff = 3
             except asyncio.CancelledError:
