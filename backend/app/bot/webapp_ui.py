@@ -461,8 +461,28 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
       <div id="adScanProg" style="margin-top:10px"></div>
     </div>
 
-    <div class="sec">🛡 <span data-t="ad_pools">استخر اندپوینت‌های WARP</span></div>
-    <div class="card tight" id="adPoolsCard"><div class="skel"></div></div>
+    <div class="sec">🛡 <span data-t="ad_eps">مدیریت اندپوینت‌ها</span></div>
+    <div class="card" id="adEpsCard">
+      <div id="adEpsStats" style="margin-bottom:8px"><div class="skel"></div></div>
+      <div class="btnrow">
+        <button class="btn primary" onclick="adEpsToggleAdd()">➕ <span data-t="ep_add">افزودن پوینت</span></button>
+        <button class="btn ghost" onclick="adEpsClearAll()">🧹 <span data-t="ep_clear">پاک کردن همه</span></button>
+      </div>
+      <div id="adEpsAdd" style="display:none;margin-top:10px">
+        <textarea class="inp" id="adEpsAddTxt" rows="4" style="width:100%;font-size:12px;direction:ltr" placeholder="162.159.192.1:2408\n[2606:4700:d0::a29f:c001]:2408"></textarea>
+        <div class="btnrow" style="margin-top:8px">
+          <button class="btn primary" onclick="adEpsAdd()">✅ جایگذاری</button>
+          <button class="btn subtle" onclick="adEpsToggleAdd()">انصراف</button>
+        </div>
+      </div>
+      <div id="adEpsList" style="margin-top:10px"></div>
+      <div class="btnrow" style="margin-top:8px">
+        <button class="btn subtle" onclick="adEpsShow(4)">🌐 v4</button>
+        <button class="btn subtle" onclick="adEpsShow(6)">🛰 v6</button>
+        <button class="btn ghost" onclick="adEpsProbe()">🇮🇷 <span data-t="ep_probe">ابزار تست ایران</span></button>
+      </div>
+      <div id="adProbeBox" style="display:none;margin-top:10px"></div>
+    </div>
 
     <div class="sec">👥 <span data-t="ad_users">کاربران</span></div>
     <div class="card">
@@ -530,6 +550,16 @@ const T = {
     mode_note_6:'IPv6 مسیر جایگزین است؛ اگر IPv4 کند یا قطع بود امتحانش کنید.',
     btn_gen:'⚡ ساخت کانفیگ', gen_busy:'⏳ در حال ساخت…',
     r_ready:'کانفیگ آماده شد', r_endpoint:'اندپوینت سالم', r_dns:'DNS داخلی کانفیگ', r_ping:'پینگ',
+    fb_ok:'وصل شد', fb_bad:'وصل نشد',
+    fb_thanks:'ممنون! این اندپوینت برای همه کاربران اولویت گرفت 🇮🇷',
+    fb_retry:'ثبت شد — اندپوینت تازه با اندپوینت دیگر ساخته می‌شود…',
+    ep_add:'افزودن پوینت', ep_clear:'پاک کردن همه', ep_probe:'ابزار تست ایران',
+    ep_count:'پوینت‌ها', ep_ir_ok:'تأیید از ایران', ep_votes:'رأی کاربران',
+    ep_empty:'این استخر خالی است — از «افزودن پوینت» یا اسکن استفاده کنید',
+    ep_confirm_clear:'همه پوینت‌ها (اسکن‌شده + دستی) پاک شوند؟',
+    ep_probe_hint:'فایل ابزار را روی یک اینترنت ایرانی اجرا کنید — روی هر پوینت Handshake واقعی می‌زند و نتیجه را به پنل برمی‌گرداند:',
+    ep_probe_dl:'دانلود iran_probe.py',
+    ep_probe_note:'پوینت‌هایی که از ایران جواب بدهند خودکار 🇮🇷 می‌شوند و اولویت اول کانفیگ همه کاربران می‌روند.',
     r_copy:'📋 کپی لینک اتصال', r_awgconf:'🥇 دانلود فایل نویزدار (Amnezia/Hiddify)', r_conf:'🥈 دانلود فایل استاندارد (WireGuard)', r_copyconf:'📋 کپی متن کانفیگ',
     apps_android:'اپ پیشنهادی: v2rayNG / MahsaNG / Hiddify', apps_ios:'اپ پیشنهادی: Streisand (لینک اتصال) یا Amnezia (فایل)', apps_windows:'اپ پیشنهادی: Amnezia / Hiddify / WireSock',
     guide_import:'۱) فایل نویزدار را دانلود و در Amnezia / Hiddify ایمپورت کنید (یا لینک را کپی و Import from Clipboard) ۲) اتصال را روشن کنید. ۳) اگر وصل نشد، دکمه «ساخت مجدد» را بزنید تا اندپوینت تازه بگیرید.',
@@ -593,6 +623,16 @@ const T = {
     mode_note_6:'IPv6 is the alternative path; try it when IPv4 is slow or blocked.',
     btn_gen:'⚡ Build config', gen_busy:'⏳ Building…',
     r_ready:'Config ready', r_endpoint:'Healthy endpoint', r_dns:'Built-in DNS', r_ping:'Ping',
+    fb_ok:'It works', fb_bad:'Not working',
+    fb_thanks:'Thanks! This endpoint is now prioritized for everyone',
+    fb_retry:'Noted — building a fresh config on a different endpoint…',
+    ep_add:'Add endpoints', ep_clear:'Clear all', ep_probe:'Iran test tool',
+    ep_count:'Endpoints', ep_ir_ok:'Iran-verified', ep_votes:'User votes',
+    ep_empty:'This pool is empty — use "Add endpoints" or run a scan',
+    ep_confirm_clear:'Clear ALL endpoints (scanned + manual)?',
+    ep_probe_hint:'Run this tool on an Iranian internet connection — it fires real handshakes at every endpoint and reports back:',
+    ep_probe_dl:'Download iran_probe.py',
+    ep_probe_note:'Endpoints that answer from Iran get the 🇮🇷 flag automatically and jump to the top of every user config.',
     r_copy:'📋 Copy connect link', r_awgconf:'🥇 Download noised file (Amnezia/Hiddify)', r_conf:'🥈 Download stock file (WireGuard)', r_copyconf:'📋 Copy conf text',
     apps_android:'Apps: v2rayNG / MahsaNG / Hiddify', apps_ios:'Apps: Streisand (link) or Amnezia (file)', apps_windows:'Apps: Amnezia / Hiddify / WireSock',
     guide_import:'1) download the noised file and import it into Amnezia / Hiddify (or copy the link → Import from Clipboard) 2) connect. 3) if it fails, tap rebuild to get a fresh endpoint.',
@@ -677,7 +717,7 @@ function go(view) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
   if (TG && TG.HapticFeedback) TG.HapticFeedback.selectionChanged();
   if (view === 'tools') { loadMtproto(); loadIps(); }
-  if (view === 'admin') { adminOverview(); adminScanStatus(); adLoadUsers(S.ad.usersPage); }
+  if (view === 'admin') { adminOverview(); adminScanStatus(); adLoadUsers(S.ad.usersPage); adLoadEps(); }
 }
 
 function toast(msg) {
@@ -847,19 +887,29 @@ function renderWGResult(res) {
   const fname = res.amnezia_filename || 'config.conf';
   const dns = res.dns || '1.1.1.1';
   box.innerHTML = '<div class="card">'
-    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="badge b-ok"><span class="dot"></span>' + esc(tr('r_ready')) + '</span><span class="badge b-acc">WARP 🌐</span><span class="badge b-warn">⚡ ' + esc(ping) + '</span><span class="badge b-ok">🛡 AWG</span></div>'
+    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="badge b-ok"><span class="dot"></span>' + esc(tr('r_ready')) + '</span><span class="badge b-acc">WARP 🌐</span><span class="badge b-warn">⚡ ' + esc(ping) + '</span><span class="badge b-ok">🛡 AWG</span>' + (res.ir_ok ? '<span class="badge b-ok">🇮🇷</span>' : '') + '</div>'
     + '<div class="epbox"><div class="e">' + esc(res.endpoint || '') + '</div><button class="iconbtn" onclick="copyText(\'' + esc(res.endpoint || '').replace(/'/g, '') + '\')">📋</button></div>'
     + '<div class="kv"><span class="k">' + esc(tr('r_dns')) + '</span><span class="v"><code class="k">' + esc(dns) + '</code></span></div>'
     + (link ? '<div style="height:10px"></div><button class="btn primary" onclick="copyText(window.__wglb, undefined)">' + esc(tr('r_copy')) + '</button>' : '')
     + (awgConf ? '<div style="height:10px"></div><button class="btn dark" onclick="dlBlob(window.__wgaf, window.__wgac) || toast(tr(\'copy_fail\'))">' + esc(tr('r_awgconf')) + '</button>' : '')
     + (conf ? '<div style="height:10px"></div><div class="btnrow"><button class="btn ghost" onclick="dlBlob(window.__wgf, window.__wgc) || toast(tr(\'copy_fail\'))">' + esc(tr('r_conf')) + '</button><button class="btn subtle" onclick="copyText(window.__wgc, undefined)">' + esc(tr('r_copyconf')) + '</button></div>' : '')
+    + '<div style="height:10px"></div><div class="btnrow"><button class="btn ghost" onclick="wgFeedback(1)">✅ ' + esc(tr('fb_ok')) + '</button><button class="btn ghost" onclick="wgFeedback(0)">❌ ' + esc(tr('fb_bad')) + '</button></div>'
     + '<div class="divider"></div>'
     + '<div class="note blue">📱 ' + esc(appsText(S.wg.platform)) + '</div>'
     + '<div class="note">📚 ' + esc(tr('guide_import')) + '</div>'
     + '</div>';
   window.__wglb = link; window.__wgc = conf; window.__wgf = fname;
-  window.__wgac = awgConf; window.__wgaf = awgName;
+  window.__wgac = awgConf; window.__wgaf = awgName; window.__wg_ep = res.endpoint || '';
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function wgFeedback(ok) {
+  const ep = window.__wg_ep || '';
+  if (!ep) return;
+  haptic();
+  try { await api('/warp/feedback', { method: 'POST', body: { endpoint: ep, ok: !!ok } }); } catch (e) {}
+  if (ok) { toast(tr('fb_thanks')); }
+  else { toast(tr('fb_retry')); wgGen(); }
 }
 
 function saveFile(u) {
@@ -1232,13 +1282,98 @@ async function adminOverview() {
       + '<div class="kv"><span class="k">' + esc(tr('ad_best6')) + '</span><span class="v" dir="ltr">' + esc(ws.best_v6 || '—') + '</span></div>'
       + '<div class="kv"><span class="k">CPU / RAM</span><span class="v">' + (sys.cpu_percent != null ? sys.cpu_percent + '%' : '—') + ' / ' + (sys.memory_percent != null ? sys.memory_percent + '%' : '—') + '</span></div>'
       + '</div>';
-    $('adPoolsCard').innerHTML = '<div class="rows">'
-      + '<div class="row"><div class="ric g-blue">🛰</div><div class="rt"><b>' + esc(tr('ad_scanned')) + '</b><span>v4: ' + (ws.v4_count || 0) + ' • v6: ' + (ws.v6_count || 0) + ' • WG: ' + (ws.wg_count || 0) + '</span></div></div>'
-      + '<div class="row"><div class="ric g-orange">✋</div><div class="rt"><b>' + esc(tr('ad_manual')) + '</b><span>v4: ' + (w.manual_v4 || 0) + ' • v6: ' + (w.manual_v6 || 0) + '</span></div></div>'
-      + '</div>';
   } catch (e) {
     c.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(e.message || tr('net_err')) + '</div>';
   }
+}
+
+/* ============================ V4.6 endpoint manager ============================ */
+let adEpsData = null, adEpsFam = 4;
+
+async function adLoadEps() {
+  if (!S.isAdmin) return;
+  try {
+    adEpsData = await api('/admin/endpoints');
+    renderAdEps();
+  } catch (e) {
+    const el = $('adEpsStats'); if (el) el.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(e.message || tr('net_err')) + '</div>';
+  }
+}
+
+function renderAdEps() {
+  const d = adEpsData; if (!d) return;
+  const ir = d.ir || {};
+  $('adEpsStats').innerHTML = '<div class="kv"><span class="k">' + esc(tr('ep_count')) + '</span><span class="v">v4: ' + ((d.v4 || []).length) + ' • v6: ' + ((d.v6 || []).length) + '</span></div>'
+    + '<div class="kv"><span class="k">🇮🇷 ' + esc(tr('ep_ir_ok')) + '</span><span class="v">' + (ir.ir_ok || 0) + ' ✅ / ' + (ir.ir_fail || 0) + ' ❌</span></div>'
+    + '<div class="kv"><span class="k">' + esc(tr('ep_votes')) + '</span><span class="v">👍 ' + (ir.votes_ok || 0) + ' • 👎 ' + (ir.votes_bad || 0) + '</span></div>';
+  const list = (adEpsFam === 4 ? d.v4 : d.v6) || [];
+  let rows = '';
+  list.forEach((e) => {
+    const badge = (e.ir_ok ? '🇮🇷' : '') + (e.pinned ? ' 📌' : '') + (e.enabled ? '' : ' ⛔') + (e.ping ? ' ⚡' + Math.round(e.ping) + 'ms' : '') + (e.ir_fails ? ' ❌x' + e.ir_fails : '');
+    rows += '<div class="adminrow">'
+      + '<div class="nm"><b dir="ltr" style="font-size:11.5px">' + esc(e.endpoint) + '</b><span>' + esc(badge || '—') + '</span></div>'
+      + '<button class="miniact" onclick="adEpsAct(' + e.i + ',\'' + e.kind + '\',\'pin\')">📌</button>'
+      + '<button class="miniact" onclick="adEpsAct(' + e.i + ',\'' + e.kind + '\',\'' + (e.enabled ? 'disable' : 'enable') + '\')">' + (e.enabled ? '⛔' : '✅') + '</button>'
+      + '<button class="miniact ban" onclick="adEpsAct(' + e.i + ',\'' + e.kind + '\',\'delete\')">🗑</button>'
+      + '</div>';
+  });
+  $('adEpsList').innerHTML = rows || '<div class="empty"><div class="e">🌐</div>' + esc(tr('ep_empty')) + '</div>';
+}
+
+function adEpsShow(fam) { adEpsFam = fam; renderAdEps(); haptic(); }
+
+async function adEpsAct(i, kind, action) {
+  haptic();
+  try {
+    const r = await api('/admin/endpoint', { method: 'POST', body: { action, kind, index: i, family: adEpsFam } });
+    if (r.ok) { toast('✅'); adLoadEps(); adminOverview(); } else toast(r.error || tr('generic_err'));
+  } catch (e) { toast(e.message || tr('generic_err')); }
+}
+
+function adEpsToggleAdd() {
+  const b = $('adEpsAdd');
+  b.style.display = (b.style.display === 'none' || !b.style.display) ? 'block' : 'none';
+}
+
+async function adEpsAdd() {
+  const txt = $('adEpsAddTxt').value.trim();
+  if (!txt) return;
+  const lines = txt.split(/\n+/).map((s) => s.trim()).filter(Boolean).slice(0, 24);
+  let okN = 0;
+  for (const ln of lines) {
+    const fam = ln.indexOf('[') === 0 ? 6 : 4;
+    try {
+      const r = await api('/admin/endpoint', { method: 'POST', body: { action: 'add', endpoint: ln, family: fam } });
+      if (r.ok) okN++;
+    } catch (e) {}
+  }
+  $('adEpsAddTxt').value = '';
+  toast('✅ ' + okN);
+  adEpsToggleAdd();
+  adLoadEps(); adminOverview();
+}
+
+async function adEpsClearAll() {
+  if (!confirm(tr('ep_confirm_clear'))) return;
+  haptic();
+  try {
+    const r = await api('/admin/endpoint', { method: 'POST', body: { action: 'clear_all' } });
+    if (r.ok) { toast('🧹 ' + (r.cleared || 0)); adLoadEps(); adminOverview(); }
+  } catch (e) { toast(e.message || tr('generic_err')); }
+}
+
+async function adEpsProbe() {
+  const box = $('adProbeBox');
+  if (box.style.display === 'block') { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  try {
+    const r = await api('/admin/probe/file');
+    window.__irscript = r.script || '';
+    box.innerHTML = '<div class="note blue">🇮🇷 ' + esc(tr('ep_probe_hint')) + '</div>'
+      + '<div class="note" style="direction:ltr;text-align:left"><code>pip install cryptography</code><br><code>python iran_probe.py</code></div>'
+      + '<button class="btn primary" style="margin-top:8px" onclick="dlBlob(\'iran_probe.py\', window.__irscript) || toast(tr(\'copy_fail\'))">⬇️ ' + esc(tr('ep_probe_dl')) + '</button>'
+      + '<div class="note" style="margin-top:8px">' + esc(tr('ep_probe_note')) + '</div>';
+  } catch (e) { box.innerHTML = '<div class="note">—</div>'; }
 }
 
 async function adminScan(mode) {

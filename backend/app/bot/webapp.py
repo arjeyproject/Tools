@@ -17,6 +17,7 @@ import httpx
 from aiohttp import web
 
 from app.bot import ig_service
+from app.bot.ir_probe_agent import render_agent_script
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
 from app.bot.warp_builder import build_warp_bundle, register_real_warp_device
 from app.bot.webapp_ui import MINI_APP_HTML
@@ -461,7 +462,13 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         reg = await register_real_warp_device()
         if not reg.ok:
             return web.json_response({"ok": False, "error": reg.error or "WARP registration failed"}, status=502)
-        ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
+        # V4.6 pre-delivery gate: only endpoints answering a REAL handshake right now.
+        fam = 6 if ip_mode == "ipv6" else 4
+        picked = await bg_engine.pick_live_endpoint(fam)
+        other = await bg_engine.pick_live_endpoint(4 if fam == 6 else 6)
+        ep4 = picked["endpoint"] if fam == 4 else other["endpoint"]
+        ep6 = picked["endpoint"] if fam == 6 else other["endpoint"]
+        ping = picked.get("rtt")
         cfg = store.data["settings"]
         brand = str(cfg.get("brand_name") or "").strip()
         mtu_override = cfg.get("warp_mtu") or None
@@ -469,6 +476,7 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
                                    brand=brand or "FreeWG", profile_id="none",
                                    mtu_override=int(mtu_override) if mtu_override else None)
         bundle["ping_ms"] = ping
+        bundle["ir_ok"] = bool(picked.get("ir_ok"))
         store.increment_stat(u["id"], "wg_generated")
         store.increment_stat(u["id"], "warp_generated")
         return web.json_response({"ok": True, **bundle})
@@ -515,7 +523,8 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
             "warp": {"v4": len(store.data.get("warp_v4_pool", [])), "v6": len(store.data.get("warp_v6_pool", [])),
                      "wg": len(store.data.get("warp_wg_pool", [])),
                      "manual_v4": len(store.data.get("manual_warp_v4_pool", [])),
-                     "manual_v6": len(store.data.get("manual_warp_v6_pool", []))},
+                     "manual_v6": len(store.data.get("manual_warp_v6_pool", [])),
+                     "ir": bg_engine.ir_stats()},
             "warpscout": bg_engine.get_warpscout_status(),
             "system": {"cpu_percent": sys_h.get("cpu_percent"), "memory_percent": sys_h.get("memory_percent"),
                        "disk_percent": sys_h.get("disk_percent")},
@@ -608,10 +617,117 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         ws["top_v6"] = v6
         return web.json_response({"ok": True, "warpscout": ws})
 
+    # ---------- V4.6 endpoint manager + Iran-verified pool (admin API) ----------
+    def _pool_payload(fam: int, kind: str) -> list[dict]:
+        key = f"manual_warp_v{fam}_pool" if kind == "manual" else f"warp_v{fam}_pool"
+        out = []
+        for idx, e in enumerate(store.data.get(key, [])):
+            out.append({
+                "i": idx, "endpoint": e.get("endpoint"), "kind": kind,
+                "pinned": bool(e.get("pinned") or e.get("manual")), "enabled": e.get("enabled", True),
+                "ir_ok": bool(e.get("ir_ok")), "ir_rtt": e.get("ir_rtt"), "ir_fails": e.get("ir_fails", 0),
+                "ir_votes_ok": e.get("ir_votes_ok", 0), "ir_votes_bad": e.get("ir_votes_bad", 0),
+                "ping": e.get("tun_ping_ms") if e.get("source") == "warpscout" else e.get("latency_ms"),
+            })
+        return out
+
+    async def handle_admin_endpoints(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        ir = bg_engine.ir_stats()
+        return web.json_response({
+            "ok": True,
+            "v4": _pool_payload(4, "manual") + _pool_payload(4, "scan"),
+            "v6": _pool_payload(6, "manual") + _pool_payload(6, "scan"),
+            "ir": ir,
+            "has_token": bool(store.data["settings"].get("probe_token")),
+        })
+
+    async def handle_admin_endpoint_action(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        body = await _safe_json(request)
+        action = str(body.get("action", ""))
+        try:
+            fam = int(body.get("family") or 4)
+        except Exception:
+            fam = 4
+        if fam not in (4, 6):
+            fam = 4
+        if action == "clear_all":
+            counts = bg_engine.clear_all_warp_pools()
+            return web.json_response({"ok": True, "cleared": sum(counts.values())})
+        if action == "remove_dead":
+            return web.json_response({"ok": True, "removed": bg_engine.remove_dead_endpoints()})
+        if action == "add":
+            res = await bg_engine.add_manual_warp_endpoint(fam, str(body.get("endpoint") or ""))
+            return web.json_response(res)
+        kind = "manual" if str(body.get("kind", "scan")) == "manual" else "scan"
+        try:
+            idx = int(body.get("index") or -1)
+        except Exception:
+            idx = -1
+        res = bg_engine.endpoint_action(fam, kind, idx, action)
+        return web.json_response(res)
+
+    async def handle_admin_probe_file(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        tok = str(store.data["settings"].get("probe_token") or "")
+        if not tok:
+            tok = secrets.token_hex(16)
+            store.data["settings"]["probe_token"] = tok
+            store.save()
+        webapp_url = str(store.data["settings"].get("webapp_url") or "").strip() or request.scheme + "://" + (request.host or "")
+        script = render_agent_script(webapp_url, tok)
+        return web.json_response({"ok": True, "script": script, "token": tok, "panel": webapp_url})
+
     async def handle_mtproto(request: web.Request) -> web.Response:
         force = request.query.get("refresh", "0") == "1"
         proxies = await fetch_and_test_mtproto_proxies(force=force, limit=12)
         return web.json_response({"ok": True, "proxies": proxies, "count": len(proxies)})
+
+    # ---------- V4.6 user feedback (the user IS the Iranian vantage point) ----------
+    async def handle_warp_feedback(request: web.Request) -> web.Response:
+        u = _auth_user(request)
+        if not u:
+            return web.json_response({"ok": False, "error": "Open inside Telegram"}, status=401)
+        body = await _safe_json(request)
+        ep = str(body.get("endpoint") or "").strip()
+        ok = bool(body.get("ok"))
+        if not ep:
+            return web.json_response({"ok": False, "error": "endpoint required"}, status=400)
+        res = bg_engine.record_user_feedback(ep, ok)
+        return web.json_response({**res, "ok": True})
+
+    # ---------- V4.6 Iran probe agent API (token-guarded, no Telegram initData) ----------
+    def _probe_token_ok(given: str) -> bool:
+        expected = str(store.data["settings"].get("probe_token") or "")
+        return bool(expected) and bool(given) and hmac.compare_digest(str(given), expected)
+
+    async def handle_probe_queue(request: web.Request) -> web.Response:
+        if not _probe_token_ok(request.query.get("token", "")):
+            return web.json_response({"ok": False, "error": "bad token"}, status=403)
+        try:
+            limit = int(request.query.get("limit", "40"))
+        except Exception:
+            limit = 40
+        fam_q = request.query.get("family")
+        family = int(fam_q) if fam_q in ("4", "6") else None
+        dev = await bg_engine._ensure_probe_device()
+        return web.json_response({
+            "ok": True,
+            "device": {"private_key": dev["private_key"], "peer_public_key": dev["peer_public_key"], "reserved": dev["reserved"]},
+            "candidates": bg_engine.get_probe_candidates(limit=limit, family=family),
+        })
+
+    async def handle_probe_results(request: web.Request) -> web.Response:
+        body = await _safe_json(request)
+        if not _probe_token_ok(str(body.get("token") or "")):
+            return web.json_response({"ok": False, "error": "bad token"}, status=403)
+        results = body.get("results") or []
+        summary = bg_engine.apply_ir_results(results, src="probe")
+        return web.json_response({"ok": True, **summary})
 
     async def handle_support_ticket(request: web.Request) -> web.Response:
         u = _auth_user(request)
@@ -856,17 +972,25 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         app.router.add_post(f"{pref}/ig/start", handle_ig_start)
         app.router.add_get(f"{pref}/ig/status", handle_ig_status)
         app.router.add_get(f"{pref}/ig/file", handle_ig_file)
+        app.router.add_post(f"{pref}/warp/feedback", handle_warp_feedback)
         # V4.4 admin API
         app.router.add_get(f"{pref}/admin/overview", handle_admin_overview)
         app.router.add_get(f"{pref}/admin/users", handle_admin_users)
         app.router.add_post(f"{pref}/admin/user", handle_admin_user_action)
         app.router.add_post(f"{pref}/admin/scan", handle_admin_scan)
         app.router.add_get(f"{pref}/admin/scan/status", handle_admin_scan_status)
+        # V4.6 endpoint manager + Iran probe
+        app.router.add_get(f"{pref}/admin/endpoints", handle_admin_endpoints)
+        app.router.add_post(f"{pref}/admin/endpoint", handle_admin_endpoint_action)
+        app.router.add_get(f"{pref}/admin/probe/file", handle_admin_probe_file)
+    # V4.6 Iran probe agent (external, token-guarded, no initData)
+    app.router.add_get("/api/probe/queue", handle_probe_queue)
+    app.router.add_post("/api/probe/results", handle_probe_results)
     app.router.add_route("*", "/sub/{tail:.*}", handle_sub)
 
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
-    logger.info("Mini App server (V4.3) listening on :%s", port)
+    logger.info("Mini App server (V4.6) listening on :%s", port)
     return runner

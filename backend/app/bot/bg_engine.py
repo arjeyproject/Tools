@@ -84,9 +84,42 @@ def generate_warp_v4_candidates(count: int = 120) -> list[tuple[str, int]]:
 ProgressCallback = Callable[[int, str], Awaitable[None]]
 
 
+def _num_or_inf(v: Any) -> float:
+    try:
+        f = float(v)
+        return f if f > 0 else 9e9
+    except Exception:
+        return 9e9
+
+
+def _rank_pooled(x: dict[str, Any]):
+    """V4.6 global pool ranking.
+
+    1. enabled endpoints first (quarantined ones sink)
+    2. admin-pinned / admin-manual entries (the admin knows his ISP)
+    3. Iran-verified entries (real handshake from an Iranian vantage point)
+    4. everything else, by server-side tunnel ping / latency
+    """
+    enabled = x.get("enabled", True)
+    pinned = bool(x.get("pinned")) or bool(x.get("manual"))
+    ir_ok = bool(x.get("ir_ok"))
+    ir_rtt = _num_or_inf(x.get("ir_rtt"))
+    if x.get("source") == "warpscout":
+        ping = _num_or_inf(x.get("tun_ping_ms"))
+    else:
+        ping = _num_or_inf(x.get("latency_ms"))
+    fails = int(x.get("ir_fails") or 0)
+    return (not enabled, 0 if pinned else (1 if ir_ok else 2), ir_rtt, ping, fails)
+
+
 async def _handshake_probe_multi(host: str, port: int, priv: str, peer: str, reserved: list[int] | None, attempts: int = 2) -> tuple[bool, float | None]:
     """WarpScout probe discipline: the first datagram on lossy paths is regularly lost,
-    so each endpoint gets `attempts` handshake initiations before being marked dead."""
+    so each endpoint gets `attempts` handshake initiations before being marked dead.
+
+    V4.6 fix (verified live): Cloudflare WARP silently DROPS initiations that carry the
+    client_id in the reserved header bytes but answers reserved=[0,0,0] with a proper
+    type-2 response — so probes always use zeros regardless of the device keys."""
+    reserved = [0, 0, 0]
     ok, rtt = await probe_real_warp_handshake(host, port, priv, peer, reserved=reserved, timeout_sec=1.4)
     if ok:
         return ok, rtt
@@ -628,7 +661,7 @@ class BackgroundScannerEngine:
                 self.current_stage = "idle"
 
     def _merge_warpscout_pool(self, family: int, entries: list[dict[str, Any]]) -> None:
-        """Merge warpscout entries into the scanned WARP pool (manual endpoints stay first)."""
+        """Merge warpscout entries into the scanned WARP pool (pinned/Iran-verified stay first)."""
         key = f"warp_v{family}_pool"
         existing = self.store.data.get(key, [])
         seen = set()
@@ -638,22 +671,9 @@ class BackgroundScannerEngine:
             if not ep or ep in seen:
                 continue
             seen.add(ep)
+            e.setdefault("enabled", True)
             merged.append(e)
-        def _rank(x: dict[str, Any]):
-            loss = x.get("loss_pct")
-            try:
-                loss_v = float(loss) if loss is not None else 99.0
-            except Exception:
-                loss_v = 99.0
-            return (
-                x.get("source") != "warpscout",
-                x.get("tun_ping_ms") is None,
-                (x.get("tun_ping_ms") or 9e9) if x.get("source") == "warpscout" else 9e9,
-                loss_v,
-                x.get("latency_ms") is None,
-                x.get("latency_ms") or 9e9,
-            )
-        merged.sort(key=_rank)
+        merged.sort(key=_rank_pooled)
         self.store.data[key] = merged[:24]
 
     def get_warpscout_status(self) -> dict[str, Any]:
@@ -706,23 +726,72 @@ class BackgroundScannerEngine:
         return raw[:count]
 
     def _manual_pool(self, family: int) -> list[dict[str, Any]]:
-        return [x for x in self.store.data.get(f"manual_warp_v{family}_pool", []) if x.get("alive", True)]
+        # V4.6: keep manual entries even when the server-side probe could not
+        # reach them — the admin added them from a vantage point we do not share.
+        return [x for x in self.store.data.get(f"manual_warp_v{family}_pool", []) if x.get("enabled", True)]
+
+    def _family_candidates(self, family: int) -> list[dict[str, Any]]:
+        """Merged, globally ranked candidates for a family (manual + scanned)."""
+        merged: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for src in (self.store.data.get(f"manual_warp_v{family}_pool", []), self.store.data.get(f"warp_v{family}_pool", [])):
+            for e in src:
+                ep = e.get("endpoint")
+                if not ep or ep in seen:
+                    continue
+                seen.add(ep)
+                e.setdefault("enabled", True)
+                merged.append(e)
+        merged.sort(key=_rank_pooled)
+        return merged
 
     def get_best_warp_endpoints(self) -> tuple[str, str, float | None]:
-        """Admin-added clean endpoints always win (they are proven from the target ISP);
-        scanned pools are the fallback."""
-        m4, m6 = self._manual_pool(4), self._manual_pool(6)
-        v4 = self.store.data.get("warp_v4_pool", [])
-        v6 = self.store.data.get("warp_v6_pool", [])
-        use4 = m4 or v4
-        use6 = m6 or v6
-        ep4 = use4[0]["endpoint"] if use4 else "162.159.192.1:2408"
-        ep6 = use6[0]["endpoint"] if use6 else OFFICIAL_WARP_IPV6_ENDPOINTS[0]
-        ping = use4[0].get("latency_ms") if use4 else (use6[0].get("latency_ms") if use6 else None)
+        """Ranked first choice per family (pinned/manual -> Iran-verified -> scanned)."""
+        c4, c6 = self._family_candidates(4), self._family_candidates(6)
+        ep4 = c4[0]["endpoint"] if c4 else "162.159.192.1:2408"
+        ep6 = c6[0]["endpoint"] if c6 else OFFICIAL_WARP_IPV6_ENDPOINTS[0]
+        ping = c4[0].get("latency_ms") if c4 else None
         return ep4, ep6, ping
 
+    async def _v6_route_ok(self) -> bool:
+        try:
+            return bool(await check_vps_ipv6_capable())
+        except Exception:
+            return False
+
+    async def pick_live_endpoint(self, family: int, exclude: set[str] | None = None) -> dict[str, Any]:
+        """V4.6 pre-delivery gate: walk the ranked candidates and hand out the first
+        endpoint that answers a REAL WireGuard handshake right now (exclude lets the
+        feedback loop skip an endpoint the user just reported as broken)."""
+        exclude = exclude or set()
+        cands = self._family_candidates(family)
+        dev = await self._ensure_probe_device()
+        probed = 0
+        for c in cands:
+            ep = c.get("endpoint", "")
+            if not ep or ep in exclude or not c.get("enabled", True):
+                continue
+            if family == 6 and not await self._v6_route_ok():
+                # No IPv6 egress here — shipping ranked endpoints untested.
+                break
+            probed += 1
+            if probed > 6:
+                break
+            host, port = split_endpoint(ep)
+            ok, rtt = await _handshake_probe_multi(host, port, dev["private_key"], dev["peer_public_key"], dev["reserved"], attempts=1)
+            if ok:
+                return {"endpoint": ep, "rtt": rtt, "ir_ok": bool(c.get("ir_ok")), "live": True}
+        for c in cands:
+            ep = c.get("endpoint", "")
+            if ep and ep not in exclude and c.get("enabled", True):
+                return {"endpoint": ep, "rtt": c.get("latency_ms") or c.get("tun_ping_ms"), "ir_ok": bool(c.get("ir_ok")), "live": False}
+        fb = "162.159.192.1:2408" if family == 4 else OFFICIAL_WARP_IPV6_ENDPOINTS[0]
+        return {"endpoint": fb, "rtt": None, "ir_ok": False, "live": False}
+
     async def add_manual_warp_endpoint(self, family: int, endpoint: str) -> dict[str, Any]:
-        """Validate + real-handshake-test + persist an admin-provided clean endpoint."""
+        """Validate + real-handshake-test + persist an admin-provided clean endpoint.
+        V4.6: server-side probe result is informational only — an admin-added
+        endpoint is always kept (it may be alive from the admin's ISP, not ours)."""
         endpoint = (endpoint or "").strip().replace("（", "(").replace("）", ")")
         if ":" not in endpoint:
             endpoint = f"{endpoint}:2408"
@@ -734,18 +803,19 @@ class BackgroundScannerEngine:
                 raise ValueError
         except Exception:
             return {"ok": False, "error": "فرمت نامعتبر — مثل 162.159.192.1:2408 یا [2606:4700:d0::1]:2408 بفرستید."}
-        if ip.version != family:
-            return {"ok": False, "error": "این آدرس " + ("IPv6 است، نه IPv4." if family == 4 else "IPv4 است، نه IPv6.")}
         dev = await self._ensure_probe_device()
-        ok, rtt = await _handshake_probe_multi(host, port, dev["private_key"], dev["peer_public_key"], dev["reserved"], attempts=3)
+        ok, rtt = await _handshake_probe_multi(host, port, dev["private_key"], dev["peer_public_key"], dev["reserved"], attempts=2)
         ep_str = format_endpoint_hostport(host, port)
         key = f"manual_warp_v{family}_pool"
+        prev = next((x for x in self.store.data.get(key, []) if x.get("endpoint") == ep_str), {})
         pool = [x for x in self.store.data.get(key, []) if x.get("endpoint") != ep_str]
         pool.insert(0, {
             "endpoint": ep_str, "ip_version": family, "latency_ms": rtt,
             "tested_at": datetime.now(timezone.utc).isoformat(), "manual": True, "alive": bool(ok),
+            "enabled": True, "pinned": True,
+            "ir_ok": bool(prev.get("ir_ok")), "ir_rtt": prev.get("ir_rtt"), "ir_fails": int(prev.get("ir_fails") or 0),
         })
-        self.store.data[key] = pool[:20]
+        self.store.data[key] = pool[:24]
         self.store.save()
         return {"ok": True, "alive": bool(ok), "rtt": rtt, "endpoint": ep_str}
 
@@ -795,6 +865,201 @@ class BackgroundScannerEngine:
             "v4": self.store.data.get("manual_warp_v4_pool", []),
             "v6": self.store.data.get("manual_warp_v6_pool", []),
         }
+
+    # ==================== V4.6 endpoint manager + Iran-verified pool ====================
+
+    def clear_all_warp_pools(self) -> dict[str, int]:
+        """Wipe every WARP endpoint pool (scanned, manual, WG) — admin 'clear all'."""
+        counts = {}
+        for key in ("warp_v4_pool", "warp_v6_pool", "warp_wg_pool", "manual_warp_v4_pool", "manual_warp_v6_pool"):
+            counts[key] = len(self.store.data.get(key, []))
+            self.store.data[key] = []
+        self.store.data["warpscout_last"] = None
+        self.store.save()
+        return counts
+
+    def find_pool_entry(self, endpoint: str) -> tuple[str, int, dict[str, Any]] | tuple[None, None, None]:
+        for key in ("manual_warp_v4_pool", "manual_warp_v6_pool", "warp_v4_pool", "warp_v6_pool"):
+            pool = self.store.data.get(key, [])
+            for idx, e in enumerate(pool):
+                if e.get("endpoint") == endpoint:
+                    return key, idx, e
+        return None, None, None
+
+    def endpoint_action(self, family: int, pool_kind: str, index: int, action: str) -> dict[str, Any]:
+        """pin/unpin/enable/disable/delete on a listed endpoint (pool_kind: manual|scan)."""
+        key = f"manual_warp_v{family}_pool" if pool_kind == "manual" else f"warp_v{family}_pool"
+        pool = self.store.data.get(key, [])
+        if 0 <= index < len(pool):
+            e = pool[index]
+            if action == "delete":
+                pool.pop(index)
+            elif action == "pin":
+                e["pinned"] = True
+                e["enabled"] = True
+            elif action == "unpin":
+                e["pinned"] = False
+            elif action == "enable":
+                e["enabled"] = True
+                e["ir_fails"] = 0
+            elif action == "disable":
+                e["enabled"] = False
+            elif action == "clear_ir":
+                for f in ("ir_ok", "ir_rtt", "ir_fails", "ir_votes_ok", "ir_votes_bad", "ir_last_at", "ir_src"):
+                    e.pop(f, None)
+            else:
+                return {"ok": False, "error": "unknown action"}
+            pool.sort(key=_rank_pooled)
+            self.store.save()
+            return {"ok": True, "endpoint": e.get("endpoint"), "action": action}
+        return {"ok": False, "error": "اندپوینت پیدا نشد."}
+
+    def remove_dead_endpoints(self) -> int:
+        """Drop scanned entries that repeatedly failed Iran tests or server probes."""
+        removed = 0
+        for key in ("warp_v4_pool", "warp_v6_pool"):
+            pool = self.store.data.get(key, [])
+            keep = []
+            for e in pool:
+                dead_server = e.get("source") == "warpscout" and e.get("tun_ping_ms") is None and not e.get("ir_ok")
+                ir_dead = int(e.get("ir_fails") or 0) >= 3
+                if dead_server or ir_dead:
+                    removed += 1
+                else:
+                    keep.append(e)
+            self.store.data[key] = keep
+        self.store.save()
+        return removed
+
+    def ir_stats(self) -> dict[str, Any]:
+        stats = {"ir_ok": 0, "ir_fail": 0, "untested": 0, "total": 0, "votes_ok": 0, "votes_bad": 0}
+        last = (self.store.data.get("ir_log") or [{}])[-1] if self.store.data.get("ir_log") else {}
+        for key in ("manual_warp_v4_pool", "manual_warp_v6_pool", "warp_v4_pool", "warp_v6_pool"):
+            for e in self.store.data.get(key, []):
+                stats["total"] += 1
+                if e.get("ir_ok"):
+                    stats["ir_ok"] += 1
+                elif int(e.get("ir_fails") or 0) > 0:
+                    stats["ir_fail"] += 1
+                else:
+                    stats["untested"] += 1
+                stats["votes_ok"] += int(e.get("ir_votes_ok") or 0)
+                stats["votes_bad"] += int(e.get("ir_votes_bad") or 0)
+        stats["last_event"] = last
+        return stats
+
+    def _ir_touch(self, entry: dict[str, Any], ok: bool, rtt: float | None, src: str) -> str:
+        now = datetime.now(timezone.utc).isoformat()
+        entry["ir_last_at"] = now
+        entry.setdefault("ir_src", src)
+        if ok:
+            entry["ir_ok"] = True
+            entry["ir_fails"] = 0
+            entry["ir_votes_ok"] = int(entry.get("ir_votes_ok") or 0) + 1
+            if rtt and (not entry.get("ir_rtt") or rtt < float(entry["ir_rtt"])):
+                entry["ir_rtt"] = round(float(rtt), 1)
+            if entry.get("enabled") is False:
+                entry["enabled"] = True
+        else:
+            entry["ir_votes_bad"] = int(entry.get("ir_votes_bad") or 0) + 1
+            entry["ir_fails"] = int(entry.get("ir_fails") or 0) + 1
+            fails = entry["ir_fails"]
+            manual_or_pinned = bool(entry.get("manual") or entry.get("pinned"))
+            threshold = 4 if manual_or_pinned else 2
+            if fails >= threshold:
+                entry["ir_ok"] = False
+            if fails >= threshold + 1 and not manual_or_pinned:
+                entry["enabled"] = False  # auto-quarantine repeatedly failing endpoints
+        return now
+
+    def apply_ir_results(self, results: list[dict[str, Any]], src: str = "probe") -> dict[str, Any]:
+        """Ingest Iran-side probe results: {endpoint, ok, rtt_ms, family}."""
+        n_ok = n_fail = 0
+        seen: set[str] = set()
+        for r in results or []:
+            ep = str(r.get("endpoint") or "").strip()
+            if not ep or ep in seen:
+                continue
+            seen.add(ep)
+            key, _idx, entry = self.find_pool_entry(ep)
+            if entry is None:
+                # unknown endpoint from a probe run against a wider list — keep it if it WORKS
+                if not r.get("ok"):
+                    continue
+                try:
+                    ip = ipaddress.ip_address(ep.rsplit(":", 1)[0].strip("[]"))
+                except Exception:
+                    continue
+                fam = ip.version
+                key = f"manual_warp_v{fam}_pool"
+                entry = {"endpoint": ep, "ip_version": fam, "manual": True, "enabled": True}
+                self.store.data.setdefault(key, []).append(entry)
+            ok = bool(r.get("ok"))
+            self._ir_touch(entry, ok, r.get("rtt_ms"), src)
+            if ok:
+                n_ok += 1
+            else:
+                n_fail += 1
+        for fam in (4, 6):
+            for key in (f"manual_warp_v{fam}_pool", f"warp_v{fam}_pool"):
+                self.store.data.get(key, []).sort(key=_rank_pooled)
+        if results:
+            log = self.store.data.setdefault("ir_log", [])
+            log.append({"at": datetime.now(timezone.utc).isoformat(), "src": src, "ok": n_ok, "fail": n_fail})
+            self.store.data["ir_log"] = log[-100:]
+        self.store.save()
+        return {"ok_count": n_ok, "fail_count": n_fail}
+
+    def record_user_feedback(self, endpoint: str, ok: bool) -> dict[str, Any]:
+        """Iranian user just told us the delivered config worked or not."""
+        key, _idx, entry = self.find_pool_entry(endpoint)
+        if entry is None:
+            return {"ok": True, "tracked": False}
+        self._ir_touch(entry, ok, None, "user")
+        for fam in (4, 6):
+            for k in (f"manual_warp_v{fam}_pool", f"warp_v{fam}_pool"):
+                self.store.data.get(k, []).sort(key=_rank_pooled)
+        self.store.save()
+        return {"ok": True, "tracked": True, "enabled": entry.get("enabled", True), "fails": entry.get("ir_fails", 0)}
+
+    def probe_device_public(self) -> dict[str, Any]:
+        dev = self.store.data.get("warp_probe_device") or {}
+        if not dev.get("private_key"):
+            return {}
+        return {
+            "private_key": dev["private_key"],
+            "peer_public_key": dev.get("peer_public_key") or OFFICIAL_WARP_PEER_PUBKEY,
+            "reserved": dev.get("reserved") or [0, 0, 0],
+        }
+
+    def get_probe_candidates(self, limit: int = 40, family: int | None = None) -> list[dict[str, Any]]:
+        """Endpoint test-queue for the Iran probe agent: untested first, then stale."""
+        now = time.time()
+        items: list[dict[str, Any]] = []
+        for key in ("manual_warp_v4_pool", "warp_v4_pool", "manual_warp_v6_pool", "warp_v6_pool"):
+            for e in self.store.data.get(key, []):
+                if not e.get("enabled", True):
+                    continue
+                ep = e.get("endpoint")
+                if not ep:
+                    continue
+                try:
+                    fam = ipaddress.ip_address(ep.rsplit(":", 1)[0].strip("[]")).version
+                except Exception:
+                    continue
+                if family and fam != family:
+                    continue
+                ir_at = e.get("ir_last_at")
+                age_h = 1e9
+                if ir_at:
+                    try:
+                        age_h = (now - datetime.fromisoformat(ir_at).timestamp()) / 3600.0
+                    except Exception:
+                        pass
+                score = (0 if not e.get("ir_last_at") else 1, min(age_h, 9999), _num_or_inf(e.get("ir_rtt")))
+                items.append((score, {"endpoint": ep, "family": fam}))
+        items.sort(key=lambda x: x[0])
+        return [x[1] for x in items[:max(1, min(int(limit), 120))]]
 
     def get_warp_shortlist(self, count: int = 10) -> list[dict[str, Any]]:
         """Top endpoints across both families: admin-added first, then scanned, ranked by rtt."""

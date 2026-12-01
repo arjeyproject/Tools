@@ -4,7 +4,7 @@ import base64
 import hashlib
 import json
 
-CURRENT_WORKER_VERSION = "v3.6"
+CURRENT_WORKER_VERSION = "v4.6"
 
 # Exact ProxyIP Race Pool from panel-silence-worker.js (`he` / `gr`)
 DEFAULT_RACE_PROXY_IPS = [
