@@ -984,10 +984,19 @@ async def handle_yt_link(message: Message, state: FSMContext) -> None:
     try:
         info = await asyncio.to_thread(yt_extract_info, url)
     except Exception as exc:
+        msg = str(exc)
+        if "یوتیوب موقتاً" in msg or "در دسترس نیست" in msg:  # friendly error from yt_service
+            await wait.edit_text(
+                f"⏳ <b>{html.escape(msg)}</b>\n\n💡 چند لحظه بعد لینک را دوباره بفرستید."
+                if lang == "fa" else
+                f"⏳ <b>{html.escape(msg)}</b>\n\n💡 Send the link again in a few minutes.",
+                parse_mode="HTML",
+            )
+            return
         await wait.edit_text(
-            f"❌ <b>دریافت اطلاعات ناموفق بود.</b>\n<code>{html.escape(str(exc)[:180])}</code>\n\nدوباره لینک را بفرستید."
+            f"❌ <b>دریافت اطلاعات ناموفق بود.</b>\n<code>{html.escape(msg[:180])}</code>\n\nدوباره لینک را بفرستید."
             if lang == "fa" else
-            f"❌ <b>Failed to fetch video info.</b>\n<code>{html.escape(str(exc)[:180])}</code>",
+            f"❌ <b>Failed to fetch video info.</b>\n<code>{html.escape(msg[:180])}</code>",
             parse_mode="HTML",
         )
         return
@@ -1084,13 +1093,22 @@ async def cb_yt_dl(cb: CallbackQuery) -> None:
         )
     except Exception as exc:
         logger.exception("YouTube download failed for %s", uid)
+        msg = str(exc)
         try:
-            await status.edit_text(
-                f"❌ <b>دانلود ناموفق بود:</b>\n<code>{html.escape(str(exc)[:200])}</code>\n\n💡 کیفیت پایین‌تر را امتحان کنید."
-                if lang == "fa" else
-                f"❌ <b>Download failed:</b>\n<code>{html.escape(str(exc)[:200])}</code>\n\n💡 Try a lower quality.",
-                parse_mode="HTML",
-            )
+            if "یوتیوب موقتاً" in msg or "در دسترس نیست" in msg:  # friendly error from yt_service
+                await status.edit_text(
+                    f"⏳ <b>{html.escape(msg)}</b>\n\n💡 چند لحظه بعد دوباره امتحان کنید."
+                    if lang == "fa" else
+                    f"⏳ <b>{html.escape(msg)}</b>\n\n💡 Try again in a few minutes.",
+                    parse_mode="HTML",
+                )
+            else:
+                await status.edit_text(
+                    f"❌ <b>دانلود ناموفق بود:</b>\n<code>{html.escape(msg[:200])}</code>\n\n💡 کیفیت پایین‌تر را امتحان کنید."
+                    if lang == "fa" else
+                    f"❌ <b>Download failed:</b>\n<code>{html.escape(msg[:200])}</code>\n\n💡 Try a lower quality.",
+                    parse_mode="HTML",
+                )
         except Exception:
             pass
     finally:
@@ -1106,7 +1124,7 @@ async def cb_yt_dl(cb: CallbackQuery) -> None:
 # ==================== 3. WIREGUARD (WARP) — MAIN ENGINE (WarpScout architecture) ====================
 
 # Strong anti-censorship applied automatically — users never pick profiles.
-_WG_AUTO_PROFILE = "quic"  # WarpScout QUIC junk with random Iran SNI -> AmneziaWG I1/I2
+_WG_AUTO_PROFILE = "fortress"  # strongest multi-layer mask: QUIC(SNI)+TLS junk + randomized H1-H4 per config
 
 _WG_PLATFORMS = ("android", "ios", "windows")
 

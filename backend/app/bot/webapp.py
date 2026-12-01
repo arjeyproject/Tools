@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 # YouTube downloader, Apps, Guide, Support, Language.
 # Everything else (panel deploy/admin/scanner/subs) was removed for good.
 
-_WG_AUTO_PROFILE = "quic"  # same auto anti-DPI profile as the bot
+_WG_AUTO_PROFILE = "fortress"  # strongest multi-layer mask, same as the bot
 
 _WEB_YT_JOBS: dict[str, dict] = {}
 _WEB_YT_BUSY: set[int] = set()

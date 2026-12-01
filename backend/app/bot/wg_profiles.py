@@ -395,8 +395,42 @@ def _p_icmp() -> JunkProfile:
     )
 
 
+def _p_fortress() -> JunkProfile:
+    """STRONGEST profile — randomized multi-layer mask, rebuilt fresh for every config:
+
+    - I1: real QUIC v1 Initial carrying a ClientHello with a random always-trusted
+      Iranian SNI (different SNI + QUIC level per generation -> no fixed fingerprint).
+    - I2: large random junk packet (1100-1240 B) sized like a full TLS ClientHello.
+    - Handshake mask: fully randomized H1-H4 magic headers (distinct, per config),
+      real handshake junk (S1/S2) and a wider junk flood (Jc/Jmin/Jmax).
+
+    This is the "put everything in" mode for the heaviest Iranian filtering:
+    even DPI boxes that learned yesterday's fingerprint see a different one today.
+    """
+    import random
+
+    sni = random.choice(IRAN_SNI_DOMAINS)
+    level = random.choice([2, 3, 4])
+    hs: list[int] = []
+    while len(hs) < 4:
+        v = random.randint(0x40000000, 0x7FFFFFF0)  # AWG spec: H1..H4 in [4, 2147483647]
+        if v not in hs:
+            hs.append(v)
+    awg = AwgParams(
+        jc=random.randint(5, 8), jmin=random.randint(56, 72), jmax=random.randint(110, 150),
+        s1=random.randint(12, 40), s2=random.randint(48, 90),
+        h1=hs[0], h2=hs[1], h3=hs[2], h4=hs[3],
+    )
+    return JunkProfile(
+        "fortress", "فورترس — ماسک چندلایه تصادفی (قوی‌ترین)",
+        build_quic_mask(sni, level), [("r", random.randint(1100, 1240))], awg,
+        "قوی‌ترین حالت: ماسک QUIC با SNI داخلی + پکت بزرگ TLS + هدرهای تصادفی برای هر کانفیگ — مخصوص اختلال سنگین و دائمی.",
+    )
+
+
 PROFILE_BUILDERS = {
     "none": _p_none,
+    "fortress": _p_fortress,
     "tls-fixed": _p_tls_fixed,
     "sip": _p_sip,
     "http-get": _p_http_get,
@@ -423,7 +457,7 @@ def resolve_profile(pid: str) -> JunkProfile:
 def list_profiles() -> list[dict]:
     """Menu-ready profile list (pid + fa title). quic resolves to a concrete SNI."""
     out = []
-    for pid in ("none", "tls-fixed", "quic", "dns", "icmp", "sip", "http-get"):
+    for pid in ("fortress", "none", "tls-fixed", "quic", "dns", "icmp", "sip", "http-get"):
         p = resolve_profile(pid)
         out.append({"pid": pid, "title": p.title_fa, "note": p.note_fa})
     return out
