@@ -27,7 +27,7 @@ MINI_APP_HTML = r'''<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>AutoVless</title>
+<title>FreeWG</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
 <style>
@@ -300,7 +300,7 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
     <div class="tb">
       <div class="brand">
         <div class="logo">🛡️</div>
-        <div class="bt"><h1 id="brandTitle">AutoVless</h1><small id="brandSub">سرویس رایگان وایرگارد</small></div>
+        <div class="bt"><h1 id="brandTitle">FreeWG</h1><small id="brandSub">سرویس رایگان وایرگارد</small></div>
       </div>
       <div class="tb-actions">
         <button class="iconbtn" id="btnLang" onclick="toggleLang()">🌐</button>
@@ -315,7 +315,7 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
   <div class="view on" id="v-home">
     <div class="hero">
       <h2 id="heroTitle">کانفیگ‌ساز رایگان وایرگارد</h2>
-      <p id="heroText">اندپوینت تمیز WarpScout + دانلود یوتیوب و اینستاگرام</p>
+      <p id="heroText">اندپوینت تمیز + ضد اختلال + دانلود یوتیوب و اینستاگرام</p>
       <div class="row" id="heroStats"><span class="pill">…</span></div>
     </div>
 
@@ -451,7 +451,7 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
     <div class="sec" style="margin-top:2px">📊 <span data-t="ad_stats">آمار کلی</span></div>
     <div class="card tight" id="adStatsCard"><div class="skel"></div><div class="skel" style="height:26px"></div></div>
 
-    <div class="sec">🛰 <span data-t="ad_scan">موتور اسکن WarpScout</span></div>
+    <div class="sec">🛰 <span data-t="ad_scan">موتور اسکن اندپوینت</span></div>
     <div class="card" id="adScanCard">
       <div id="adScanInfo" style="margin-bottom:10px"><div class="skel"></div></div>
       <div class="btnrow">
@@ -498,6 +498,7 @@ const S = {
   theme: LS.getItem('av_theme') || 'auto',
   bs: null,
   isAdmin: false,
+  brand: LS.getItem('av_brand') || '',
   wg: { platform: 'ios', mode: 'ipv4', busy: false },
   yt: { info: null, jid: null, fid: null, poll: null, lastState: null },
   ig: { info: null, jid: null, fid: null, poll: null },
@@ -509,9 +510,9 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'
 
 const T = {
   fa: {
-    title:'AutoVless', sub:'سرویس رایگان وایرگارد', tab_home:'خانه', tab_wg:'وایرگارد', tab_yt:'یوتیوب', tab_tools:'ابزارها', tab_admin:'ادمین',
+    title:'FreeWG', sub:'سرویس رایگان وایرگارد', tab_home:'خانه', tab_wg:'وایرگارد', tab_yt:'یوتیوب', tab_tools:'ابزارها', tab_admin:'ادمین',
     home_t:'خانه', home_s:'وضعیت سرویس‌ها و دسترسی سریع',
-    heroTitle:'کانفیگ‌ساز رایگان وایرگارد', heroText:'اندپوینت تمیز WarpScout + دانلود یوتیوب و اینستاگرام',
+    heroTitle:'کانفیگ‌ساز رایگان وایرگارد', heroText:'اندپوینت تمیز + ضد اختلال + دانلود یوتیوب و اینستاگرام',
     tile_wg_t:'کانفیگ وایرگارد', tile_wg_s:'WARP رایگان + ضد اختلال',
     tile_yt_t:'دانلودر یوتیوب', tile_yt_s:'با تامنیل و بدون محدودیت حجم',
     tile_ig_t:'اینستاگرام دانلودر', tile_ig_s:'ریلز، پست و کروسل',
@@ -524,7 +525,7 @@ const T = {
     q_apps:'برنامه‌های پیشنهادی', q_apps_s:'اپ مناسب گوشی شما',
     wg_t:'کانفیگ‌ساز وایرگارد', wg_s:'WARP رایگان با نویز ضد اختلال AmneziaWG',
     wg_engine:'موتور کانفیگ', wg_device:'دستگاه شما', wg_mode:'مسیر آی‌پی',
-    warp_note:'<b>WARP کلودفلر (رایگان):</b> اندپوینت تمیز با موتور WarpScout انتخاب می‌شود و کانفیگ با بسته‌های نویز AmneziaWG ارسال می‌شود تا DPI نتواند اتصال را شناسایی و قطع کند.',
+    warp_note:'<b>WARP کلودفلر (رایگان):</b> بهترین اندپوینت با موتور اسکن هوشمند انتخاب می‌شود و کانفیگ با بسته‌های نویز AmneziaWG ارسال می‌شود تا DPI نتواند اتصال را شناسایی و قطع کند.',
     mode_note_4:'IPv4 مسیر اصلی و سازگار با همه اپراتورهاست.',
     mode_note_6:'IPv6 مسیر جایگزین است؛ اگر IPv4 کند یا قطع بود امتحانش کنید.',
     btn_gen:'⚡ ساخت کانفیگ', gen_busy:'⏳ در حال ساخت…',
@@ -561,18 +562,20 @@ const T = {
     st_pool:'استخر اندپوینت', st_best:'بهترین پینگ', st_scan:'اسکن خودکار', st_users:'کاربران فعال',
     online:'آنلاین', offline:'قطع',
     lat_ago:'دقایقی پیش',
-    ad_stats:'آمار کلی', ad_scan:'موتور اسکن WarpScout', ad_scan_full:'اسکن کامل', ad_pools:'استخر اندپوینت‌های WARP', ad_users:'کاربران',
+    ad_stats:'آمار کلی', ad_scan:'موتور اسکن اندپوینت', ad_scan_full:'اسکن کامل', ad_pools:'استخر اندپوینت‌های WARP', ad_users:'کاربران',
     ad_search_ph:'جستجو: آیدی یا @یوزرنیم…',
     ad_u_total:'کاربر', ad_u_active:'فعال ۲۴ ساعت', ad_u_banned:'مسدود', ad_u_cfg:'کانفیگ ساخته‌شده',
     ad_warp_pool:'استخر WARP', ad_best4:'بهترین IPv4', ad_best6:'بهترین IPv6', ad_interval:'اسکن خودکار هر', ad_last:'آخرین اسکن', ad_hour:'ساعت',
     ad_scan_running:'اسکن در حال اجرا…', ad_scan_started:'🚀 اسکن آغاز شد — پیشرفت زنده:', ad_scan_done:'✅ اسکن کامل شد', ad_scan_fail:'❌ اسکن ناموفق بود',
     ad_ban:'مسدود', ad_unban:'رفع مسدودی', ad_confirm_ban:'مسدود شود؟', ad_cfgs:'کانفیگ',
     ad_never:'هنوز اسکانی ثبت نشده',
+    ad_scanned:'اندپوینت‌های اسکن‌شده', ad_manual:'دستی ادمین', ad_no_v6:'سرور هنوز مسیر IPv6 ندارد — استخر منتخب رسمی استفاده می‌شود',
+    mt_refresh:'🔄 دریافت پروکسی‌های جدید', mt_refreshing:'⏳ در حال دریافت و تست…',
   },
   en: {
-    title:'AutoVless', sub:'Free WireGuard service', tab_home:'Home', tab_wg:'WireGuard', tab_yt:'YouTube', tab_tools:'Tools', tab_admin:'Admin',
+    title:'FreeWG', sub:'Free WireGuard service', tab_home:'Home', tab_wg:'WireGuard', tab_yt:'YouTube', tab_tools:'Tools', tab_admin:'Admin',
     home_t:'Home', home_s:'Live status & quick access',
-    heroTitle:'Free WireGuard Config Maker', heroText:'WarpScout clean endpoints + YouTube & Instagram downloader',
+    heroTitle:'Free WireGuard Config Maker', heroText:'Clean endpoints + anti-DPI noise + YouTube & Instagram downloader',
     tile_wg_t:'WireGuard Config', tile_wg_s:'Free WARP + anti-DPI noise',
     tile_yt_t:'YouTube Downloader', tile_yt_s:'Thumbnails, big files',
     tile_ig_t:'Instagram Downloader', tile_ig_s:'Reels, posts & carousels',
@@ -585,7 +588,7 @@ const T = {
     q_apps:'Recommended apps', q_apps_s:'The right app for your device',
     wg_t:'WireGuard Maker', wg_s:'Free WARP with AmneziaWG anti-DPI noise',
     wg_engine:'Config engine', wg_device:'Your device', wg_mode:'IP path',
-    warp_note:'<b>Cloudflare WARP (free):</b> the endpoint is picked by the WarpScout engine and the config ships with AmneziaWG junk packets so DPI cannot fingerprint and kill the tunnel.',
+    warp_note:'<b>Cloudflare WARP (free):</b> the best endpoint is picked by the smart scan engine and the config ships with AmneziaWG junk packets so DPI cannot fingerprint and kill the tunnel.',
     mode_note_4:'IPv4 is the main path, compatible with every carrier.',
     mode_note_6:'IPv6 is the alternative path; try it when IPv4 is slow or blocked.',
     btn_gen:'⚡ Build config', gen_busy:'⏳ Building…',
@@ -622,13 +625,15 @@ const T = {
     st_pool:'Endpoint pool', st_best:'Best ping', st_scan:'Auto scan', st_users:'Active users',
     online:'Online', offline:'Down',
     lat_ago:'a while ago',
-    ad_stats:'Overview', ad_scan:'WarpScout engine', ad_scan_full:'Full scan', ad_pools:'WARP endpoint pools', ad_users:'Users',
+    ad_stats:'Overview', ad_scan:'Endpoint scan engine', ad_scan_full:'Full scan', ad_pools:'WARP endpoint pools', ad_users:'Users',
     ad_search_ph:'Search: id or @username…',
     ad_u_total:'users', ad_u_active:'active 24h', ad_u_banned:'banned', ad_u_cfg:'configs built',
     ad_warp_pool:'WARP pool', ad_best4:'Best IPv4', ad_best6:'Best IPv6', ad_interval:'Auto scan every', ad_last:'Last scan', ad_hour:'h',
     ad_scan_running:'Scan running…', ad_scan_started:'🚀 Scan started — live progress:', ad_scan_done:'✅ Scan finished', ad_scan_fail:'❌ Scan failed',
     ad_ban:'Ban', ad_unban:'Unban', ad_confirm_ban:'Ban this user?', ad_cfgs:'configs',
     ad_never:'No scan recorded yet',
+    ad_scanned:'Scanned endpoints', ad_manual:'Manual (admin)', ad_no_v6:'Server has no IPv6 route yet — curated pool in use',
+    mt_refresh:'🔄 Fetch fresh proxies', mt_refreshing:'⏳ Fetching & testing…',
   }
 };
 const tr = (k) => (T[S.lang] && T[S.lang][k]) || T.fa[k] || k;
@@ -637,7 +642,7 @@ function applyLang() {
   document.documentElement.lang = S.lang;
   document.documentElement.dir = S.lang === 'fa' ? 'rtl' : 'ltr';
   LS.setItem('av_lang', S.lang);
-  $('brandTitle').textContent = tr('title');
+  $('brandTitle').textContent = S.brand || tr('title');
   $('brandSub').textContent = tr('sub');
   document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = tr(el.getAttribute('data-t')); });
   document.querySelectorAll('[data-html]').forEach((el) => { el.innerHTML = tr(el.getAttribute('data-html')); });
@@ -767,11 +772,11 @@ async function boot() {
       return;
     }
     const w = S.bs.warp || {};
+    if (S.bs.brand) { S.brand = S.bs.brand; LS.setItem('av_brand', S.brand); $('brandTitle').textContent = S.brand; }
     $('heroStats').innerHTML =
       '<span class="pill">🟢 <b>' + (w.v4_count || 0) + '</b> v4</span>'
       + '<span class="pill">🟢 <b>' + (w.v6_count || 0) + '</b> v6</span>'
-      + '<span class="pill">⚡ <b>' + (w.ping ? Math.round(w.ping) + 'ms' : '—') + '</b></span>'
-      + '<span class="pill dark">🛰 <b>WarpScout</b></span>';
+      + '<span class="pill">⚡ <b>' + (w.ping ? Math.round(w.ping) + 'ms' : '—') + '</b></span>';
     S.isAdmin = !!S.bs.is_admin;
     const tabAd = $('tab-admin');
     if (tabAd) tabAd.style.display = S.isAdmin ? '' : 'none';
@@ -1078,10 +1083,11 @@ async function igPoll() {
 }
 
 /* ============================ tools ============================ */
-async function loadMtproto() {
+async function loadMtproto(refresh) {
   const c = $('mtCard');
+  if (refresh) c.innerHTML = '<div class="empty"><div class="e">⏳</div>' + esc(tr('mt_refreshing')) + '</div>';
   try {
-    const d = await api('/mtproto');
+    const d = await api('/mtproto' + (refresh ? '?refresh=1' : ''));
     if (!d.proxies || !d.proxies.length) { c.innerHTML = '<div class="empty"><div class="e">✈️</div>' + esc(tr('no_mt')) + '</div>'; return; }
     let rows = '';
     d.proxies.slice(0, 8).forEach((p, i) => {
@@ -1096,7 +1102,9 @@ async function loadMtproto() {
         + '</div>';
       window['__mt' + i] = link;
     });
-    c.innerHTML = '<div class="rows">' + rows + '</div><div style="padding:8px 4px;color:var(--faint);font-size:11px">' + esc(tr('mt_hint')) + '</div>';
+    c.innerHTML = '<div class="rows">' + rows + '</div>'
+      + '<button class="btn ghost" style="margin-top:8px" onclick="loadMtproto(true)">' + esc(tr('mt_refresh')) + '</button>'
+      + '<div style="padding:8px 4px;color:var(--faint);font-size:11px">' + esc(tr('mt_hint')) + '</div>';
   } catch (e) {
     c.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(tr('net_err')) + '</div>';
   }
@@ -1225,8 +1233,8 @@ async function adminOverview() {
       + '<div class="kv"><span class="k">CPU / RAM</span><span class="v">' + (sys.cpu_percent != null ? sys.cpu_percent + '%' : '—') + ' / ' + (sys.memory_percent != null ? sys.memory_percent + '%' : '—') + '</span></div>'
       + '</div>';
     $('adPoolsCard').innerHTML = '<div class="rows">'
-      + '<div class="row"><div class="ric g-blue">🛰</div><div class="rt"><b>WarpScout v4</b><span>' + (ws.v4_count || 0) + ' • v6: ' + (ws.v6_count || 0) + ' • WG: ' + (ws.wg_count || 0) + '</span></div></div>'
-      + '<div class="row"><div class="ric g-orange">✋</div><div class="rt"><b>' + esc(tr('ad_warp_pool')) + ' (دستی)</b><span>v4: ' + (w.manual_v4 || 0) + ' • v6: ' + (w.manual_v6 || 0) + '</span></div></div>'
+      + '<div class="row"><div class="ric g-blue">🛰</div><div class="rt"><b>' + esc(tr('ad_scanned')) + '</b><span>v4: ' + (ws.v4_count || 0) + ' • v6: ' + (ws.v6_count || 0) + ' • WG: ' + (ws.wg_count || 0) + '</span></div></div>'
+      + '<div class="row"><div class="ric g-orange">✋</div><div class="rt"><b>' + esc(tr('ad_manual')) + '</b><span>v4: ' + (w.manual_v4 || 0) + ' • v6: ' + (w.manual_v6 || 0) + '</span></div></div>'
       + '</div>';
   } catch (e) {
     c.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(e.message || tr('net_err')) + '</div>';

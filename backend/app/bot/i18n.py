@@ -2,7 +2,7 @@ from __future__ import annotations
 
 TEXTS: dict[str, dict[str, str]] = {
     "fa": {
-        "home_title": "⚡ <b>AutoVless V4.0 — وایرگارد</b>",
+        "home_title": "⚡ <b>سرویس وایرگارد رایگان</b>",
         "home_panel_ok": "🟢 فعال و آپدیت",
         "home_panel_upd": "🟡 نیاز به آپدیت",
         "home_panel_none": "⚪ هنوز ساخته نشده",
@@ -10,7 +10,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "home_pools": "🔵 همراه اول: <b>{mci}</b> | 🟡 ایرانسل: <b>{mtn}</b> | 🟢 مخابرات: <b>{mkh}</b>",
         "home_warp": "🛡️ رله WARP سالم: <b>{v4}</b> IPv4 • <b>{v6}</b> IPv6",
         "home_pick": "👇 گزینه مورد نظر را انتخاب کنید:",
-        "mtproto_title": "✈️ <b>پروکسی پرسرعت تلگرام (MTProto) — AutoVless</b>",
+        "mtproto_title": "✈️ <b>پروکسی پرسرعت تلگرام (MTProto)</b>",
         "mtproto_desc": "پروکسی‌های زیر همین الان زنده تست TCP شده‌اند و با ۱ کلیک مستقیم روی تلگرام وصل می‌شوند:",
         "banned": "🚫 دسترسی شما مسدود شده است.",
         "maintenance": "🛠️ ربات موقتاً در حال به‌روزرسانی است.",
@@ -145,7 +145,7 @@ TEXTS: dict[str, dict[str, str]] = {
         ),
     },
     "en": {
-        "home_title": "⚡ <b>AutoVless V4.0 — WireGuard</b>",
+        "home_title": "⚡ <b>Free WireGuard Service</b>",
         "home_panel_ok": "🟢 Active & Updated",
         "home_panel_upd": "🟡 Update Available",
         "home_panel_none": "⚪ Not Created Yet",
@@ -153,7 +153,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "home_pools": "🔵 MCI: <b>{mci}</b> | 🟡 Irancell: <b>{mtn}</b> | 🟢 TCI: <b>{mkh}</b>",
         "home_warp": "🛡️ Healthy WARP Relays: <b>{v4}</b> IPv4 • <b>{v6}</b> IPv6",
         "home_pick": "👇 Choose an option below:",
-        "mtproto_title": "✈️ <b>High-Speed Telegram MTProto Proxies — AutoVless</b>",
+        "mtproto_title": "✈️ <b>High-Speed Telegram MTProto Proxies</b>",
         "mtproto_desc": "Live TCP-tested Telegram proxies ready for 1-tap connect:",
         "banned": "🚫 Your access has been restricted.",
         "maintenance": "🛠️ The bot is temporarily under maintenance.",

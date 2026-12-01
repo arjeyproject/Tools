@@ -87,7 +87,9 @@ async def probe_mtproto_tcp(item: dict[str, Any], timeout_sec: float = 2.6) -> d
 async def fetch_and_test_mtproto_proxies(force: bool = False, limit: int = 12) -> list[dict[str, Any]]:
     """
     Fetches live Telegram MTProto proxies from SoliSpirit/mtproto + fallback pool,
-    runs concurrent real TCP connectivity & latency probes, and returns fastest healthy proxies.
+    runs a wide concurrent real TCP connectivity & latency probe, keeps the fastest
+    healthy ones and returns them ranked. On every call with force=True the probe
+    pool is re-fetched so fresh clean servers replace stale ones automatically.
     """
     now = time.time()
     if not force and _MTPROTO_CACHE["items"] and (now - _MTPROTO_CACHE["ts"]) < _MTPROTO_TTL_SEC:
@@ -98,7 +100,7 @@ async def fetch_and_test_mtproto_proxies(force: bool = False, limit: int = 12) -
 
     try:
         async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
-            r = await client.get(MTPROTO_SOURCE_URL, headers={"User-Agent": "AutoVless-MTProto/3.6"})
+            r = await client.get(MTPROTO_SOURCE_URL, headers={"User-Agent": "AutoVless-MTProto/4.5"})
             if r.status_code == 200:
                 for line in r.text.splitlines():
                     parsed = parse_mtproto_line(line)
@@ -117,13 +119,14 @@ async def fetch_and_test_mtproto_proxies(force: bool = False, limit: int = 12) -
             seen.add(key)
             candidates.append(dict(fb))
 
-    # Probe up to 32 candidates concurrently (20x semaphore)
-    sem = asyncio.Semaphore(20)
+    # Probe a WIDE pool concurrently (V4.5: 96 candidates, 24x semaphore) so the
+    # fastest clean servers always surface — refreshed on every forced re-fetch.
+    sem = asyncio.Semaphore(24)
     async def _run(it: dict[str, Any]):
         async with sem:
-            return await probe_mtproto_tcp(it, timeout_sec=2.5)
+            return await probe_mtproto_tcp(it, timeout_sec=2.2)
 
-    probed = await asyncio.gather(*(_run(it) for it in candidates[:32]))
+    probed = await asyncio.gather(*(_run(it) for it in candidates[:96]))
     healthy = sorted([x for x in probed if x is not None], key=lambda x: x["ms"])
 
     if not healthy:

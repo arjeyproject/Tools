@@ -639,13 +639,21 @@ class BackgroundScannerEngine:
                 continue
             seen.add(ep)
             merged.append(e)
-        merged.sort(key=lambda x: (
-            x.get("source") != "warpscout",
-            x.get("tun_ping_ms") is None,
-            (x.get("tun_ping_ms") or 9e9) if x.get("source") == "warpscout" else 9e9,
-            x.get("latency_ms") is None,
-            x.get("latency_ms") or 9e9,
-        ))
+        def _rank(x: dict[str, Any]):
+            loss = x.get("loss_pct")
+            try:
+                loss_v = float(loss) if loss is not None else 99.0
+            except Exception:
+                loss_v = 99.0
+            return (
+                x.get("source") != "warpscout",
+                x.get("tun_ping_ms") is None,
+                (x.get("tun_ping_ms") or 9e9) if x.get("source") == "warpscout" else 9e9,
+                loss_v,
+                x.get("latency_ms") is None,
+                x.get("latency_ms") or 9e9,
+            )
+        merged.sort(key=_rank)
         self.store.data[key] = merged[:24]
 
     def get_warpscout_status(self) -> dict[str, Any]:
@@ -671,6 +679,16 @@ class BackgroundScannerEngine:
             "progress_pct": self.progress_pct,
             "stage": self.stage_label,
         }
+
+    async def v6_capability_fresh(self) -> bool:
+        """Force-refresh the (1h-cached) IPv6 egress check — admin 'IPv6 now' uses this."""
+        try:
+            from app.bot import operator_scanner as _ops
+            _ops._VPS_IPV6_CAP["ok"] = None
+            _ops._VPS_IPV6_CAP["ts"] = 0.0
+        except Exception:
+            pass
+        return bool(await check_vps_ipv6_capable())
 
     def get_best_operator_ips(self, op: str = "mci", count: int = 8) -> list[dict[str, Any]]:
         raw = [x for x in self.store.data.get("operator_pools", {}).get(op, []) if not is_restricted_1034_ip(x.get("ip", ""))]

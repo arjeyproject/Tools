@@ -397,11 +397,13 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         sup_u = str(cfg.get("support_username") or "").lstrip("@")
         sup_url = f"https://t.me/{sup_u}" if sup_u else ""
         ws = bg_engine.get_warpscout_status()
+        brand = str(cfg.get("brand_name") or "").strip()
         return web.json_response({
             "ok": True,
             "authenticated": True,
             "lang": store.get_lang(uid),
             "is_admin": bool(u["is_admin"]),
+            "brand": brand,
             "pools": {
                 "mci": len(pools.get("mci", [])),
                 "mtn": len(pools.get("mtn", [])),
@@ -460,7 +462,12 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         if not reg.ok:
             return web.json_response({"ok": False, "error": reg.error or "WARP registration failed"}, status=502)
         ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
-        bundle = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping, brand="AutoVless", profile_id="none")
+        cfg = store.data["settings"]
+        brand = str(cfg.get("brand_name") or "").strip()
+        mtu_override = cfg.get("warp_mtu") or None
+        bundle = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping,
+                                   brand=brand or "FreeWG", profile_id="none",
+                                   mtu_override=int(mtu_override) if mtu_override else None)
         bundle["ping_ms"] = ping
         store.increment_stat(u["id"], "wg_generated")
         store.increment_stat(u["id"], "warp_generated")

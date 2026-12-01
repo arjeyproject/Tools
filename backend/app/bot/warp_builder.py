@@ -29,15 +29,30 @@ OFFICIAL_WARP_IPV6_ENDPOINTS = [
     "[2606:4700:d1::a29f:c101]:2408",
 ]
 
-# V4.4 — WarpScout-proven AmneziaWG obfuscation set for Cloudflare WARP:
+# V4.4 — AmneziaWG obfuscation set for Cloudflare WARP (proven via warpscout 0.17):
 # Jc random junk packets + one DNS-probe special packet (I1). The WARP server
 # drops the junk and answers the standard handshake, while DPI cannot
-# fingerprint the WireGuard initiation. Verified live with warpscout 0.17.
+# fingerprint the WireGuard initiation.
 WARP_AWG_JC = 6
 WARP_AWG_JMIN = 10
 WARP_AWG_JMAX = 50
 # Built-in iCloud DNS probe (exact bytes warpscout emits by default).
 WARP_AWG_I1_PROBE = "<r 2><b 0x858000010001000000000669636c6f756403636f6d0000010001c00c000100010000105a00044d583737>"
+
+# V4.5 — tuned MTUs for Iranian networks (mobile CGNAT/GTP + PPPoE home lines):
+#   WireGuard overhead = 60 B (outer IPv4) / 80 B (outer IPv6).
+#   1420 (WG default) hangs on many mobile paths; 1280 is safest but slow.
+#   1380 (v4) / 1360 (v6) pass both PPPoE (1492-80=1412) and LTE-with-GTP
+#   (1500-36-80) without fragmentation — best throughput/compat balance.
+# Override with settings['warp_mtu'] (0 = auto).
+DEFAULT_MTU_V4 = 1380
+DEFAULT_MTU_V6 = 1360
+
+
+def mtu_for_mode(ip_mode: str, override: int | None = None) -> int:
+    if override and 1200 <= int(override) <= 1500:
+        return int(override)
+    return DEFAULT_MTU_V6 if ip_mode == "ipv6" else DEFAULT_MTU_V4
 
 
 @dataclass
@@ -139,8 +154,8 @@ def format_beautiful_name(prefix: str, proto: str, ping_ms: float | None = None,
 
 def build_warp_bundle(
     reg: WarpRegistration, ep_v4: str, ep_v6: str, platform: PlatformType,
-    ip_mode: IPMode = "ipv6", ping_ms: float | None = None, brand: str = "AutoVless",
-    profile_id: str = "none",
+    ip_mode: IPMode = "ipv6", ping_ms: float | None = None, brand: str = "FreeWG",
+    profile_id: str = "none", mtu_override: int | None = None,
 ) -> dict:
     """
     V4.4 free-WARP bundle (no server-routed traffic anywhere).
@@ -172,10 +187,11 @@ def build_warp_bundle(
         primary_hp, secondary_hp, mode_tag = format_endpoint_hostport(h4, p4), format_endpoint_hostport(h6, p6), "IPv4"
         local_addrs, allowed_ips, wg_dns = [reg.ipv4], ["0.0.0.0/0"], "1.1.1.1, 8.8.8.8, 178.22.122.100"
 
-    mtu = 1280
+    mtu = mtu_for_mode(ip_mode, mtu_override)
     reserved = reg.reserved or [0, 0, 0]
     reserved_csv = ",".join(str(x) for x in reserved)
     plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
+    brand = (brand or "FreeWG").strip() or "FreeWG"
     wg_label = format_beautiful_name(f"🛡️{brand}", f"WG-{mode_tag}", ping_ms, plat_tag)
     wow_label = format_beautiful_name(f"🌀{brand}", f"WoW-Iran-{mode_tag}", ping_ms, plat_tag)
     auto_label = format_beautiful_name(f"🎯{brand}", f"WARP-Noise-{mode_tag}", None, plat_tag)
@@ -262,11 +278,12 @@ def build_warp_bundle(
         "warp_auto_uri": warp_auto_uri,
         "wow_uri": wow_uri,
         "amnezia_conf": amnezia_conf,
-        "amnezia_filename": f"autovless_wg_{safe_profile}_{ip_mode}_{platform}.conf",
+        "amnezia_filename": f"warp_wg_{ip_mode}_{platform}.conf",
         "awg_conf": awg_conf,
-        "awg_filename": f"autovless_warp_awg_{ip_mode}_{platform}.conf",
+        "awg_filename": f"warp_awg_{ip_mode}_{platform}.conf",
         "stock_conf": stock_conf,
-        "stock_filename": f"autovless_wg_{safe_profile}_{ip_mode}_{platform}.conf",
+        "stock_filename": f"warp_wg_{ip_mode}_{platform}.conf",
         "reserved": reserved,
         "dns": wg_dns,
+        "mtu": mtu,
     }

@@ -58,6 +58,8 @@ class PersistentHubStore:
                 "auto_scan_interval_hours": 12,
                 "warpscout_enabled": True,
                 "warpscout_sample": 3,
+                "brand_name": os.getenv("BRAND_NAME", "").strip(),
+                "warp_mtu": 0,
                 "scan_timeout_sec": 2.6,
                 # Real Telegram Force-Join Lock
                 "tg_lock_enabled": False,
