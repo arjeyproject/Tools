@@ -1,4 +1,4 @@
-"""V4.2 Mini App UI — iPhone-minimal PRO theme.
+"""V4.3 Mini App UI — iPhone-minimal PRO theme.
 
 Full iOS-style redesign: SF Pro / Vazirmatn typography, iOS system palette
 (light/dark/auto), frosted-glass top bar with large titles, grouped rounded
@@ -8,9 +8,12 @@ Features mirrored from the bot (and upgraded):
   - WireGuard maker: WARP (clean endpoints) + Anti-Filter AmneziaWG (own
     server, junk/obfuscation + built-in DNS), device + IPv4/IPv6 pickers,
     copy link, .conf download, app guides.
-  - YouTube downloader: thumbnail + channel + duration card, quality list,
+  - YouTube downloader: thumbnail (served through the origin /thumb proxy so
+    it renders inside Iran) + channel + duration card, quality list,
     in-app download with live progress bar, HTTP file delivery (bypasses the
-    Telegram 45 MB limit).
+    Telegram 45 MB limit), saved via Telegram.WebApp.openLink.
+  - Instagram downloader: real anonymous extraction of public posts/reels
+    (video + photo + carousel), same in-app download pipeline.
   - MTProto proxies, clean IPs by operator, apps, guide, support, language.
 """
 
@@ -297,6 +300,11 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
         <div class="tt" data-t="tile_yt_t">دانلودر یوتیوب</div>
         <div class="ss" data-t="tile_yt_s">با تامنیل و بدون محدودیت حجم</div>
       </button>
+      <button class="tile" onclick="go('ig')">
+        <div class="ico g-red">📸</div>
+        <div class="tt" data-t="tile_ig_t">دانلودر اینستاگرام</div>
+        <div class="ss" data-t="tile_ig_s">ریلز، پست و کروسل</div>
+      </button>
       <button class="tile" onclick="go('tools')">
         <div class="ico g-teal">✈️</div>
         <div class="tt" data-t="tile_mt_t">پروکسی تلگرام</div>
@@ -365,6 +373,18 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
     <div id="ytResult"></div>
   </div>
 
+  <!-- ================= INSTAGRAM ================= -->
+  <div class="view" id="v-ig">
+    <div class="card">
+      <div class="sec" style="margin-top:0" data-t="ig_link">لینک پست یا ریلز</div>
+      <input class="inp" id="igUrl" data-ph="ig_ph" placeholder="https://www.instagram.com/reel/…" dir="ltr" style="text-align:start">
+      <div style="height:10px"></div>
+      <button class="btn primary" id="igFetchBtn" onclick="igFetch()">🔎 دریافت اطلاعات</button>
+      <div class="note" id="igHint" data-html="ig_hint"><b>💡 واقعی و بدون لاگین:</b> پست‌های عمومی، ریلز، IGTV و کروسل — ویدیو و عکس با کیفیت اصلی.</div>
+    </div>
+    <div id="igResult"></div>
+  </div>
+
   <!-- ================= TOOLS ================= -->
   <div class="view" id="v-tools">
     <div class="sec" style="margin-top:2px">✈️ <span data-t="t_mt">پروکسی تلگرام (MTProto)</span></div>
@@ -404,6 +424,7 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
   <button class="tab on" id="tab-home" onclick="go('home')"><span class="ti">🏠</span><span class="tt" data-t="tab_home">خانه</span></button>
   <button class="tab" id="tab-wg" onclick="go('wg')"><span class="ti">🛡️</span><span class="tt" data-t="tab_wg">وایرگارد</span></button>
   <button class="tab" id="tab-yt" onclick="go('yt')"><span class="ti">🎬</span><span class="tt" data-t="tab_yt">یوتیوب</span></button>
+  <button class="tab" id="tab-ig" onclick="go('ig')"><span class="ti">📸</span><span class="tt" data-t="tab_ig">اینستاگرام</span></button>
   <button class="tab" id="tab-tools" onclick="go('tools')"><span class="ti">🧰</span><span class="tt" data-t="tab_tools">ابزارها</span></button>
 </div></div>
 
@@ -421,6 +442,7 @@ const S = {
   bs: null,
   wg: { engine: 'warp', platform: 'ios', mode: 'ipv4', busy: false },
   yt: { info: null, jid: null, fid: null, poll: null, lastState: null },
+  ig: { info: null, jid: null, fid: null, poll: null },
   op: 'mci',
 };
 const $ = (id) => document.getElementById(id);
@@ -433,6 +455,7 @@ const T = {
     heroTitle:'کانفیگ‌ساز رایگان وایرگارد', heroText:'اندپوینت تمیز + ضد فیلترینگ AmneziaWG + دانلودر یوتیوب',
     tile_wg_t:'کانفیگ وایرگارد', tile_wg_s:'WARP و ضد فیلترینگ',
     tile_yt_t:'دانلودر یوتیوب', tile_yt_s:'با تامنیل و بدون محدودیت حجم',
+    tile_ig_t:'دانلودر اینستاگرام', tile_ig_s:'ریلز، پست و کروسل',
     tile_mt_t:'پروکسی تلگرام', tile_mt_s:'MTProto سالم و تست‌شده',
     tile_ip_t:'آی‌پی تمیز اپراتورها', tile_ip_s:'همراه اول، ایرانسل، مخابرات',
     sec_status:'وضعیت زنده سرویس', sec_quick:'دسترسی سریع',
@@ -458,6 +481,12 @@ const T = {
     yt_pick:'کیفیت را انتخاب کنید', yt_dl:'⬇️ شروع دانلود', yt_ready:'✅ دانلود کامل شد — ذخیره فایل',
     yt_dl_big:'این فایل بزرگ است و در مرورگر ذخیره می‌شود (خارج از محدودیت تلگرام)',
     yt_open_file:'⬇️ ذخیره فایل', yt_err:'خطا', yt_big:'حجم بالا', yt_speed:'سرعت', yt_eta:'زمان باقی‌مانده',
+    tab_ig:'اینستاگرام',
+    ig_t:'دانلودر اینستاگرام', ig_s:'ریلز، پست، کروسل — واقعی و بدون لاگین',
+    ig_link:'لینک پست یا ریلز', ig_ph:'https://www.instagram.com/reel/…', ig_fetch:'🔎 دریافت اطلاعات', ig_fetching:'⏳ در حال دریافت…',
+    ig_hint:'<b>💡 واقعی و بدون لاگین:</b> پست‌های عمومی، ریلز، IGTV و کروسل — ویدیو و عکس با کیفیت اصلی.',
+    ig_pick:'رسانه را انتخاب کنید', ig_dl:'⬇️ شروع دانلود', ig_ready:'✅ آماده — ذخیره فایل',
+    ig_video:'ویدیو', ig_photo:'عکس', ig_owner:'دسته',
     t_mt:'پروکسی تلگرام (MTProto)', t_ips:'آی‌پی تمیز اپراتورها', t_apps:'برنامه‌های پیشنهادی', t_guide:'آموزش اتصال', t_set:'تنظیمات و پشتیبانی',
     set_theme:'ظاهر برنامه', set_theme_s:'روشن، تیره یا خودکار', set_sup:'تماس با پشتیبانی', set_sup_s:'تلگرام',
     set_ticket:'ارسال پیام به مدیر', set_ticket_s:'مشکل یا پیشنهاد',
@@ -481,6 +510,7 @@ const T = {
     heroTitle:'Free WireGuard Config Maker', heroText:'Clean endpoints + AmneziaWG anti-filter + YouTube downloader',
     tile_wg_t:'WireGuard Config', tile_wg_s:'WARP & anti-filter',
     tile_yt_t:'YouTube Downloader', tile_yt_s:'Thumbnails, big files',
+    tile_ig_t:'Instagram Downloader', tile_ig_s:'Reels, posts & carousels',
     tile_mt_t:'Telegram Proxy', tile_mt_s:'Tested MTProto proxies',
     tile_ip_t:'Clean IPs', tile_ip_s:'MCI, MTN, TCI operators',
     sec_status:'Live status', sec_quick:'Quick access',
@@ -506,6 +536,12 @@ const T = {
     yt_pick:'Pick a quality', yt_dl:'⬇️ Start download', yt_ready:'✅ Ready — save file',
     yt_dl_big:'This file is large and saves via the browser (outside Telegram limits)',
     yt_open_file:'⬇️ Save file', yt_err:'Error', yt_big:'Big file', yt_speed:'Speed', yt_eta:'ETA',
+    tab_ig:'Instagram',
+    ig_t:'Instagram Downloader', ig_s:'Reels, posts, carousels — real, no login',
+    ig_link:'Post or reel link', ig_ph:'https://www.instagram.com/reel/…', ig_fetch:'🔎 Fetch info', ig_fetching:'⏳ Fetching…',
+    ig_hint:'<b>💡 Real & login-free:</b> public posts, reels, IGTV and carousels — original-quality video and photos.',
+    ig_pick:'Pick a media', ig_dl:'⬇️ Start download', ig_ready:'✅ Ready — save file',
+    ig_video:'Video', ig_photo:'Photo', ig_owner:'Owner',
     t_mt:'Telegram Proxy (MTProto)', t_ips:'Clean IPs by operator', t_apps:'Recommended apps', t_guide:'Connection guide', t_set:'Settings & support',
     set_theme:'Appearance', set_theme_s:'Light, dark or auto', set_sup:'Contact support', set_sup_s:'Telegram',
     set_ticket:'Message the admin', set_ticket_s:'Issue or suggestion',
@@ -535,6 +571,7 @@ function applyLang() {
   document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = tr(el.getAttribute('data-t')); });
   document.querySelectorAll('[data-html]').forEach((el) => { el.innerHTML = tr(el.getAttribute('data-html')); });
   const ph = $('ytUrl'); if (ph) ph.placeholder = tr('yt_ph');
+  const phIg = $('igUrl'); if (phIg) phIg.placeholder = tr('ig_ph');
   const cur = $('pageTitle').getAttribute('data-view') || 'home';
   setHeader(cur);
   $('segTheme').querySelectorAll('button').forEach((b, i) => { b.textContent = [tr('th_auto'), tr('th_light'), tr('th_dark')][i]; });
@@ -543,7 +580,8 @@ function applyLang() {
 
 function setHeader(view) {
   const map = {
-    home: ['home_t', 'home_s'], wg: ['wg_t', 'wg_s'], yt: ['yt_t', 'yt_s'], tools: ['t_set', 't_apps'],
+    home: ['home_t', 'home_s'], wg: ['wg_t', 'wg_s'], yt: ['yt_t', 'yt_s'],
+    ig: ['ig_t', 'ig_s'], tools: ['t_set', 't_apps'],
   };
   const m = map[view] || map.home;
   $('pageTitle').textContent = tr(m[0]);
@@ -553,7 +591,8 @@ function setHeader(view) {
 
 function go(view) {
   document.querySelectorAll('.view').forEach((v) => v.classList.remove('on'));
-  $('v-' + view).classList.add('on');
+  const target = $('v-' + view) || $('v-home');
+  target.classList.add('on');
   document.querySelectorAll('.tab').forEach((t) => t.classList.remove('on'));
   const tb = $('tab-' + view); if (tb) tb.classList.add('on');
   setHeader(view);
@@ -742,6 +781,13 @@ function renderWGResult(res) {
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
+function saveFile(u) {
+  try { if (TG && TG.openLink) { TG.openLink(u); return; } } catch (e) {}
+  const a = document.createElement('a');
+  a.href = u; a.target = '_blank'; a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
 /* ============================ youtube ============================ */
 async function ytFetch() {
   const url = $('ytUrl').value.trim();
@@ -761,6 +807,11 @@ async function ytFetch() {
   }
 }
 
+function thumbSrc(raw) {
+  if (!raw) return '';
+  return API + '/thumb?url=' + encodeURIComponent(raw);
+}
+
 function renderYtInfo(d) {
   const box = $('ytResult');
   let rows = '';
@@ -774,9 +825,10 @@ function renderYtInfo(d) {
       + (big ? '<div class="rend badge b-warn">' + esc(tr('yt_big')) + '</div>' : '<div class="rend badge b-ok">TG</div>')
       + '</div>';
   });
+  const tsrc = thumbSrc(d.thumbnail);
   box.innerHTML = '<div class="card">'
     + '<div class="ytcard">'
-    + '<div class="ytthumb">' + (d.thumbnail ? '<img src="' + esc(d.thumbnail) + '" alt="">' : '') + (d.duration ? '<span class="dur">' + fmtDur(d.duration) + '</span>' : '') + '</div>'
+    + '<div class="ytthumb">' + (tsrc ? '<img src="' + esc(tsrc) + '" alt="" loading="lazy">' : '') + (d.duration ? '<span class="dur">' + fmtDur(d.duration) + '</span>' : '') + '</div>'
     + '<div class="ytmeta"><b>' + esc(d.title || '') + '</b><span>' + esc(d.channel || '') + '</span></div>'
     + '</div>'
     + '<div class="divider"></div><div class="sec" style="margin:6px 0">' + esc(tr('yt_pick')) + '</div>'
@@ -842,12 +894,108 @@ async function ytPoll() {
     bar.style.width = '100%'; pct.textContent = '100%';
     ttl.textContent = '✅ ' + tr('yt_ready');
     const fileUrl = API + '/yt/file?jid=' + encodeURIComponent(S.yt.jid) + '&fid=' + encodeURIComponent(S.yt.fid || '');
-    msg.innerHTML = '<a class="btn primary" style="margin-top:8px" href="' + esc(fileUrl) + '" target="_blank" rel="noopener">' + esc(tr('yt_open_file')) + '</a>'
+    msg.innerHTML = '<button class="btn primary" style="margin-top:8px" onclick="saveFile(\'' + esc(fileUrl) + '\')">' + esc(tr('yt_open_file')) + '</button>'
       + '<div style="margin-top:8px;font-size:11.5px">' + esc(tr('yt_dl_big')) + ' — 💡 ' + (S.lang === 'fa' ? 'اگر دانلود شروع نشد، لینک را کپی و در مرورگر (Safari/Chrome) باز کنید.' : 'If the download does not start, copy the link and open it in Safari/Chrome.') + '</div>';
-    msg.querySelectorAll('.btn').forEach((a) => a.addEventListener('click', () => setTimeout(() => toast(tr('yt_dl_big')), 300)));
     if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
   } else if (st.status === 'error') {
     clearInterval(S.yt.poll);
+    ttl.textContent = '❌ ' + tr('yt_err');
+    msg.textContent = st.error || tr('generic_err');
+  }
+}
+
+/* ============================ instagram ============================ */
+async function igFetch() {
+  const url = $('igUrl').value.trim();
+  if (!url) { toast(tr('ig_hint').replace(/<[^>]+>/g, '')); return; }
+  const btn = $('igFetchBtn');
+  btn.disabled = true; btn.textContent = tr('ig_fetching');
+  $('igResult').innerHTML = '<div class="card"><div class="skel"></div><div class="skel" style="height:26px"></div><div class="skel" style="height:26px"></div></div>';
+  try {
+    const data = await api('/ig/info', { method: 'POST', body: { url } });
+    S.ig.info = data; S.ig.jid = data.job_id; S.ig.fid = null;
+    renderIgInfo(data);
+    if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
+  } catch (e) {
+    $('igResult').innerHTML = '<div class="card"><div class="empty"><div class="e">😕</div>' + esc(e.message || tr('generic_err')) + '</div></div>';
+  } finally {
+    btn.disabled = false; btn.textContent = tr('ig_fetch');
+  }
+}
+
+function renderIgInfo(d) {
+  const box = $('igResult');
+  let rows = '';
+  const items = d.items || [];
+  items.forEach((it, i) => {
+    const emo = it.kind === 'video' ? '🎬' : '🖼';
+    const sz = it.size_mb > 0 ? ' (~' + it.size_mb + 'MB)' : '';
+    const lbl = (it.kind === 'video' ? tr('ig_video') : tr('ig_photo')) + ' #' + (i + 1) + sz;
+    rows += '<div class="qrow' + (i === 0 ? ' sel' : '') + '" onclick="pickIgMedia(\'' + it.id + '\',this)">'
+      + '<div class="radio"></div><div class="ric ' + (it.kind === 'video' ? 'g-red' : 'g-teal') + '">' + emo + '</div>'
+      + '<div class="rt"><b>' + esc(lbl) + '</b><span>' + esc(d.owner || '') + '</span></div>'
+      + (it.kind === 'video' ? '<div class="rend badge b-ok">MP4</div>' : '<div class="rend badge b-acc">JPG</div>')
+      + '</div>';
+  });
+  const tsrc = thumbSrc(d.thumbnail);
+  box.innerHTML = '<div class="card">'
+    + '<div class="ytcard">'
+    + '<div class="ytthumb">' + (tsrc ? '<img src="' + esc(tsrc) + '" alt="" loading="lazy">' : '') + (d.duration ? '<span class="dur">' + fmtDur(d.duration) + '</span>' : '') + '</div>'
+    + '<div class="ytmeta"><b>@' + esc(d.owner || '') + '</b><span>' + esc((d.title || '').slice(0, 90)) + '</span></div>'
+    + '</div>'
+    + '<div class="divider"></div><div class="sec" style="margin:6px 0">' + esc(tr('ig_pick')) + '</div>'
+    + '<div class="rows">' + rows + '</div>'
+    + '<div style="height:12px"></div><button class="btn primary" onclick="igStart()">' + esc(tr('ig_dl')) + '</button>'
+    + '</div><div id="igProg"></div>';
+  S.ig.fid = items.length ? items[0].id : null;
+}
+
+function pickIgMedia(fid, el) {
+  S.ig.fid = fid;
+  document.querySelectorAll('#igResult .qrow').forEach((r) => r.classList.remove('sel'));
+  el.classList.add('sel');
+  haptic();
+}
+
+async function igStart() {
+  if (!S.ig.jid || !S.ig.fid) return;
+  const prog = $('igProg');
+  prog.innerHTML = '<div class="card">'
+    + '<div style="font-weight:800;font-size:14px;margin-bottom:10px" id="ipTitle">⏳ ' + esc(tr('ig_dl')) + '</div>'
+    + '<div class="prog"><i id="ipBar" style="width:2%"></i></div>'
+    + '<div class="prostats"><span id="ipPct">2%</span><span id="ipSpd">—</span><span id="ipEta">—</span></div>'
+    + '<div id="ipMsg" style="margin-top:10px;color:var(--sub);font-size:12px"></div></div>';
+  prog.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  try { await api('/ig/start', { method: 'POST', body: { job_id: S.ig.jid, fid: S.ig.fid } }); } catch (e) {
+    $('ipMsg').textContent = e.message || tr('generic_err');
+    return;
+  }
+  if (S.ig.poll) clearInterval(S.ig.poll);
+  S.ig.poll = setInterval(igPoll, 1400);
+  igPoll();
+}
+
+async function igPoll() {
+  if (!S.ig.jid) { clearInterval(S.ig.poll); return; }
+  let st;
+  try { st = await api('/ig/status?jid=' + encodeURIComponent(S.ig.jid)); } catch (e) { return; }
+  const bar = $('ipBar'), pct = $('ipPct'), spd = $('ipSpd'), eta = $('ipEta'), msg = $('ipMsg'), ttl = $('ipTitle');
+  if (!bar) { clearInterval(S.ig.poll); return; }
+  if (st.status === 'downloading') {
+    bar.style.width = Math.max(2, st.pct) + '%';
+    pct.textContent = Math.max(2, st.pct) + '%';
+    spd.textContent = tr('yt_speed') + ': ' + fmtSpeed(st.speed);
+    eta.textContent = tr('yt_eta') + ': ' + fmtEta(st.eta);
+  } else if (st.status === 'done') {
+    clearInterval(S.ig.poll);
+    bar.style.width = '100%'; pct.textContent = '100%';
+    ttl.textContent = '✅ ' + tr('ig_ready');
+    const fileUrl = API + '/ig/file?jid=' + encodeURIComponent(S.ig.jid) + '&fid=' + encodeURIComponent(S.ig.fid || '');
+    msg.innerHTML = '<button class="btn primary" style="margin-top:8px" onclick="saveFile(\'' + esc(fileUrl) + '\')">' + esc(tr('yt_open_file')) + '</button>'
+      + '<div style="margin-top:8px;font-size:11.5px">💡 ' + (S.lang === 'fa' ? 'اگر دانلود شروع نشد، لینک را کپی و در مرورگر باز کنید.' : 'If the download does not start, copy the link and open it in a browser.') + '</div>';
+    if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
+  } else if (st.status === 'error') {
+    clearInterval(S.ig.poll);
     ttl.textContent = '❌ ' + tr('yt_err');
     msg.textContent = st.error || tr('generic_err');
   }

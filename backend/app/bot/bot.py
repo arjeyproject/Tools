@@ -4,6 +4,7 @@ import asyncio
 import html
 import logging
 import os
+import shutil
 from datetime import datetime, timezone
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
@@ -16,6 +17,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, FSInputFile, Message
 
 from app.bot.bg_engine import BackgroundScannerEngine
 from app.bot.awg_manager import issue_config as awg_issue_config, probe_awg_selftest as awg_probe, server_summary as awg_summary
+from app.bot import ig_service
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
 from app.bot.i18n import op_label, tr
 from app.bot.operator_scanner import OPERATOR_LABELS, is_restricted_1034_ip
@@ -27,7 +29,16 @@ from app.bot.ui import (
     main_menu_kb,
 )
 from app.bot.warp_builder import build_warp_bundle, register_real_warp_device
-from app.bot.webapp import start_mini_app_server
+from app.bot.webapp import (
+    ig_begin_download,
+    ig_create_job,
+    ig_job_status,
+    media_file_url,
+    start_mini_app_server,
+    yt_begin_download,
+    yt_create_job,
+    yt_job_status,
+)
 from app.bot.worker_template import CURRENT_WORKER_VERSION
 from app.bot.yt_service import (
     MAX_MB as yt_MAX_MB,
@@ -37,6 +48,7 @@ from app.bot.yt_service import (
     parse_url as yt_parse_url,
     pick_choices as yt_pick_choices,
     safe_filename as yt_safe_filename,
+    web_cap_mb as yt_web_cap_mb,
 )
 from app.core.config import get_settings
 from app.core.logging import configure_logging
@@ -88,6 +100,7 @@ class Flow(StatesGroup):
     adm_add_ep = State()
     waiting_support_msg = State()
     yt_link = State()
+    ig_link = State()
     adm_user_search = State()
     adm_dm_text = State()
     adm_broadcast = State()
@@ -326,7 +339,8 @@ async def cb_yt_open(cb: CallbackQuery, state: FSMContext) -> None:
             "لینک ویدیوی یوتیوب را بفرستید تا با کیفیت‌های مختلف\n"
             "<b>MP4 (ویدیو)</b> و <b>MP3 (فقط صوت)</b> آماده دانلود شود.\n\n"
             "📎 مثال:\n<code>https://youtu.be/dQw4w9WgXcQ</code>\n\n"
-            "💡 حداکثر حجم قابل ارسال در تلگرام: ۴۵ مگابایت"
+            "💡 تا ۴۵ مگابایت داخل تلگرام ارسال می‌شود؛\n"
+            "فایل‌های بزرگ‌تر (تا حدود ۲ گیگ) به‌صورت <b>لینک دانلود مستقیم</b> تحویل داده می‌شوند."
         )
     else:
         text = (
@@ -335,7 +349,8 @@ async def cb_yt_open(cb: CallbackQuery, state: FSMContext) -> None:
             "Send a YouTube link and pick a quality —\n"
             "<b>MP4 (video)</b> or <b>MP3 (audio only)</b>.\n\n"
             "📎 Example:\n<code>https://youtu.be/dQw4w9WgXcQ</code>\n\n"
-            "💡 Max deliverable size: 45 MB"
+            "💡 Up to 45 MB is sent inside Telegram;\n"
+            "bigger files (up to ~2 GB) are delivered as a <b>direct download link</b>."
         )
     await _edit(cb, text, kb([[btn("❌ انصراف" if lang == "fa" else "❌ Cancel", callback_data="yt:cancel", style="danger")]]))
     await state.set_state(Flow.yt_link)
@@ -396,7 +411,7 @@ async def handle_yt_link(message: Message, state: FSMContext) -> None:
             await message.answer_photo(thumb, caption=f"🎬 <b>{html.escape(str(info.get('title') or ''))[:160]}</b>", parse_mode="HTML")
         except Exception:
             pass
-    choices = yt_pick_choices(info)
+    choices = yt_pick_choices(info, max_mb=max(yt_MAX_MB, yt_web_cap_mb()))
     if not choices:
         await wait.edit_text(
             "❌ <b>هیچ خروجی قابل ارسالی پیدا نشد</b> — ویدیو خیلی طولانی یا محدود است. ویدیوی کوتاه‌تری امتحان کنید."
@@ -406,19 +421,26 @@ async def handle_yt_link(message: Message, state: FSMContext) -> None:
         )
         return
     await state.clear()
-    _YT_JOBS[uid] = {"url": url, "title": str(info.get("title") or "video")[:70], "choices": choices}
+    _YT_JOBS[uid] = {"url": url, "title": str(info.get("title") or "video")[:70], "choices": choices, "info": info}
     dur = int(info.get("duration") or 0)
     dur_lbl = f"{dur // 60}:{dur % 60:02d}" if dur else "-"
     rows = []
     for fid, ch in choices.items():
         emo = "🎬" if ch["kind"] == "mp4" else "🎵"
-        rows.append([btn(f"{emo} {yt_choice_label(ch)}", callback_data=f"yt:dl:{fid}", style="primary")])
+        mb = ch["size_bytes"] / (1024 * 1024)
+        big = " 🔗" if mb > yt_MAX_MB else ""
+        rows.append([btn(f"{emo} {yt_choice_label(ch)}{big}", callback_data=f"yt:dl:{fid}", style="primary")])
     rows.append([btn("❌ انصراف" if lang == "fa" else "❌ Cancel", callback_data="yt:cancel", style="danger")])
     title = html.escape(_YT_JOBS[uid]["title"])
-    txt = (
-        f"✅ <b>{title}</b>\n⏱ مدت: {dur_lbl}\n\n👇 کیفیت مورد نظر را انتخاب کنید:"
+    hint_big = (
+        "\n💡 کیفیت‌های با نشان 🔗 (بیش از ۴۵ مگ) به‌صورت لینک دانلود تحویل می‌شوند."
         if lang == "fa" else
-        f"✅ <b>{title}</b>\n⏱ Duration: {dur_lbl}\n\n👇 Pick a quality:"
+        "\n💡 Qualities marked 🔗 (>45 MB) are delivered as a download link."
+    ) if any(c["size_bytes"] / (1024 * 1024) > yt_MAX_MB for c in choices.values()) else ""
+    txt = (
+        f"✅ <b>{title}</b>\n⏱ مدت: {dur_lbl}\n\n👇 کیفیت مورد نظر را انتخاب کنید:{hint_big}"
+        if lang == "fa" else
+        f"✅ <b>{title}</b>\n⏱ Duration: {dur_lbl}\n\n👇 Pick a quality:{hint_big}"
     )
     try:
         await wait.edit_text(txt, parse_mode="HTML", reply_markup=kb(rows), disable_web_page_preview=True)
@@ -445,7 +467,8 @@ async def cb_yt_dl(cb: CallbackQuery) -> None:
     choice = job["choices"][fid]
     mb = choice["size_bytes"] / (1024 * 1024)
     if mb > yt_MAX_MB:
-        await _safe_answer(cb, f"⚠️ حجم ~{mb:.0f}MB از حد مجاز بیشتر است — کیفیت پایین‌تر را انتخاب کنید." if lang == "fa" else f"⚠️ ~{mb:.0f}MB is too large — pick a lower quality.", show_alert=True)
+        await _safe_answer(cb, "🔗 دانلود بزرگ شروع شد...")
+        await _yt_bigfile_flow(cb, job, fid, choice, lang)
         return
     await _safe_answer(cb, "⏳ دانلود شروع شد...")
     if not cb.message:
@@ -515,6 +538,349 @@ async def cb_yt_dl(cb: CallbackQuery) -> None:
                 _os.remove(path)
             except Exception:
                 pass
+        try:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        except Exception:
+            pass
+
+
+async def _yt_bigfile_flow(cb: CallbackQuery, job: dict, fid: str, choice: dict, lang: str) -> None:
+    """Files above the Telegram 45 MB cap: download on the server through the
+    shared web-job system, then hand the user a direct HTTPS download link
+    (same pipeline the Mini App uses)."""
+    uid = cb.from_user.id
+    if uid in _YT_BUSY:
+        await _safe_answer(cb, "⏳ یک دانلود دیگر در جریان است — کمی صبر کنید." if lang == "fa" else "Another download is running — please wait.", show_alert=True)
+        return
+    base = str(store.data["settings"].get("webapp_url") or "").strip()
+    if not base.startswith("https://"):
+        await _safe_answer(cb, "⚠️ برای فایل‌های بزرگ لینک مینی‌اپ تنظیم نشده — از مینی‌اپ استفاده کنید." if lang == "fa" else "⚠️ Mini App URL is not configured for big files — use the Mini App.", show_alert=True)
+        return
+    _YT_BUSY.add(uid)
+    status: Message | None = None
+    try:
+        if not cb.message:
+            return
+        status = await cb.message.answer(
+            f"⏳ <b>در حال دانلود {yt_choice_label(choice)} روی سرور...</b>\n💡 فایل بزرگ است — لینک دانلود مستقیم برایتان ساخته می‌شود."
+            if lang == "fa" else
+            f"⏳ <b>Downloading {yt_choice_label(choice)} on the server...</b>\n💡 Big file — a direct download link will be generated.",
+            parse_mode="HTML",
+        )
+        desc = await yt_create_job(uid, job["url"], info=job.get("info") or {}, choices=job["choices"])
+        jid = desc["jid"]
+        res = await yt_begin_download(jid, fid)
+        if not res.get("ok"):
+            msg = res.get("error", "failed")
+            if status:
+                await status.edit_text(f"❌ <code>{html.escape(str(msg)[:200])}</code>", parse_mode="HTML")
+            return
+        deadline = asyncio.get_event_loop().time() + 30 * 60
+        last_pct = -1
+        while True:
+            await asyncio.sleep(4)
+            st = yt_job_status(jid)
+            if not st.get("ok"):
+                break
+            if st.get("status") == "done":
+                link = media_file_url("yt", jid, fid, base)
+                mb_lbl = f" (~{choice['size_bytes'] / (1024 * 1024):.0f}MB)"
+                txt = (
+                    f"✅ <b>آماده شد!</b>{mb_lbl}\n👇 برای ذخیره روی دکمه بزنید (در مرورگر دانلود می‌شود):"
+                    if lang == "fa" else
+                    f"✅ <b>Ready!</b>{mb_lbl}\n👇 Tap to save (downloads in your browser):"
+                )
+                rows = [[btn("⬇️ دانلود فایل / Save file", url=link, style="success")],
+                        [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")]]
+                if status:
+                    try:
+                        await status.edit_text(txt, parse_mode="HTML", reply_markup=kb(rows), disable_web_page_preview=True)
+                    except TelegramBadRequest:
+                        await cb.message.answer(txt, parse_mode="HTML", reply_markup=kb(rows))
+                else:
+                    await cb.message.answer(txt, parse_mode="HTML", reply_markup=kb(rows))
+                _YT_JOBS.pop(uid, None)
+                return
+            if st.get("status") == "error":
+                msg = str(st.get("error") or "")
+                friendly = msg if ("یوتیوب" in msg or "در دسترس" in msg) else None
+                txt = (
+                    f"❌ <b>دانلود ناموفق بود:</b>\n<code>{html.escape((friendly or msg)[:200])}</code>\n\n💡 کیفیت پایین‌تر را امتحان کنید."
+                    if lang == "fa" else
+                    f"❌ <b>Download failed:</b>\n<code>{html.escape((friendly or msg)[:200])}</code>\n\n💡 Try a lower quality."
+                )
+                if status:
+                    try:
+                        await status.edit_text(txt, parse_mode="HTML")
+                    except TelegramBadRequest:
+                        pass
+                return
+            pct = int(st.get("pct") or 0)
+            if pct != last_pct and status:
+                last_pct = pct
+                try:
+                    filled = max(0, min(10, pct // 10))
+                    bar = f"[{'█' * filled}{'░' * (10 - filled)}] {pct}%"
+                    await status.edit_text(
+                        f"⏳ <b>در حال دانلود {yt_choice_label(choice)} روی سرور...</b>\n<code>{bar}</code>"
+                        if lang == "fa" else
+                        f"⏳ <b>Downloading {yt_choice_label(choice)} on the server...</b>\n<code>{bar}</code>",
+                        parse_mode="HTML",
+                    )
+                except Exception:
+                    pass
+            if asyncio.get_event_loop().time() > deadline:
+                if status:
+                    try:
+                        await status.edit_text("⏳ <b>زمان انتظار تمام شد</b> — از مینی‌اپ برای فایل‌های بسیار بزرگ استفاده کنید.", parse_mode="HTML")
+                    except Exception:
+                        pass
+                return
+    except Exception as exc:
+        logger.exception("big YT download failed for %s", uid)
+        if status:
+            try:
+                await status.edit_text(f"❌ <code>{html.escape(str(exc)[:200])}</code>", parse_mode="HTML")
+            except Exception:
+                pass
+    finally:
+        _YT_BUSY.discard(uid)
+
+
+# ==================== 2.7 INSTAGRAM DOWNLOADER (real, anonymous) ====================
+_IG_JOBS: dict[int, dict] = {}   # uid -> pending job {url, title, owner, media, sizes}
+_IG_BUSY: set[int] = set()
+
+
+@router.callback_query(F.data == "ig:open")
+async def cb_ig_open(cb: CallbackQuery, state: FSMContext) -> None:
+    """Instagram downloader entry — wait for a link."""
+    await state.clear()
+    await _safe_answer(cb)
+    lang = store.get_lang(cb.from_user.id)
+    if lang == "fa":
+        text = (
+            "📸 <b>دانلودر اینستاگرام</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "لینک پست، ریلز یا IGTV اینستاگرام را بفرستید تا ویدیو/عکس\n"
+            "با کیفیت اصلی آماده دانلود شود (پست‌های عمومی).\n\n"
+            "📎 مثال:\n<code>https://www.instagram.com/reel/XXXXXXXXXXX/</code>\n\n"
+            "💡 کروسل (چند عکس/ویدیو) هم پشتیبانی می‌شود."
+        )
+    else:
+        text = (
+            "📸 <b>Instagram Downloader</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "Send a public Instagram post / Reel / IGTV link and the\n"
+            "video or photo is prepared at original quality.\n\n"
+            "📎 Example:\n<code>https://www.instagram.com/reel/XXXXXXXXXXX/</code>\n\n"
+            "💡 Carousels (multiple media) are supported."
+        )
+    await _edit(cb, text, kb([[btn("❌ انصراف" if lang == "fa" else "❌ Cancel", callback_data="ig:cancel", style="danger")]]))
+    await state.set_state(Flow.ig_link)
+
+
+@router.callback_query(F.data == "ig:cancel")
+async def cb_ig_cancel(cb: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    _IG_JOBS.pop(cb.from_user.id, None)
+    await _safe_answer(cb)
+    uid = cb.from_user.id
+    await _edit(cb, _home_text(uid), main_menu_kb(_is_admin(uid), _has_panel(uid), store.get_lang(uid), store.data["settings"].get("webapp_url", "")))
+
+
+@router.message(Flow.ig_link)
+async def handle_ig_link(message: Message, state: FSMContext) -> None:
+    u = message.from_user
+    if not u or not message.text:
+        return
+    uid = u.id
+    lang = store.get_lang(uid)
+    url = ig_service.parse_url(message.text)
+    if not url:
+        await message.answer(
+            "⚠️ <b>لینک معتبر نیست.</b> لطفاً فقط لینک اینستاگرام بفرستید (پست، ریلز یا IGTV عمومی).\n\n📸 دوباره تلاش کنید:"
+            if lang == "fa" else
+            "⚠️ <b>Invalid link.</b> Send a public Instagram post / Reel / IGTV link only.\n\n📸 Try again:",
+            parse_mode="HTML",
+        )
+        return  # stay in Flow.ig_link so the user can retry
+    wait = await message.answer(
+        "🔎 <b>در حال دریافت اطلاعات پست...</b>" if lang == "fa" else "🔎 <b>Fetching the post...</b>",
+        parse_mode="HTML",
+    )
+    try:
+        media = await asyncio.to_thread(ig_service.extract_media, url)
+    except Exception as exc:
+        msg = str(exc)
+        await wait.edit_text(
+            f"❌ <b>دریافت اطلاعات ناموفق بود.</b>\n<code>{html.escape(msg[:180])}</code>\n\nدوباره لینک را بفرستید."
+            if lang == "fa" else
+            f"❌ <b>Failed to fetch the post.</b>\n<code>{html.escape(msg[:180])}</code>\n\nSend the link again.",
+            parse_mode="HTML",
+        )
+        return
+    items = media.get("items") or []
+    if not items:
+        await wait.edit_text(
+            "❌ رسانه‌ای پیدا نشد — پست عمومی است؟"
+            if lang == "fa" else "❌ No media found — is the post public?",
+            parse_mode="HTML",
+        )
+        return
+    thumb = str(media.get("thumbnail") or "")
+    if thumb:
+        try:
+            cap = f"📸 <b>{html.escape(str(media.get('owner') or ''))}</b>\n{html.escape(str(media.get('title') or '')[:140])}"
+            await message.answer_photo(thumb, caption=cap[:480], parse_mode="HTML")
+        except Exception:
+            pass
+    await state.clear()
+    _IG_JOBS[uid] = {"url": url, "title": str(media.get("title") or "instagram")[:70],
+                     "owner": str(media.get("owner") or ""), "media": media}
+    rows = []
+    for idx, it in enumerate(items):
+        emo = "🎬" if it.get("kind") == "video" else "🖼"
+        rows.append([btn(f"{emo} {'ویدیو' if it.get('kind') == 'video' else 'عکس'} #{idx + 1}",
+                         callback_data=f"ig:dl:{idx}", style="primary")])
+    rows.append([btn("❌ انصراف" if lang == "fa" else "❌ Cancel", callback_data="ig:cancel", style="danger")])
+    n_vid = sum(1 for it in items if it.get("kind") == "video")
+    n_pic = len(items) - n_vid
+    txt = (
+        f"✅ <b>@{html.escape(str(media.get('owner') or ''))}</b>\n"
+        f"🎬 {n_vid} ویدیو | 🖼 {n_pic} عکس\n\n👇 رسانه مورد نظر را انتخاب کنید:"
+        if lang == "fa" else
+        f"✅ <b>@{html.escape(str(media.get('owner') or ''))}</b>\n"
+        f"🎬 {n_vid} video | 🖼 {n_pic} photo\n\n👇 Pick a media:"
+    )
+    try:
+        await wait.edit_text(txt, parse_mode="HTML", reply_markup=kb(rows), disable_web_page_preview=True)
+    except TelegramBadRequest:
+        try:
+            await wait.delete()
+        except Exception:
+            pass
+        await message.answer(txt, parse_mode="HTML", reply_markup=kb(rows))
+
+
+@router.callback_query(F.data.startswith("ig:dl:"))
+async def cb_ig_dl(cb: CallbackQuery) -> None:
+    uid = cb.from_user.id
+    lang = store.get_lang(uid)
+    job = _IG_JOBS.get(uid)
+    try:
+        idx = int(cb.data.split(":")[2])
+    except Exception:
+        idx = -1
+    items = ((job or {}).get("media") or {}).get("items") or []
+    if not job or idx < 0 or idx >= len(items):
+        await _safe_answer(cb, "⏳ این پیشنهاد منقضی شده — لینک را دوباره بفرستید." if lang == "fa" else "Expired — send the link again.", show_alert=True)
+        return
+    if uid in _IG_BUSY:
+        await _safe_answer(cb, "⏳ یک دانلود دیگر در جریان است — کمی صبر کنید." if lang == "fa" else "Another download is running — please wait.", show_alert=True)
+        return
+    item = items[idx]
+    await _safe_answer(cb, "⏳ دانلود شروع شد...")
+    if not cb.message:
+        return
+    _IG_BUSY.add(uid)
+    status = await cb.message.answer(
+        f"⏳ <b>در حال دانلود از اینستاگرام...</b>\n💡 بسته به حجم ممکن است تا یک دقیقه طول بکشد."
+        if lang == "fa" else
+        f"⏳ <b>Downloading from Instagram...</b>\n💡 This can take up to a minute.",
+        parse_mode="HTML",
+    )
+    tmp_dir = f"/tmp/ig_{uid}"
+    path = ""
+    try:
+        # Big videos: deliver through the server job system as a direct link
+        size = await asyncio.to_thread(ig_service.probe_size, item["url"]) if item.get("kind") == "video" else 0
+        mb = size / (1024 * 1024)
+        if item.get("kind") == "video" and mb > ig_service.MAX_TG_MB:
+            base = str(store.data["settings"].get("webapp_url") or "").strip()
+            if base.startswith("https://"):
+                desc = await ig_create_job(uid, job["url"], media=job["media"])
+                jid, fid = desc["jid"], f"i{idx}"
+                res = await ig_begin_download(jid, fid)
+                if not res.get("ok"):
+                    raise RuntimeError(res.get("error", "failed"))
+                deadline = asyncio.get_event_loop().time() + 20 * 60
+                while True:
+                    await asyncio.sleep(4)
+                    st = ig_job_status(jid)
+                    if not st.get("ok") or st.get("status") == "error":
+                        raise RuntimeError(str(st.get("error") or "download failed"))
+                    if st.get("status") == "done":
+                        break
+                    if asyncio.get_event_loop().time() > deadline:
+                        raise RuntimeError("timeout")
+                link = media_file_url("ig", jid, fid, base)
+                txt = (
+                    f"✅ <b>آماده شد!</b> (~{mb:.0f}MB)\n👇 برای ذخیره روی دکمه بزنید:"
+                    if lang == "fa" else
+                    f"✅ <b>Ready!</b> (~{mb:.0f}MB)\n👇 Tap to save:"
+                )
+                try:
+                    await status.edit_text(txt, parse_mode="HTML", reply_markup=kb([
+                        [btn("⬇️ دانلود فایل / Save file", url=link, style="success")],
+                        [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+                    ]), disable_web_page_preview=True)
+                except TelegramBadRequest:
+                    await cb.message.answer(txt, parse_mode="HTML", reply_markup=kb([
+                        [btn("⬇️ دانلود فایل / Save file", url=link, style="success")]]))
+                _IG_JOBS.pop(uid, None)
+                return
+        path = await asyncio.to_thread(ig_service.download, item, tmp_dir,
+                                       base_name=job.get("title") or "instagram")
+        title = (job.get("title") or "instagram")[:60]
+        if item.get("kind") == "video":
+            await cb.message.answer_video(
+                FSInputFile(path, filename=ig_service.safe_filename(title, "mp4")),
+                caption=f"📸 @{html.escape(job.get('owner') or '')}"[:200],
+                parse_mode="HTML",
+                supports_streaming=True,
+            )
+        else:
+            await cb.message.answer_photo(
+                FSInputFile(path, filename=ig_service.safe_filename(title, "jpg")),
+                caption=f"📸 @{html.escape(job.get('owner') or '')}"[:200],
+                parse_mode="HTML",
+            )
+        try:
+            await status.delete()
+        except Exception:
+            pass
+        _IG_JOBS.pop(uid, None)
+        await cb.message.answer(
+            "✅ <b>آماده شد!</b> برای دانلود بعدی لینک اینستاگرام بفرستید."
+            if lang == "fa" else
+            "✅ <b>Done!</b> Send another Instagram link anytime.",
+            parse_mode="HTML",
+            reply_markup=back_home_kb("m:home", lang),
+        )
+    except Exception as exc:
+        logger.exception("Instagram download failed for %s", uid)
+        msg = str(exc)
+        try:
+            await status.edit_text(
+                f"❌ <b>دانلود ناموفق بود:</b>\n<code>{html.escape(msg[:200])}</code>\n\n💡 دوباره لینک را بفرستید."
+                if lang == "fa" else
+                f"❌ <b>Download failed:</b>\n<code>{html.escape(msg[:200])}</code>\n\n💡 Send the link again.",
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
+    finally:
+        _IG_BUSY.discard(uid)
+        if path:
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+        try:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        except Exception:
+            pass
 
 
 # ==================== 3. WIREGUARD (WARP) — MAIN ENGINE (WarpScout architecture) ====================
@@ -648,7 +1014,9 @@ async def cb_wg_plat(cb: CallbackQuery) -> None:
             "🌐 <b>یکی از دو مدل آی‌پی را انتخاب کنید:</b>\n\n"
             "• <b>IPv4</b> — مسیر اصلی، سازگار با اکثر اپراتورها\n"
             "• <b>IPv6</b> — مسیر جایگزین؛ وقتی IPv4 کند یا قطع است امتحانش کنید\n\n"
-            "🛡 انتخاب اندپوینت سالم خودکار است؛ DNS هم داخل همه کانفیگ‌ها ساخته می‌شود."
+            "🛡 یا <b>ضد فیلترینگ AmneziaWG</b> را بزنید تا کانفیگ با سرور اختصاصی\n"
+            "(نویز QUIC/TLS + هدرهای مخفی) صادر شود — قوی‌ترین حالت برای اختلال سنگین.\n\n"
+            "🎯 انتخاب اندپوینت سالم خودکار است؛ DNS هم داخل همه کانفیگ‌ها ساخته می‌شود."
         )
     else:
         text = (
@@ -657,11 +1025,14 @@ async def cb_wg_plat(cb: CallbackQuery) -> None:
             "🌐 <b>Pick one of the two IP modes:</b>\n\n"
             "• <b>IPv4</b> — main path, works on most carriers\n"
             "• <b>IPv6</b> — alternative path; try it when IPv4 is slow or blocked\n\n"
-            "🛡 Healthy endpoint selection is automatic; DNS is built into every config."
+            "🛡 Or tap <b>Anti-Filter AmneziaWG</b> to get a config on our dedicated\n"
+            "server (QUIC/TLS junk + hidden headers) — strongest under heavy shutdowns.\n\n"
+            "🎯 Healthy endpoint selection is automatic; DNS is built into every config."
         )
     markup = kb([
         [btn("🌐 IPv4", callback_data=f"wg:mode:ipv4:{platform}", style="primary")],
         [btn("🌐 IPv6", callback_data=f"wg:mode:ipv6:{platform}", style="primary")],
+        [btn("🛡 ضد فیلترینگ (AmneziaWG)" if lang == "fa" else "🛡 Anti-Filter (AmneziaWG)", callback_data=f"wg:mode:awg:{platform}", style="success")],
         [btn("🔙 تغییر دستگاه" if lang == "fa" else "🔙 Change device", callback_data="wg:home", style="primary")],
         [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
     ])

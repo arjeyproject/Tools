@@ -27,7 +27,21 @@ YT_URL_RE = re.compile(
 )
 
 MAX_MB = 45          # Telegram Bot API safe cap
-WEB_MAX_MB = 1536    # mini-app HTTP delivery cap (~1.5 GB), disk-guarded upstream
+WEB_MAX_MB = 1536    # mini-app HTTP delivery cap baseline (~1.5 GB); raised dynamically by disk
+
+
+def web_cap_mb() -> int:
+    """Disk-aware dynamic ceiling for HTTP-delivered files.
+
+    Scales with free space (55% of it) between 256 MB and 2048 MB so big
+    YouTube downloads survive the ffmpeg merge without filling the disk.
+    """
+    try:
+        import shutil as _shutil
+        free = _shutil.disk_usage("/app/data").free / (1024 * 1024)
+    except Exception:
+        free = 4096.0
+    return int(max(256, min(2048, free * 0.55)))
 
 # Two WARP tunnels (sing-box wireguard endpoints on the host). The primary is
 # overridable via env; an empty env var must NOT disable it.
@@ -70,9 +84,13 @@ def _client_variants() -> list[dict[str, Any]]:
 
 
 def _attempts(max_len: int | None = None) -> list[dict[str, Any]]:
-    """Ordered (proxy, extractor-args) combos tried until one succeeds."""
+    """Ordered (proxy, extractor-args) combos tried until one succeeds.
+
+    V4.3: WARP SOCKS tunnels first — the bare VPS IP now consistently trips
+    YouTube's bot check, so the direct egress is the last-resort fallback.
+    """
     out: list[dict[str, Any]] = []
-    for px in (None, PROXY, PROXY2):
+    for px in (PROXY, PROXY2, None):
         for client_args in _client_variants():
             combo = dict(client_args)
             if px:
@@ -129,7 +147,7 @@ def friendly_error(exc: Exception) -> str:
     return s[:200]
 
 
-def extract_info(url: str, timeout_sec: int = _ATTEMPT_TIMEOUT, max_attempts: int = 10) -> dict[str, Any]:
+def extract_info(url: str, timeout_sec: int = _ATTEMPT_TIMEOUT, max_attempts: int = 16) -> dict[str, Any]:
     """Resilient metadata extraction — run via asyncio.to_thread.
 
     Walks proxy/client fallbacks; raises the last (friendly) error if all fail.
@@ -190,7 +208,7 @@ def pick_choices(info: dict[str, Any], max_mb: int = MAX_MB) -> dict[str, dict[s
         if telegram_mode and duration > 1800 and h > 480:
             continue  # long videos: skip the big qualities entirely (TG cap)
         if duration > 7200:
-            continue  # >2h: refuse everything, disk is precious
+            continue  # >2h video: refuse MP4 (merge would eat the disk)
         v = max(
             (int(f.get("filesize") or f.get("filesize_approx") or 0)
              for f in fmts
@@ -205,7 +223,8 @@ def pick_choices(info: dict[str, Any], max_mb: int = MAX_MB) -> dict[str, dict[s
         n += 1
         choices[f"v{n}"] = {"kind": "mp4", "height": h, "size_bytes": total}
 
-    mp3_size = a_min if 0 < a_min <= cap else 0
+    # MP3 stays available for long videos as long as the estimate fits the cap
+    mp3_size = a_min if 0 < a_min <= cap and duration <= 4 * 3600 else 0
     if mp3_size:
         n += 1
         choices[f"a{n}"] = {"kind": "mp3", "height": None, "size_bytes": mp3_size}

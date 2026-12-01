@@ -58,7 +58,8 @@ def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "f
         mid_row.append(btn("📶 Clean IPs by Operator", callback_data="m:isp", style="primary"))
         rows.append(mid_row)
         rows.extend([
-            [btn("🎬 YouTube Downloader", callback_data="yt:open", style="success")],
+            [btn("🎬 YouTube Downloader", callback_data="yt:open", style="success"),
+             btn("📸 Instagram", callback_data="ig:open", style="primary")],
             [btn("📱 Apps", callback_data="m:apps", style="primary"), btn("📖 Guide", callback_data="m:guide", style="primary")],
             [btn("💬 Support", callback_data="m:support", style="primary"), btn("🇮🇷 فارسی", callback_data="m:lang", style="primary")],
         ])
@@ -76,7 +77,8 @@ def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "f
     mid_row_fa.append(btn("📶 آی‌پی تمیز اپراتورها", callback_data="m:isp", style="primary"))
     rows.append(mid_row_fa)
     rows.extend([
-        [btn("🎬 دانلودر یوتیوب", callback_data="yt:open", style="success")],
+        [btn("🎬 دانلودر یوتیوب", callback_data="yt:open", style="success"),
+         btn("📸 اینستاگرام", callback_data="ig:open", style="primary")],
         [btn("📱 برنامه‌ها", callback_data="m:apps", style="primary"), btn("📖 آموزش اتصال", callback_data="m:guide", style="primary")],
         [btn("💬 پشتیبانی", callback_data="m:support", style="primary"), btn("🌐 English", callback_data="m:lang", style="primary")],
     ])

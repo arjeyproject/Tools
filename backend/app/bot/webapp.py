@@ -11,11 +11,13 @@ import shutil
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qsl, quote
+from urllib.parse import parse_qsl, quote, urlparse
 
+import httpx
 from aiohttp import web
 
 from app.bot import awg_manager
+from app.bot import ig_service
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
 from app.bot.warp_builder import build_warp_bundle, register_real_warp_device
 from app.bot.webapp_ui import MINI_APP_HTML
@@ -27,21 +29,43 @@ from app.bot.yt_service import (
     parse_url as yt_parse_url,
     pick_choices as yt_pick_choices,
     safe_filename as yt_safe_filename,
+    web_cap_mb,
 )
 from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-# V4.2 Mini App — mirrors the bot menu:
+# V4.3 Mini App — mirrors the bot menu:
 # WG maker (WARP clean endpoints), Anti-Filter AmneziaWG configs (own server),
-# MTProto, Clean IPs, YouTube downloader with thumbnails, in-app downloads and
-# HTTP file delivery (bypasses the Telegram 45 MB cap), support, language.
+# MTProto, Clean IPs, YouTube downloader with thumbnails (served through the
+# origin /thumb proxy so they render inside Iran), Instagram downloader,
+# in-app downloads and HTTP file delivery (bypasses the Telegram 45 MB cap),
+# support, language.
 
-_WEB_YT_JOBS: dict[str, dict] = {}
+# --------------------------- media job store ---------------------------
+# Both the Mini App HTTP handlers and the Telegram bot (same process) use
+# these module-level helpers, so a big download started from the bot is
+# delivered through the same HTTP file endpoint as an in-app download.
+
+_WEB_YT_JOBS: dict[str, dict] = {}   # jid -> job (kind=yt)
+_WEB_IG_JOBS: dict[str, dict] = {}   # jid -> job (kind=ig)
+_JOBS_TTL_SEC = 45 * 60
 _YT_SEM = asyncio.Semaphore(2)
-_YT_TTL_SEC = 45 * 60
+_IG_SEM = asyncio.Semaphore(2)
 _YT_CACHE_DIR = Path("/app/data/ytcache")
-_YT_MIN_FREE_MB = 2300
+_IG_CACHE_DIR = Path("/app/data/igcache")
+
+_THUMB_CACHE: dict[str, tuple[float, str, bytes]] = {}
+_THUMB_TTL_SEC = 3600
+_THUMB_MAX_BYTES = 6 * 1024 * 1024
+_THUMB_OK_HOSTS = (
+    "i.ytimg.com", "img.youtube.com", "i9.ytimg.com", "yt3.ggpht.com",
+    "yt3.googleusercontent.com",
+)
+_THUMB_OK_SUFFIXES = (".cdninstagram.com", ".fbcdn.net", ".cdninstagram.net")
+
+_UA_BROWSER = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+               "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
 
 def verify_telegram_init_data(init_data: str, bot_token: str) -> dict | None:
@@ -79,6 +103,233 @@ def _content_disposition(fname: str) -> str:
     utf8_name = quote(fname)
     return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{utf8_name}"
 
+
+def _free_disk_mb() -> float:
+    try:
+        return shutil.disk_usage("/app/data").free / (1024 * 1024)
+    except Exception:
+        return 99_999.0
+
+
+def _disk_ok(size_bytes: float, merge_factor: float = 2.35, extra_mb: float = 250) -> bool:
+    """Enough head-room for download + ffmpeg merge + safety."""
+    need = size_bytes / (1024 * 1024) * merge_factor + extra_mb
+    return _free_disk_mb() >= max(need, 400)
+
+
+# --------------------------- shared job helpers ---------------------------
+
+def _new_job(kind: str, uid: int, url: str, title: str, thumbnail: str,
+             who: str, duration: int, cache_dir: Path) -> tuple[str, dict]:
+    jid = secrets.token_urlsafe(9)
+    job_dir = cache_dir / jid
+    job_dir.mkdir(parents=True, exist_ok=True)
+    job = {
+        "kind": kind, "uid": uid, "url": url, "title": title,
+        "thumbnail": thumbnail, "who": who, "duration": duration,
+        "created_ts": time.time(), "dir": str(job_dir),
+        "dl": {"status": "idle", "fid": "", "pct": 0, "speed": 0, "eta": 0,
+               "error": "", "filepath": "", "size": 0},
+    }
+    if kind == "yt":
+        _WEB_YT_JOBS[jid] = job
+    else:
+        _WEB_IG_JOBS[jid] = job
+    return jid, job
+
+
+def _jobs_cleanup() -> None:
+    now = time.time()
+    for store_ in (_WEB_YT_JOBS, _WEB_IG_JOBS):
+        stale = [jid for jid, j in store_.items() if now - j.get("created_ts", now) > _JOBS_TTL_SEC]
+        for jid in stale:
+            job = store_.pop(jid, None)
+            if job:
+                shutil.rmtree(job.get("dir") or "", ignore_errors=True)
+    for cache in (_YT_CACHE_DIR, _IG_CACHE_DIR):
+        try:
+            if cache.exists():
+                for p in cache.iterdir():
+                    try:
+                        if now - p.stat().st_mtime > _JOBS_TTL_SEC:
+                            shutil.rmtree(p, ignore_errors=True)
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+
+def _spawn_media_download(jid: str, job: dict, fid: str, sem: asyncio.Semaphore,
+                          runner_fn, merge_factor: float) -> dict:
+    """Common download kickoff: guards + background task + status dict."""
+    dl = job["dl"]
+    if dl["status"] == "downloading":
+        return {"ok": True, "already": True}
+    if dl["status"] == "done" and dl["fid"] == fid:
+        return {"ok": True, "already": True, "ready": True}
+    choice = job.get("choices", {}).get(fid) if job["kind"] == "yt" else _ig_item(job, fid)
+    size_bytes = (choice or {}).get("size_bytes") or 0
+    merge = 1.35 if (choice or {}).get("kind") in ("photo", "mp3", "audio") else merge_factor
+    if size_bytes and not _disk_ok(size_bytes, merge_factor=merge):
+        return {"ok": False, "error": "Server disk busy — try again later", "status": 503}
+    busy = sum(1 for j in (_WEB_YT_JOBS | _WEB_IG_JOBS).values() if j["dl"]["status"] == "downloading")
+    if busy >= 2:
+        return {"ok": False, "error": "Servers are busy — try again in a minute", "status": 429}
+    dl.update({"status": "downloading", "fid": fid, "pct": 0, "speed": 0, "eta": 0, "error": "", "filepath": ""})
+
+    def _pcb(state: dict) -> None:
+        dl.update(state)
+
+    async def _runner() -> None:
+        try:
+            async with sem:
+                path = await asyncio.to_thread(runner_fn, job, fid, _pcb)
+            size = 0
+            try:
+                size = Path(path).stat().st_size
+            except Exception:
+                pass
+            dl.update({"status": "done", "pct": 100, "filepath": path, "size": size, "eta": 0})
+        except Exception as exc:
+            dl.update({"status": "error", "error": str(exc)[:220]})
+            logger.warning("web %s job %s failed: %s", job["kind"], jid, str(exc)[:180])
+
+    asyncio.create_task(_runner())
+    return {"ok": True}
+
+
+def _job_status_payload(job: dict) -> dict:
+    dl = job["dl"]
+    return {
+        "ok": True, "status": dl["status"], "fid": dl["fid"], "pct": dl["pct"],
+        "speed": dl["speed"], "eta": dl["eta"], "error": dl["error"],
+        "size": dl["size"], "title": job["title"], "thumbnail": job["thumbnail"],
+        "kind": job["kind"],
+    }
+
+
+# --------------------------- YouTube job helpers (bot + web) ---------------------------
+
+async def yt_create_job(uid: int, url: str, info: dict | None = None,
+                        choices: dict | None = None, max_mb: int | None = None) -> dict:
+    """Extract (when needed) + register a YT job. Raises RuntimeError."""
+    if max_mb is None:
+        max_mb = max(WEB_MAX_MB, web_cap_mb())
+    if info is None:
+        info = await asyncio.to_thread(yt_extract_info, url)
+    if choices is None:
+        choices = yt_pick_choices(info, max_mb=max_mb)
+    if not choices:
+        raise RuntimeError("هیچ خروجی قابل ارسالی پیدا نشد — ویدیو خیلی طولانی یا محدود است.")
+    jid, job = _new_job(
+        "yt", uid, url, str(info.get("title") or "video")[:90],
+        str(info.get("thumbnail") or ""), str(info.get("uploader") or info.get("channel") or "")[:60],
+        int(info.get("duration") or 0), _YT_CACHE_DIR,
+    )
+    job["choices"] = choices
+    return {"jid": jid, "job": job}
+
+
+def yt_register_job(uid: int, url: str, info: dict, choices: dict) -> dict:
+    jid, job = _new_job(
+        "yt", uid, url, str(info.get("title") or "video")[:90],
+        str(info.get("thumbnail") or ""), str(info.get("uploader") or info.get("channel") or "")[:60],
+        int(info.get("duration") or 0), _YT_CACHE_DIR,
+    )
+    job["choices"] = choices
+    return {"jid": jid, "job": job}
+
+
+def _yt_runner(job: dict, fid: str, pcb) -> str:
+    return yt_download(job["url"], job["choices"][fid], job["dir"], pcb)
+
+
+async def yt_begin_download(jid: str, fid: str) -> dict:
+    job = _WEB_YT_JOBS.get(jid)
+    if job is None or fid not in job.get("choices", {}):
+        return {"ok": False, "error": "Job expired — fetch info again", "status": 404}
+    return _spawn_media_download(jid, job, fid, _YT_SEM, _yt_runner, merge_factor=2.35)
+
+
+def yt_job_status(jid: str) -> dict:
+    job = _WEB_YT_JOBS.get(jid)
+    if job is None:
+        return {"ok": False, "error": "Job expired", "status": 404}
+    return _job_status_payload(job)
+
+
+# --------------------------- Instagram job helpers (bot + web) ---------------------------
+
+async def ig_create_job(uid: int, url: str, media: dict | None = None) -> dict:
+    """Extract (when needed) + register an IG job. Raises RuntimeError."""
+    if media is None:
+        media = await asyncio.to_thread(ig_service.extract_media, url)
+    items = media.get("items") or []
+    if not items:
+        raise RuntimeError("رسانه‌ای برای این پست پیدا نشد — پست عمومی است؟")
+    jid, job = _new_job(
+        "ig", uid, url, str(media.get("title") or "instagram")[:90],
+        str(media.get("thumbnail") or ""), str(media.get("owner") or "")[:60],
+        int(media.get("duration") or 0), _IG_CACHE_DIR,
+    )
+    choices: dict[str, dict] = {}
+    for idx, it in enumerate(items):
+        size = await asyncio.to_thread(ig_service.probe_size, it["url"]) if it.get("kind") == "video" else 0
+        it = dict(it)
+        it["size_bytes"] = size
+        choices[f"i{idx}"] = it
+    job["choices"] = choices
+    job["shortcode"] = media.get("shortcode", "")
+    return {"jid": jid, "job": job}
+
+
+def ig_register_job(uid: int, url: str, media: dict) -> dict:
+    """Register a job from already-extracted media (sizes probed lazily)."""
+    items = media.get("items") or []
+    jid, job = _new_job(
+        "ig", uid, url, str(media.get("title") or "instagram")[:90],
+        str(media.get("thumbnail") or ""), str(media.get("owner") or "")[:60],
+        int(media.get("duration") or 0), _IG_CACHE_DIR,
+    )
+    job["choices"] = {
+        f"i{idx}": dict(it, size_bytes=0) for idx, it in enumerate(items)
+    }
+    job["shortcode"] = media.get("shortcode", "")
+    return {"jid": jid, "job": job}
+
+
+def _ig_item(job: dict, fid: str) -> dict | None:
+    return job.get("choices", {}).get(fid)
+
+
+def _ig_runner(job: dict, fid: str, pcb) -> str:
+    item = job["choices"][fid]
+    return ig_service.download(item, job["dir"], pcb, base_name=job.get("shortcode") or "instagram")
+
+
+async def ig_begin_download(jid: str, fid: str) -> dict:
+    job = _WEB_IG_JOBS.get(jid)
+    if job is None or fid not in job.get("choices", {}):
+        return {"ok": False, "error": "Job expired — fetch info again", "status": 404}
+    item = job["choices"][fid]
+    if item.get("kind") == "video" and not item.get("size_bytes"):
+        item["size_bytes"] = await asyncio.to_thread(ig_service.probe_size, item["url"])
+    return _spawn_media_download(jid, job, fid, _IG_SEM, _ig_runner, merge_factor=1.35)
+
+
+def ig_job_status(jid: str) -> dict:
+    job = _WEB_IG_JOBS.get(jid)
+    if job is None:
+        return {"ok": False, "error": "Job expired", "status": 404}
+    return _job_status_payload(job)
+
+
+def media_file_url(kind: str, jid: str, fid: str, base_url: str) -> str:
+    base = (base_url or "").rstrip("/")
+    return f"{base}/api/v4.1/{kind}/file?jid={quote(jid)}&fid={quote(fid)}"
+
+
+# --------------------------- server ---------------------------
 
 async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) -> web.AppRunner:
     app = web.Application(client_max_size=2 * 1024 * 1024)
@@ -118,29 +369,11 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
             return {"locked": True, "lock_type": "yt", "lock_text": cfg.get("yt_lock_text", ""), "lock_url": yt_url}
         return None
 
-    def _yt_cleanup() -> None:
-        now = time.time()
-        stale = [jid for jid, j in _WEB_YT_JOBS.items() if now - j.get("created_ts", now) > _YT_TTL_SEC]
-        for jid in stale:
-            job = _WEB_YT_JOBS.pop(jid, None)
-            if job:
-                shutil.rmtree(job.get("dir") or "", ignore_errors=True)
-        try:
-            if _YT_CACHE_DIR.exists():
-                for p in _YT_CACHE_DIR.iterdir():
-                    try:
-                        if now - p.stat().st_mtime > _YT_TTL_SEC:
-                            shutil.rmtree(p, ignore_errors=True)
-                    except Exception:
-                        continue
-        except Exception:
-            pass
-
     async def handle_index(request: web.Request) -> web.Response:
         return web.Response(text=MINI_APP_HTML, content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"})
 
     async def handle_health(request: web.Request) -> web.Response:
-        return web.json_response({"ok": True, "service": "autovless_miniapp", "v": "v4.2"})
+        return web.json_response({"ok": True, "service": "autovless_miniapp", "v": "v4.3"})
 
     async def handle_bootstrap(request: web.Request) -> web.Response:
         cfg = store.data["settings"]
@@ -270,38 +503,57 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
                     pass
         return web.json_response({"ok": True, "ticket_id": tno})
 
+    # ---------- thumbnail proxy (renders inside Iran: i.ytimg.com is blocked there) ----------
+    def _thumb_host_ok(host: str) -> bool:
+        host = (host or "").lower()
+        return host in _THUMB_OK_HOSTS or any(host.endswith(sfx) for sfx in _THUMB_OK_SUFFIXES)
+
+    async def handle_thumb(request: web.Request) -> web.Response:
+        u_raw = request.query.get("url", "").strip()
+        if not u_raw.startswith("https://"):
+            return web.json_response({"ok": False, "error": "bad url"}, status=400)
+        pr = urlparse(u_raw)
+        if not _thumb_host_ok(pr.hostname or ""):
+            return web.json_response({"ok": False, "error": "host not allowed"}, status=403)
+        hit = _THUMB_CACHE.get(u_raw)
+        now = time.time()
+        if hit and now - hit[0] < _THUMB_TTL_SEC:
+            return web.Response(body=hit[2], content_type=hit[1],
+                                headers={"Cache-Control": "public, max-age=1800"})
+        headers = {"User-Agent": _UA_BROWSER, "Accept": "image/*,*/*;q=0.8",
+                   "Referer": "https://www.instagram.com/"}
+        try:
+            async with httpx.AsyncClient(timeout=10, follow_redirects=True, headers=headers) as cl:
+                r = await cl.get(u_raw)
+        except Exception:
+            return web.json_response({"ok": False, "error": "fetch failed"}, status=504)
+        ctype = (r.headers.get("content-type") or "image/jpeg").split(";")[0].strip()
+        if r.status_code != 200 or not ctype.startswith("image/") or len(r.content) > _THUMB_MAX_BYTES:
+            return web.json_response({"ok": False, "error": "no thumb"}, status=404)
+        if len(_THUMB_CACHE) > 140:
+            for k in sorted(_THUMB_CACHE, key=lambda k: _THUMB_CACHE[k][0])[:60]:
+                _THUMB_CACHE.pop(k, None)
+        _THUMB_CACHE[u_raw] = (now, ctype, r.content)
+        return web.Response(body=r.content, content_type=ctype,
+                            headers={"Cache-Control": "public, max-age=1800"})
+
     # ---------- YouTube (thumbnail + in-app download + big files) ----------
     async def handle_yt_info(request: web.Request) -> web.Response:
         u = _auth_user(request)
         if not u:
             return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
-        _yt_cleanup()
+        _jobs_cleanup()
         body = await _safe_json(request)
         url = yt_parse_url(str(body.get("url", "")))
         if not url:
             return web.json_response({"ok": False, "error": "Invalid YouTube URL"}, status=400)
         try:
-            info = await asyncio.to_thread(yt_extract_info, url)
+            desc = await yt_create_job(u["id"], url, max_mb=max(WEB_MAX_MB, web_cap_mb()))
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)[:200]}, status=502)
-        choices = yt_pick_choices(info, max_mb=WEB_MAX_MB)
-        if not choices:
-            return web.json_response({"ok": False, "error": "No deliverable quality (too long or restricted)"}, status=400)
-        jid = secrets.token_urlsafe(9)
-        title = str(info.get("title") or "video")[:90]
-        duration = int(info.get("duration") or 0)
-        job_dir = _YT_CACHE_DIR / jid
-        job_dir.mkdir(parents=True, exist_ok=True)
-        _WEB_YT_JOBS[jid] = {
-            "uid": u["id"], "url": url, "title": title, "choices": choices,
-            "thumbnail": str(info.get("thumbnail") or ""),
-            "channel": str(info.get("uploader") or info.get("channel") or "")[:60],
-            "duration": duration, "created_ts": time.time(), "dir": str(job_dir),
-            "dl": {"status": "idle", "fid": "", "pct": 0, "speed": 0, "eta": 0,
-                   "error": "", "filepath": "", "size": 0},
-        }
+        job = desc["job"]
         out = []
-        for fid, ch in choices.items():
+        for fid, ch in job["choices"].items():
             mb = ch["size_bytes"] / (1024 * 1024)
             out.append({
                 "id": fid,
@@ -311,61 +563,26 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
                 "label": yt_choice_label(ch),
                 "tg_ok": mb <= 45,
             })
-        thumb = _WEB_YT_JOBS[jid]["thumbnail"]
         return web.json_response({
-            "ok": True, "job_id": jid, "title": title, "duration": duration,
-            "channel": _WEB_YT_JOBS[jid]["channel"], "thumbnail": thumb, "choices": out,
+            "ok": True, "job_id": desc["jid"], "title": job["title"],
+            "duration": job["duration"], "channel": job["who"],
+            "thumbnail": job["thumbnail"], "choices": out,
         })
 
     async def handle_yt_start(request: web.Request) -> web.Response:
         u = _auth_user(request)
-        jid = str((await _safe_json(request)).get("job_id", "")).strip()
-        fid = str((await _safe_json(request)).get("fid", "")).strip()
+        body = await _safe_json(request)
+        jid = str(body.get("job_id", "")).strip()
+        fid = str(body.get("fid", "")).strip()
         job = _WEB_YT_JOBS.get(jid)
         if job is None:
             return web.json_response({"ok": False, "error": "Job expired — fetch info again"}, status=404)
-        if u and job["uid"] != u["id"] and not (u and u.get("is_admin")):
+        if u and job["uid"] != u["id"] and not u.get("is_admin"):
             return web.json_response({"ok": False, "error": "Not your job"}, status=403)
-        if fid not in job["choices"]:
-            return web.json_response({"ok": False, "error": "Job expired — fetch info again"}, status=404)
-        dl = job["dl"]
-        if dl["status"] == "downloading":
-            return web.json_response({"ok": True, "already": True})
-        if dl["status"] == "done" and dl["fid"] == fid:
-            return web.json_response({"ok": True, "already": True, "ready": True})
-        try:
-            free_mb = shutil.disk_usage("/app/data").free / (1024 * 1024)
-        except Exception:
-            free_mb = 99999
-        need_mb = job["choices"][fid]["size_bytes"] / (1024 * 1024) * 1.15 + 150
-        if free_mb < max(_YT_MIN_FREE_MB, need_mb):
-            return web.json_response({"ok": False, "error": "Server disk busy — try again later"}, status=503)
-        busy = sum(1 for j in _WEB_YT_JOBS.values() if j["dl"]["status"] == "downloading")
-        if busy >= 2:
-            return web.json_response({"ok": False, "error": "Servers are busy — try again in a minute"}, status=429)
-        dl.update({"status": "downloading", "fid": fid, "pct": 0, "speed": 0, "eta": 0, "error": "", "filepath": ""})
-
-        def _pcb(state: dict) -> None:
-            dl.update(state)
-
-        async def _runner() -> None:
-            try:
-                async with _YT_SEM:
-                    path = await asyncio.to_thread(
-                        yt_download, job["url"], job["choices"][fid], job["dir"], _pcb,
-                    )
-                size = 0
-                try:
-                    size = Path(path).stat().st_size
-                except Exception:
-                    pass
-                dl.update({"status": "done", "pct": 100, "filepath": path, "size": size, "eta": 0})
-            except Exception as exc:
-                dl.update({"status": "error", "error": str(exc)[:220]})
-                logger.warning("web yt job %s failed: %s", jid, str(exc)[:180])
-
-        asyncio.create_task(_runner())
-        return web.json_response({"ok": True})
+        res = await yt_begin_download(jid, fid)
+        if not res.get("ok"):
+            return web.json_response({"ok": False, "error": res.get("error", "failed")}, status=res.get("status", 500))
+        return web.json_response(res)
 
     async def handle_yt_status(request: web.Request) -> web.Response:
         u = _auth_user(request)
@@ -375,11 +592,27 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
             return web.json_response({"ok": False, "error": "Job expired"}, status=404)
         if u and job["uid"] != u["id"] and not u.get("is_admin"):
             return web.json_response({"ok": False, "error": "Not your job"}, status=403)
+        return web.json_response(yt_job_status(jid))
+
+    def _serve_media_file(request: web.Request, job: dict, fid: str) -> web.Response:
         dl = job["dl"]
-        return web.json_response({
-            "ok": True, "status": dl["status"], "fid": dl["fid"], "pct": dl["pct"],
-            "speed": dl["speed"], "eta": dl["eta"], "error": dl["error"],
-            "size": dl["size"], "title": job["title"], "thumbnail": job["thumbnail"],
+        if fid != dl.get("fid") or dl.get("status") != "done" or not dl.get("filepath"):
+            return web.json_response({
+                "ok": False,
+                "error": "still_downloading" if dl.get("status") == "downloading" else "File not ready — start the download first",
+            }, status=409 if dl.get("status") == "downloading" else 404)
+        path = Path(dl["filepath"])
+        if not path.exists():
+            return web.json_response({"ok": False, "error": "File expired"}, status=404)
+        ch = job.get("choices", {}).get(fid, {})
+        kind = ch.get("kind", "mp4")
+        ext = {"mp3": "mp3", "photo": "jpg", "audio": "mp3"}.get(kind, "mp4")
+        fname = yt_safe_filename(job["title"], ext) if job["kind"] == "yt" else ig_service.safe_filename(job["title"], ext)
+        ctype = {"mp3": "audio/mpeg", "photo": "image/jpeg"}.get(kind, "video/mp4")
+        return web.FileResponse(path, headers={
+            "Content-Disposition": _content_disposition(fname),
+            "Content-Type": ctype,
+            "Accept-Ranges": "bytes",
         })
 
     async def handle_yt_file(request: web.Request) -> web.Response:
@@ -393,25 +626,85 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
             return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
         if not job or (u and job["uid"] != u["id"] and not u.get("is_admin")):
             return web.json_response({"ok": False, "error": "Job expired — fetch info again"}, status=404)
-        dl = job["dl"]
-        if fid != dl.get("fid") or dl.get("status") != "done" or not dl.get("filepath"):
-            return web.json_response({
-                "ok": False,
-                "error": "still_downloading" if dl.get("status") == "downloading" else "File not ready — start the download first",
-            }, status=409 if dl.get("status") == "downloading" else 404)
-        path = Path(dl["filepath"])
-        if not path.exists():
-            return web.json_response({"ok": False, "error": "File expired"}, status=404)
-        kind = job["choices"].get(fid, {}).get("kind", "mp4")
-        ext = "mp3" if kind == "mp3" else "mp4"
-        fname = yt_safe_filename(job["title"], ext)
-        ctype = "audio/mpeg" if ext == "mp3" else "video/mp4"
-        resp = web.FileResponse(path, headers={
-            "Content-Disposition": _content_disposition(fname),
-            "Content-Type": ctype,
-            "Accept-Ranges": "bytes",
+        return _serve_media_file(request, job, fid)
+
+    # ---------- Instagram (thumbnail + in-app download + HTTP delivery) ----------
+    async def handle_ig_info(request: web.Request) -> web.Response:
+        u = _auth_user(request)
+        if not u:
+            return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        _jobs_cleanup()
+        body = await _safe_json(request)
+        url = ig_service.parse_url(str(body.get("url", "")))
+        if not url:
+            return web.json_response({"ok": False, "error": "Invalid Instagram URL"}, status=400)
+        try:
+            desc = await ig_create_job(u["id"], url)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)[:200]}, status=502)
+        job = desc["job"]
+        out = []
+        for fid, it in job["choices"].items():
+            mb = (it.get("size_bytes") or 0) / (1024 * 1024)
+            out.append({
+                "id": fid,
+                "kind": it.get("kind", "video"),
+                "size_mb": round(mb),
+                "label": ("Video (MP4)" if it.get("kind") == "video" else "Photo"),
+                "duration": int(it.get("duration") or 0),
+                "tg_ok": mb <= 45 or mb == 0,
+            })
+        return web.json_response({
+            "ok": True, "job_id": desc["jid"], "title": job["title"],
+            "owner": job["who"], "duration": job["duration"],
+            "thumbnail": job["thumbnail"], "items": out,
         })
-        return resp
+
+    async def handle_ig_start(request: web.Request) -> web.Response:
+        u = _auth_user(request)
+        body = await _safe_json(request)
+        jid = str(body.get("job_id", "")).strip()
+        fid = str(body.get("fid", "")).strip()
+        job = _WEB_IG_JOBS.get(jid)
+        if job is None:
+            return web.json_response({"ok": False, "error": "Job expired — fetch info again"}, status=404)
+        if u and job["uid"] != u["id"] and not u.get("is_admin"):
+            return web.json_response({"ok": False, "error": "Not your job"}, status=403)
+        res = await ig_begin_download(jid, fid)
+        if not res.get("ok"):
+            return web.json_response({"ok": False, "error": res.get("error", "failed")}, status=res.get("status", 500))
+        return web.json_response(res)
+
+    async def handle_ig_status(request: web.Request) -> web.Response:
+        u = _auth_user(request)
+        jid = request.query.get("jid", "").strip()
+        job = _WEB_IG_JOBS.get(jid)
+        if job is None:
+            return web.json_response({"ok": False, "error": "Job expired"}, status=404)
+        if u and job["uid"] != u["id"] and not u.get("is_admin"):
+            return web.json_response({"ok": False, "error": "Not your job"}, status=403)
+        return web.json_response(ig_job_status(jid))
+
+    async def handle_ig_file(request: web.Request) -> web.Response:
+        u = _auth_user(request)
+        jid = request.query.get("jid", "").strip()
+        fid = request.query.get("fid", "").strip()
+        job = _WEB_IG_JOBS.get(jid)
+        if u is None and not job:
+            return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        if not job or (u and job["uid"] != u["id"] and not u.get("is_admin")):
+            return web.json_response({"ok": False, "error": "Job expired — fetch info again"}, status=404)
+        return _serve_media_file(request, job, fid)
+
+    # ---------- legacy subscription links (old worker deployments) ----------
+    async def handle_sub(request: web.Request) -> web.Response:
+        return web.Response(
+            status=410,
+            text=("This subscription endpoint is no longer served here.\n"
+                  "Open the bot and use the Mini App for the current configs.\n"
+                  "این لینک اشتراک قدیمی دیگر سرو نمی‌شود — ربات را باز کنید."),
+            content_type="text/plain", charset="utf-8",
+        )
 
     # ---------- routes ----------
     app.router.add_get("/", handle_index)
@@ -426,14 +719,20 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         app.router.add_get(f"{pref}/ips", handle_ips)
         app.router.add_get(f"{pref}/mtproto", handle_mtproto)
         app.router.add_post(f"{pref}/support/ticket", handle_support_ticket)
+        app.router.add_get(f"{pref}/thumb", handle_thumb)
         app.router.add_post(f"{pref}/yt/info", handle_yt_info)
         app.router.add_post(f"{pref}/yt/start", handle_yt_start)
         app.router.add_get(f"{pref}/yt/status", handle_yt_status)
         app.router.add_get(f"{pref}/yt/file", handle_yt_file)
+        app.router.add_post(f"{pref}/ig/info", handle_ig_info)
+        app.router.add_post(f"{pref}/ig/start", handle_ig_start)
+        app.router.add_get(f"{pref}/ig/status", handle_ig_status)
+        app.router.add_get(f"{pref}/ig/file", handle_ig_file)
+    app.router.add_route("*", "/sub/{tail:.*}", handle_sub)
 
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
-    logger.info("Mini App server (V4.2) listening on :%s", port)
+    logger.info("Mini App server (V4.3) listening on :%s", port)
     return runner
