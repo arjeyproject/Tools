@@ -1,16 +1,16 @@
 """YouTube downloader service shared by the Telegram bot and the Mini App.
 
 Uses yt-dlp (imported lazily so the app still boots if it is missing).
-Delivery is capped at a Telegram-Bot-API-safe size (45 MB).
 
-Resilience (V4.1.2):
-  - Two WARP SOCKS5 egress tunnels on the host (:25345, :25346) with different
-    Cloudflare IPs; every job walks the tunnels in order, so a flagged IP no
-    longer kills downloads ("Sign in to confirm you're not a bot").
-  - Per tunnel: web client + bgutil POT provider (best quality), then the
-    android client (login-free fallback), then tv_simply + POT.
-  - Each attempt runs under a watchdog so a hanging client is abandoned and
-    the chain continues.
+Resilience (V4.2):
+  - Attempt chain walks: DIRECT VPS egress first (the HK IP frequently passes
+    YouTube's bot check), then two WARP SOCKS5 tunnels on the host (:25345,
+    :25346). Client order: android_vr (login-free) -> tv_simply + bgutil POT ->
+    tv -> ios -> web_safari + POT. Every attempt runs under a watchdog so a
+    hanging client is abandoned and the chain continues.
+  - Deliverable sizes: Telegram path stays <=45 MB (Bot API limit); the Mini
+    App HTTP path allows much bigger files (see pick_choices(max_mb=...)) —
+    the file is streamed from the panel server instead of Telegram.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import logging
 import os
 import re
 import threading
-from typing import Any
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -26,20 +26,21 @@ YT_URL_RE = re.compile(
     r"(?:youtube\.com/(?:watch\?(?:[^#&]*&)*v=|shorts/|live/|embed/)|youtu\.be/)([A-Za-z0-9_\-]{6,})"
 )
 
-MAX_MB = 45  # keep below the 50 MB Bot API upload limit
+MAX_MB = 45          # Telegram Bot API safe cap
+WEB_MAX_MB = 1536    # mini-app HTTP delivery cap (~1.5 GB), disk-guarded upstream
 
 # Two WARP tunnels (sing-box wireguard endpoints on the host). The primary is
 # overridable via env; an empty env var must NOT disable it.
 PROXY = os.environ.get("YT_SOCKS_PROXY") or "socks5://host.docker.internal:25345"
 PROXY2 = os.environ.get("YT_SOCKS_PROXY2") or "socks5://host.docker.internal:25346"
-POT_URL = "http://yt_pot:4416"
+POT_URL = os.environ.get("YT_POT_URL") or "http://yt_pot:4416"
 
 # rough average bitrate estimates (bytes/second) for size guessing when
 # YouTube does not report exact file sizes
 _VIDEO_BPS = {1080: 300_000, 720: 170_000, 480: 95_000, 360: 62_000}
 _AUDIO_BPS = 16_000  # ~128 kbps
 
-_ATTEMPT_TIMEOUT = int(os.environ.get("YT_ATTEMPT_TIMEOUT", "80"))  # seconds per attempt
+_ATTEMPT_TIMEOUT = int(os.environ.get("YT_ATTEMPT_TIMEOUT", "70"))  # seconds per attempt
 
 _BOT_CHECK_MARKS = ("sign in to confirm", "not a bot", "cookies")
 
@@ -56,18 +57,29 @@ def _pot_args() -> dict[str, Any]:
     return {"youtubepot-bgutilhttp": {"base_url": [POT_URL]}}
 
 
-def _attempts() -> list[dict[str, Any]]:
-    """Ordered (proxy, extractor-args) combos tried until one succeeds."""
+def _client_variants() -> list[dict[str, Any]]:
+    """Extractor-arg variants, strongest bot-check survivors first."""
     pot = _pot_args()
+    return [
+        {"youtube": {"player_client": ["android_vr"]}},          # login-free, PO-token-free
+        {"youtube": {"player_client": ["tv_simply"]}, **pot},    # TV + bgutil POT
+        {"youtube": {"player_client": ["tv"]}},                  # plain TV client
+        {"youtube": {"player_client": ["ios"]}},                 # iOS client
+        {"youtube": {"player_client": ["web_safari"]}, **pot},   # web + POT
+    ]
+
+
+def _attempts(max_len: int | None = None) -> list[dict[str, Any]]:
+    """Ordered (proxy, extractor-args) combos tried until one succeeds."""
     out: list[dict[str, Any]] = []
-    for px in (PROXY, PROXY2):
-        out.append({"proxy": px, "extractor_args": dict(pot)})  # web + POT: best quality
-        out.append({"proxy": px, "extractor_args": {           # android: login-free fallback
-            "youtube": {"player_client": ["android"]},
-        }})
-        out.append({"proxy": px, "extractor_args": {           # tv_simply + POT
-            "youtube": {"player_client": ["tv_simply"]}, **pot,
-        }})
+    for px in (None, PROXY, PROXY2):
+        for client_args in _client_variants():
+            combo = dict(client_args)
+            if px:
+                combo["proxy"] = px
+            out.append(combo)
+            if max_len and len(out) >= max_len:
+                return out
     return out
 
 
@@ -117,7 +129,7 @@ def friendly_error(exc: Exception) -> str:
     return s[:200]
 
 
-def extract_info(url: str) -> dict[str, Any]:
+def extract_info(url: str, timeout_sec: int = _ATTEMPT_TIMEOUT, max_attempts: int = 10) -> dict[str, Any]:
     """Resilient metadata extraction — run via asyncio.to_thread.
 
     Walks proxy/client fallbacks; raises the last (friendly) error if all fail.
@@ -125,16 +137,16 @@ def extract_info(url: str) -> dict[str, Any]:
     import yt_dlp  # lazy: optional dependency
 
     last_err: Exception | None = None
-    attempts = _attempts()
+    attempts = _attempts(max_len=max_attempts)
     for i, ex_args in enumerate(attempts):
         opts = _base_opts({"skip_download": True, **ex_args})
         try:
-            info = _run_with_timeout(lambda: _extract_once(url, opts))
+            info = _run_with_timeout(lambda: _extract_once(url, opts), timeout_sec)
             return dict(info or {})
         except Exception as exc:  # noqa: BLE001 — try the next tunnel/client
             last_err = exc
             logger.warning("yt extract attempt %s/%s (%s) failed: %s",
-                           i + 1, len(attempts), ex_args.get("proxy", "?"), str(exc)[:130])
+                           i + 1, len(attempts), ex_args.get("proxy", "direct"), str(exc)[:130])
     raise RuntimeError(friendly_error(last_err or Exception("unknown")))
 
 
@@ -146,10 +158,11 @@ def _extract_once(url: str, opts: dict[str, Any]) -> dict[str, Any]:
     return dict(info or {})
 
 
-def pick_choices(info: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Build downloadable choices: MP4 (<=1080p) + MP3, size-capped.
+def pick_choices(info: dict[str, Any], max_mb: int = MAX_MB) -> dict[str, dict[str, Any]]:
+    """Build downloadable choices: MP4 (<=1080p) + MP3, size-capped to max_mb.
 
-    Returns {fid: {"kind": "mp4"|"mp3", "height": int|None, "size_bytes": int}}.
+    For the big-cap (mini-app HTTP) mode, long videos keep their high
+    qualities as long as the estimated size fits.
     """
     fmts = info.get("formats") or []
     duration = int(info.get("duration") or 0)
@@ -167,14 +180,17 @@ def pick_choices(info: dict[str, Any]) -> dict[str, dict[str, Any]]:
         reverse=True,
     )
 
-    cap = MAX_MB * 1024 * 1024
+    cap = max_mb * 1024 * 1024
+    telegram_mode = max_mb <= 50
     choices: dict[str, dict[str, Any]] = {}
     n = 0
     for h in (1080, 720, 480, 360):
         if h not in heights:
             continue
-        if duration > 1800 and h > 480:
-            continue  # long videos: skip the big qualities entirely
+        if telegram_mode and duration > 1800 and h > 480:
+            continue  # long videos: skip the big qualities entirely (TG cap)
+        if duration > 7200:
+            continue  # >2h: refuse everything, disk is precious
         v = max(
             (int(f.get("filesize") or f.get("filesize_approx") or 0)
              for f in fmts
@@ -205,7 +221,30 @@ def choice_label(choice: dict[str, Any]) -> str:
     return f"MP3{size}"
 
 
-def download(url: str, choice: dict[str, Any], dest_dir: str) -> str:
+def _progress_hook_adapter(progress_cb: Callable[[dict], None] | None):
+    if progress_cb is None:
+        return None
+
+    def _hook(d: dict) -> None:
+        try:
+            if d.get("status") == "downloading":
+                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                got = d.get("downloaded_bytes") or 0
+                pct = int(got * 100 / total) if total else 0
+                progress_cb({
+                    "stage": "downloading", "pct": min(pct, 95),
+                    "downloaded": got, "total": total,
+                    "speed": d.get("speed") or 0, "eta": d.get("eta") or 0,
+                })
+            elif d.get("status") == "finished":
+                progress_cb({"stage": "processing", "pct": 96})
+        except Exception:  # noqa: BLE001
+            pass
+
+    return _hook
+
+
+def download(url: str, choice: dict[str, Any], dest_dir: str, progress_cb: Callable[[dict], None] | None = None) -> str:
     """Synchronous download to `dest_dir`; returns the file path.
 
     MP4 qualities are merged (video+audio) to real .mp4 via ffmpeg;
@@ -232,16 +271,18 @@ def download(url: str, choice: dict[str, Any], dest_dir: str) -> str:
             ],
         }
 
+    hook = _progress_hook_adapter(progress_cb)
     last_err: Exception | None = None
-    attempts = _attempts()
-    for i, ex_args in enumerate(attempts):
+    for i, ex_args in enumerate(_attempts()):
         opts = _base_opts({**fmt_opts, **ex_args})
+        if hook is not None:
+            opts["progress_hooks"] = [hook]
         try:
             return _run_with_timeout(lambda: _download_once(url, opts, choice, dest_dir))
         except Exception as exc:  # noqa: BLE001 — try the next tunnel/client
             last_err = exc
-            logger.warning("yt download attempt %s/%s (%s) failed: %s",
-                           i + 1, len(attempts), ex_args.get("proxy", "?"), str(exc)[:130])
+            logger.warning("yt download attempt %s (%s) failed: %s",
+                           i + 1, ex_args.get("proxy", "direct"), str(exc)[:130])
     raise RuntimeError(friendly_error(last_err or Exception("unknown")))
 
 

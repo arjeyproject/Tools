@@ -10,8 +10,6 @@ import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import x25519
 
-from app.bot.wg_profiles import JunkProfile, awg_interface_lines, resolve_profile
-
 PlatformType = Literal["ios", "android", "windows"]
 IPMode = Literal["ipv4", "ipv6", "dual"]
 
@@ -132,32 +130,39 @@ def format_beautiful_name(prefix: str, proto: str, ping_ms: float | None = None,
 def build_warp_bundle(
     reg: WarpRegistration, ep_v4: str, ep_v6: str, platform: PlatformType,
     ip_mode: IPMode = "ipv6", ping_ms: float | None = None, brand: str = "AutoVless",
-    profile_id: str = "tls-fixed",
+    profile_id: str = "none",
 ) -> dict:
     """
-    V4.0 WarpScout / Iran Anti-DPI WireGuard Bundle:
-      - WarpScout DPI profile library (none / tls-fixed / quic:<sni> / sip / http-get) -> AmneziaWG junk.
-      - Iran-tuned UDP Noise (`ifp=40-80&ifps=40-100&ifpd=4-8&ifpm=m4`) for Hiddify/Karing/Streisand.
-      - `wnoise=quic&...` on `wireguard://` for v2rayNG/MahsaNG.
-      - Emits BOTH an AmneziaWG .conf (with the selected junk profile) and a stock WireGuard .conf.
+    V4.2 clean-WARP bundle.
+
+    IMPORTANT: real Cloudflare WARP endpoints speak STOCK WireGuard only — any
+    AmneziaWG junk lines / H-remap in the .conf make the handshake silently die
+    (the exact "doesn't work even with clean endpoints" bug). So both emitted
+    conf files are pure standard WireGuard with a built-in DNS line; the
+    anti-DPI noise for WARP lives on the CLIENT side only (wnoise / ifp params
+    inside the wireguard:// and warp:// URIs below, supported by v2rayNG,
+    MahsaNG, Hiddify, Streisand, Karing).
+
+    True AmneziaWG junk configs (I1/I2 + S/H/J) are issued separately by
+    awg_manager.py against OUR OWN AWG server.
     """
     h4, p4 = split_endpoint(ep_v4)
     h6, p6 = split_endpoint(ep_v6)
     if ip_mode == "ipv6":
         primary_hp, secondary_hp, mode_tag = format_endpoint_hostport(h6, p6), format_endpoint_hostport(h4, p4), "IPv6"
-        local_addrs, allowed_ips, wg_dns = [a for a in [reg.ipv4, reg.ipv6] if a], ["0.0.0.0/0", "::/0"], "2606:4700:4700::1111, 1.1.1.1"
+        local_addrs, allowed_ips, wg_dns = [a for a in [reg.ipv4, reg.ipv6] if a], ["0.0.0.0/0", "::/0"], "1.1.1.1, 2606:4700:4700::1111, 178.22.122.100"
     elif ip_mode == "dual":
         primary_hp, secondary_hp, mode_tag = format_endpoint_hostport(h4, p4), format_endpoint_hostport(h6, p6), "Dual"
-        local_addrs, allowed_ips, wg_dns = [a for a in [reg.ipv4, reg.ipv6] if a], ["0.0.0.0/0", "::/0"], "1.1.1.1, 2606:4700:4700::1111"
+        local_addrs, allowed_ips, wg_dns = [a for a in [reg.ipv4, reg.ipv6] if a], ["0.0.0.0/0", "::/0"], "1.1.1.1, 2606:4700:4700::1111, 178.22.122.100"
     else:
         primary_hp, secondary_hp, mode_tag = format_endpoint_hostport(h4, p4), format_endpoint_hostport(h6, p6), "IPv4"
-        local_addrs, allowed_ips, wg_dns = [reg.ipv4], ["0.0.0.0/0"], "1.1.1.1, 8.8.8.8"
+        local_addrs, allowed_ips, wg_dns = [reg.ipv4], ["0.0.0.0/0"], "1.1.1.1, 8.8.8.8, 178.22.122.100"
 
     mtu = 1280
     reserved = reg.reserved or [0, 0, 0]
     reserved_csv = ",".join(str(x) for x in reserved)
     plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
-    wg_label = format_beautiful_name(f"🛡️{brand}", f"WG-AntiDPI-{mode_tag}", ping_ms, plat_tag)
+    wg_label = format_beautiful_name(f"🛡️{brand}", f"WG-{mode_tag}", ping_ms, plat_tag)
     wow_label = format_beautiful_name(f"🌀{brand}", f"WoW-Iran-{mode_tag}", ping_ms, plat_tag)
     auto_label = format_beautiful_name(f"🎯{brand}", f"WARP-Noise-{mode_tag}", None, plat_tag)
 
@@ -183,21 +188,19 @@ def build_warp_bundle(
         f"&&detour=warp://{secondary_hp}?ifp=40-80&ifps=40-100&ifpd=4-8&ifpm=m4#{quote(f'🌍Exit•{brand}')}"
     )
 
-    # WarpScout DPI profile -> AmneziaWG junk block (I1/I2 templates + S/J/H params)
-    profile: JunkProfile = resolve_profile(profile_id)
-    junk_lines = awg_interface_lines(profile) if profile_id != "none" else [
-        "S1 = 0", "S2 = 0", "S3 = 0", "S4 = 0", "Jc = 0",
-    ]
+    reserved_note = f"# Reserved (only for apps that support it — Hiddify/v2rayNG/Streisand): {reserved_csv}"
 
-    # AmneziaWG (AWG) config with the selected WarpScout profile
+    # Clean standard config — imports everywhere (official WireGuard, Amnezia,
+    # WireSock, wg-quick). Pure stock params ONLY.
     amnezia_conf = "\n".join([
-        f"# {wg_label} | WarpScout profile: {profile.pid}",
+        f"# {wg_label} | standard WireGuard (WARP-compatible)",
         "[Interface]",
         f"PrivateKey = {reg.private_key}",
         f"Address = {', '.join(local_addrs)}",
         f"DNS = {wg_dns}",
         f"MTU = {mtu}",
-        *junk_lines,
+        "",
+        reserved_note,
         "",
         "[Peer]",
         f"PublicKey = {reg.peer_public_key}",
@@ -206,35 +209,22 @@ def build_warp_bundle(
         "PersistentKeepalive = 25",
     ]) + "\n"
 
-    # Stock WireGuard config (official app / wg-quick): AWG-only junk params stripped.
-    stock_conf = "\n".join([
-        f"# {wg_label} | stock WireGuard",
-        "[Interface]",
-        f"PrivateKey = {reg.private_key}",
-        f"Address = {', '.join(local_addrs)}",
-        f"DNS = {wg_dns}",
-        f"MTU = {mtu}",
-        "",
-        "[Peer]",
-        f"PublicKey = {reg.peer_public_key}",
-        f"AllowedIPs = {', '.join(allowed_ips)}",
-        f"Endpoint = {primary_hp}",
-        "PersistentKeepalive = 25",
-    ]) + "\n"
+    stock_conf = amnezia_conf
 
-    safe_profile = profile.pid.replace(":", "_")
+    safe_profile = "clean"
     return {
         "label": wg_label,
         "endpoint": primary_hp,
         "ip_mode": ip_mode,
-        "profile": profile.pid,
-        "profile_note": profile.note_fa,
+        "profile": safe_profile,
+        "profile_note": "اندپوینت تمیز + نویز سمت کاربر — سازگار با همه اپ‌های وایرگارد",
         "wireguard_uri": wireguard_uri,
         "warp_auto_uri": warp_auto_uri,
         "wow_uri": wow_uri,
         "amnezia_conf": amnezia_conf,
-        "amnezia_filename": f"autovless_awg_{safe_profile}_{ip_mode}_{platform}.conf",
+        "amnezia_filename": f"autovless_wg_{safe_profile}_{ip_mode}_{platform}.conf",
         "stock_conf": stock_conf,
         "stock_filename": f"autovless_wg_{safe_profile}_{ip_mode}_{platform}.conf",
         "reserved": reserved,
+        "dns": wg_dns,
     }

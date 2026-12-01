@@ -1,12 +1,17 @@
-"""V4.1.1 Mini App UI — iOS-style minimal theme.
+"""V4.2 Mini App UI — iPhone-minimal PRO theme.
 
-Mirrors the BOT menu exactly:
-WireGuard maker (device -> IPv4/IPv6 -> link + .conf + fresh-IP), MTProto proxies,
-clean operator IPs, YouTube downloader (MP4/MP3), apps, guide, support, language.
-No QR, no Cloudflare panel, no admin section — removed for good.
+Full iOS-style redesign: SF Pro / Vazirmatn typography, iOS system palette
+(light/dark/auto), frosted-glass top bar with large titles, grouped rounded
+cards, segmented controls, iOS list rows, bottom tab bar, haptics, skeletons.
 
-Design: iPhone minimal — system fonts, iOS system palette, frosted-glass bars,
-grouped rounded lists, segmented controls, bottom tab bar, light/dark/auto theme.
+Features mirrored from the bot (and upgraded):
+  - WireGuard maker: WARP (clean endpoints) + Anti-Filter AmneziaWG (own
+    server, junk/obfuscation + built-in DNS), device + IPv4/IPv6 pickers,
+    copy link, .conf download, app guides.
+  - YouTube downloader: thumbnail + channel + duration card, quality list,
+    in-app download with live progress bar, HTTP file delivery (bypasses the
+    Telegram 45 MB limit).
+  - MTProto proxies, clean IPs by operator, apps, guide, support, language.
 """
 
 MINI_APP_HTML = r'''<!DOCTYPE html>
@@ -19,958 +24,936 @@ MINI_APP_HTML = r'''<!DOCTYPE html>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
 <style>
 :root{
-  --bg:#F2F2F7; --card:#FFFFFF; --card2:#F7F7FA; --fill:#EFEFF4;
-  --sep:rgba(60,60,67,.14); --txt:#111114; --sub:#6C6C70;
-  --acc:#007AFF; --ok:#34C759; --warn:#FF9500; --bad:#FF3B30;
-  --bar:rgba(246,246,249,.84);
-  --shadow:0 8px 24px rgba(20,24,40,.07);
+  --bg:#F2F2F7; --bg2:#E9E9EF; --card:#FFFFFF; --fill:#EFEFF4; --fill2:#E3E3EA;
+  --sep:rgba(60,60,67,.13); --txt:#0A0A0C; --sub:#7C7C82; --faint:#AEAEB4;
+  --acc:#007AFF; --acc2:#0063E1; --ok:#34C759; --warn:#FF9500; --bad:#FF3B30;
+  --indigo:#5856D6; --teal:#30B0C7;
+  --bar:rgba(246,246,249,.86); --sheet:rgba(255,255,255,.92);
+  --shadow:0 6px 22px rgba(18,22,40,.08); --shadow2:0 14px 34px rgba(18,22,40,.14);
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --r-lg:22px; --r-md:16px; --r-sm:12px;
 }
 html[data-theme="dark"]{
-  --bg:#000000; --card:#1C1C1E; --card2:#2C2C2E; --fill:#2C2C2E;
-  --sep:rgba(84,84,88,.42); --txt:#F2F2F7; --sub:#98989F;
-  --bar:rgba(17,17,19,.82);
-  --shadow:0 10px 26px rgba(0,0,0,.55);
+  --bg:#000000; --bg2:#0C0C0F; --card:#1C1C1E; --fill:#2C2C2E; --fill2:#3A3A3D;
+  --sep:rgba(84,84,88,.44); --txt:#F5F5F7; --sub:#98989F; --faint:#6A6A70;
+  --acc:#0A84FF; --acc2:#0066E0; --ok:#30D158; --warn:#FF9F0A; --bad:#FF453A;
+  --indigo:#5E5CE6; --teal:#40C8E0;
+  --bar:rgba(18,18,20,.86); --sheet:rgba(28,28,30,.94);
+  --shadow:0 8px 26px rgba(0,0,0,.5); --shadow2:0 16px 40px rgba(0,0,0,.6);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0}
 body{
-  min-height:100vh; background:var(--bg); color:var(--txt);
+  min-height:100vh;background:var(--bg);color:var(--txt);
   font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Vazirmatn,"Segoe UI",Roboto,sans-serif;
-  font-size:15px; line-height:1.65; overflow-x:hidden;
+  font-size:15px;line-height:1.62;overflow-x:hidden;
   transition:background .25s,color .25s;
-  padding-bottom:calc(72px + env(safe-area-inset-bottom));
+  padding-bottom:calc(84px + env(safe-area-inset-bottom));
 }
-.wrap{max-width:480px;margin:0 auto;padding:0 14px}
+.wrap{max-width:500px;margin:0 auto;padding:0 16px}
+button{font-family:inherit;color:inherit;background:none;border:none;cursor:pointer}
+input,textarea,select{font-family:inherit;color:var(--txt)}
+::-webkit-scrollbar{width:0;height:0}
 
-/* ---------- top bar (frosted) ---------- */
+/* ---------- top bar ---------- */
 .topbar{
-  position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:10px;
-  padding:calc(env(safe-area-inset-top) + 10px) 4px 10px;
-  background:var(--bar);backdrop-filter:blur(20px) saturate(180%);
-  -webkit-backdrop-filter:blur(20px) saturate(180%);
-  border-bottom:1px solid var(--sep);margin:0 -14px 14px;padding-inline:16px;
+  position:sticky;top:0;z-index:50;margin:0 -16px 6px;
+  padding:calc(env(safe-area-inset-top) + 12px) 16px 10px;
+  background:var(--bar);backdrop-filter:blur(22px) saturate(180%);
+  -webkit-backdrop-filter:blur(22px) saturate(180%);
+  border-bottom:.5px solid var(--sep);
 }
-.iconbtn{
-  width:36px;height:36px;border-radius:12px;border:1px solid var(--sep);
-  background:var(--card);color:var(--txt);font-size:16px;font-weight:800;
-  display:flex;align-items:center;justify-content:center;cursor:pointer;transition:.15s;
-  -webkit-user-select:none;user-select:none;
-}
-.iconbtn:active{transform:scale(.9)}
+.topbar .tb{display:flex;align-items:center;gap:10px}
 .brand{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
 .brand .logo{
-  width:38px;height:38px;border-radius:11px;color:#fff;font-size:19px;
-  background:linear-gradient(135deg,#0A84FF,#0055D4);
+  width:40px;height:40px;border-radius:12px;color:#fff;font-size:20px;flex:none;
+  background:linear-gradient(135deg,#0A84FF,#0044CC);
   display:flex;align-items:center;justify-content:center;
-  box-shadow:0 6px 16px rgba(10,95,255,.35);
+  box-shadow:0 6px 18px rgba(10,95,255,.4);
 }
-.brand h1{font-size:17px;margin:0;font-weight:800;letter-spacing:.2px}
-.brand small{display:block;color:var(--sub);font-size:11px;margin-top:-3px}
+.brand .bt h1{font-size:17px;margin:0;font-weight:800;letter-spacing:.2px}
+.brand .bt small{display:block;color:var(--sub);font-size:11px;margin-top:-2px;font-weight:600}
+.tb-actions{display:flex;gap:8px}
+.iconbtn{
+  width:36px;height:36px;border-radius:11px;border:1px solid var(--sep);
+  background:var(--card);font-size:15px;display:flex;align-items:center;justify-content:center;
+  transition:.15s;-webkit-user-select:none;user-select:none;
+}
+.iconbtn:active{transform:scale(.88)}
+.pagetitle{font-size:26px;font-weight:800;margin:8px 0 2px;letter-spacing:-.3px}
+.pagesub{color:var(--sub);font-size:12.5px;margin:0 0 12px;font-weight:600}
 
-/* ---------- views ---------- */
+/* ---------- views & tabbar ---------- */
 .view{display:none}
-.view.on{display:block;animation:push .26s cubic-bezier(.25,.8,.35,1)}
-@keyframes push{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
-html[dir="ltr"] .view.on{animation-name:pushl}
-@keyframes pushl{from{opacity:0;transform:translateX(-14px)}to{opacity:1;transform:none}}
-
-/* ---------- hero ---------- */
-.hero{
-  border-radius:22px;padding:18px 16px;color:#fff;
-  background:linear-gradient(140deg,#0A84FF 0%,#0062DE 60%,#0044AA 100%);
-  box-shadow:0 14px 30px rgba(10,90,255,.32);margin-bottom:16px;
+.view.on{display:block;animation:vin .28s cubic-bezier(.25,.8,.35,1)}
+@keyframes vin{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.tabbar{
+  position:fixed;bottom:0;left:0;right:0;z-index:60;
+  background:var(--bar);backdrop-filter:blur(22px) saturate(180%);
+  -webkit-backdrop-filter:blur(22px) saturate(180%);
+  border-top:.5px solid var(--sep);
+  padding-bottom:env(safe-area-inset-bottom);
 }
-.hero h2{margin:0 0 4px;font-size:19px;font-weight:800}
-.hero p{margin:0;font-size:13px;opacity:.88}
-.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
-.chip{
-  display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;
-  background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.26);
-  border-radius:999px;padding:5px 11px;color:#fff;
+.tabbar .in{max-width:500px;margin:0 auto;display:flex;padding:6px 8px 8px}
+.tab{
+  flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;
+  padding:6px 0 4px;border-radius:12px;color:var(--faint);transition:.15s;
 }
-.chip b{font-weight:800}
-.chip.dark{background:var(--fill);border-color:var(--sep);color:var(--txt)}
-.chip.dark b{color:var(--acc)}
-
-/* skeleton shimmer */
-.sk{position:relative;overflow:hidden;background:rgba(255,255,255,.18);border-radius:999px;height:26px;flex:1 1 40%}
-.sk::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);animation:sh 1.2s infinite}
-@keyframes sh{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
-
-/* ---------- feature tiles ---------- */
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.tile{
-  background:var(--card);border:1px solid var(--sep);border-radius:20px;padding:16px 14px;
-  cursor:pointer;box-shadow:var(--shadow);transition:.15s;-webkit-user-select:none;user-select:none;
-}
-.tile:active{transform:scale(.955)}
-.tile.wide{grid-column:1/-1;display:flex;align-items:center;gap:14px}
-.tile.wide .ico{margin-bottom:0}
-.tile .ico{
-  width:44px;height:44px;border-radius:13px;font-size:21px;color:#fff;
-  display:flex;align-items:center;justify-content:center;margin-bottom:10px;
-}
-.tile .tt{font-weight:800;font-size:14.5px}
-.tile .ss{color:var(--sub);font-size:11.5px;margin-top:2px}
-.g-blue{background:linear-gradient(135deg,#0A84FF,#0055D4)}
-.g-cyan{background:linear-gradient(135deg,#32ADE6,#0A84FF)}
-.g-indigo{background:linear-gradient(135deg,#5E5CE6,#3634A3)}
-.g-green{background:linear-gradient(135deg,#30D158,#1E9E46)}
-.g-red{background:linear-gradient(135deg,#FF453A,#C9302B)}
-.g-purple{background:linear-gradient(135deg,#BF5AF2,#8E44AD)}
-.g-orange{background:linear-gradient(135deg,#FF9F0A,#D97B06)}
-.g-teal{background:linear-gradient(135deg,#64D2FF,#0A84FF)}
+.tab .ti{font-size:19px;line-height:1;filter:grayscale(1);opacity:.6;transition:.15s}
+.tab .tt{font-size:10.5px;font-weight:700}
+.tab.on{color:var(--acc)}
+.tab.on .ti{filter:none;opacity:1;transform:translateY(-1px)}
+.tab:active{transform:scale(.94)}
 
 /* ---------- cards & sections ---------- */
 .card{
-  background:var(--card);border:1px solid var(--sep);border-radius:18px;
-  padding:16px;box-shadow:var(--shadow);margin-bottom:14px;
+  background:var(--card);border-radius:var(--r-lg);border:1px solid var(--sep);
+  box-shadow:var(--shadow);padding:16px;margin-bottom:14px;
 }
-.card h3{margin:0 0 8px;font-size:16px;font-weight:800}
-.sect{display:flex;align-items:center;justify-content:space-between;margin:4px 2px 10px}
-.sect h3{margin:0;font-size:16px;font-weight:800}
-.desc{color:var(--sub);font-size:13px;margin:0}
-.sub{color:var(--sub);font-size:12.5px}
-.mt8{margin-top:8px}.mt12{margin-top:12px}.mt16{margin-top:16px}
+.card.tight{padding:12px}
+.sec{margin:16px 0 8px;font-size:13px;font-weight:800;color:var(--sub);padding-inline:4px}
+.hero{
+  border-radius:var(--r-lg);padding:18px 16px;color:#fff;position:relative;overflow:hidden;
+  background:linear-gradient(145deg,#0A84FF 0%,#0062DE 55%,#003E9E 100%);
+  box-shadow:0 16px 34px rgba(10,90,255,.35);margin-bottom:16px;
+}
+.hero::after{content:"";position:absolute;inset:0;background:radial-gradient(600px 200px at 110% -20%,rgba(255,255,255,.22),transparent 60%)}
+.hero h2{margin:0 0 4px;font-size:19px;font-weight:800}
+.hero p{margin:0;font-size:12.5px;opacity:.9;position:relative}
+.hero .row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;position:relative}
+.pill{
+  display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:800;
+  background:rgba(255,255,255,.17);border:1px solid rgba(255,255,255,.3);
+  border-radius:999px;padding:6px 12px;color:#fff;
+}
+.pill b{font-weight:900}
+.pill.dark{background:var(--fill);border-color:var(--sep);color:var(--txt)}
+.pill.dark b{color:var(--acc)}
 
-/* ---------- grouped list (iOS inset) ---------- */
-.glist{
-  background:var(--card);border:1px solid var(--sep);border-radius:18px;
-  overflow:hidden;box-shadow:var(--shadow);
+/* feature tiles */
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tile{
+  background:var(--card);border:1px solid var(--sep);border-radius:var(--r-lg);
+  padding:15px 14px;box-shadow:var(--shadow);text-align:start;transition:.16s;
 }
-.grow{display:flex;align-items:center;gap:12px;padding:13px 14px;position:relative;cursor:pointer;transition:.12s;width:100%;background:none;border:none;font-family:inherit;color:var(--txt);text-align:start;font-size:14.5px}
-a.grow{text-decoration:none}
-.grow:active{background:var(--fill)}
-.grow + .grow::before{content:"";position:absolute;top:0;inset-inline-start:58px;inset-inline-end:0;height:1px;background:var(--sep)}
-.gico{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:17px;flex:0 0 34px;color:#fff}
-.gg{background:var(--fill);color:var(--txt)}
-.grow .gtt{flex:1;min-width:0}
-.grow .gtt b{display:block;font-weight:700}
-.grow .gtt span{display:block;color:var(--sub);font-size:11.5px;margin-top:1px}
-.chev{color:var(--sub);font-size:15px}
+.tile:active{transform:scale(.955)}
+.tile .ico{width:42px;height:42px;border-radius:12px;font-size:20px;color:#fff;display:flex;align-items:center;justify-content:center;margin-bottom:9px}
+.tile .tt{font-weight:800;font-size:14px}
+.tile .ss{color:var(--sub);font-size:11px;margin-top:2px;line-height:1.5}
+.g-blue{background:linear-gradient(135deg,#0A84FF,#0055D4)}
+.g-teal{background:linear-gradient(135deg,#30B0C7,#0A84FF)}
+.g-indigo{background:linear-gradient(135deg,#5E5CE6,#3634A3)}
+.g-green{background:linear-gradient(135deg,#30D158,#1E9E46)}
+.g-red{background:linear-gradient(135deg,#FF453A,#C9302B)}
+.g-orange{background:linear-gradient(135deg,#FF9F0A,#E07800)}
+
+/* ---------- segmented control ---------- */
+.seg{
+  display:flex;background:var(--fill);border-radius:13px;padding:3px;gap:3px;margin:10px 0;
+}
+.seg button{
+  flex:1;padding:9px 6px;border-radius:10.5px;font-size:12.5px;font-weight:800;color:var(--sub);
+  transition:.18s;white-space:nowrap;
+}
+.seg button.on{background:var(--card);color:var(--txt);box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.seg.small button{padding:7px 4px;font-size:11.5px}
+
+/* ---------- list rows ---------- */
+.rows{display:flex;flex-direction:column}
+.row{
+  display:flex;align-items:center;gap:12px;padding:13px 6px;min-height:50px;
+  border-bottom:.5px solid var(--sep);transition:.12s;
+}
+.row:last-child{border-bottom:none}
+.row .ric{width:34px;height:34px;border-radius:9px;font-size:16px;display:flex;align-items:center;justify-content:center;color:#fff;flex:none}
+.row .rt{flex:1;min-width:0}
+.row .rt b{display:block;font-size:14px;font-weight:700}
+.row .rt span{display:block;color:var(--sub);font-size:11.5px;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .rend{color:var(--faint);font-size:12px;font-weight:700;flex:none}
+.row.tappable{border-radius:12px;cursor:pointer}
+.row.tappable:active{background:var(--fill)}
+.row.sel{background:var(--fill);border-radius:14px;border-bottom-color:transparent}
 
 /* ---------- buttons ---------- */
 .btn{
-  display:flex;align-items:center;justify-content:center;gap:7px;width:100%;
-  border:none;border-radius:14px;padding:13px 16px;font-family:inherit;font-size:15px;font-weight:800;
-  cursor:pointer;transition:.15s;color:#fff;background:var(--acc);
+  display:flex;align-items:center;justify-content:center;gap:8px;width:100%;
+  padding:14px;border-radius:15px;font-size:15px;font-weight:800;transition:.16s;
   -webkit-user-select:none;user-select:none;
 }
 .btn:active{transform:scale(.97);opacity:.85}
-.btn.tinted{background:rgba(0,122,255,.12);color:var(--acc)}
-html[data-theme="dark"] .btn.tinted{background:rgba(10,132,255,.22)}
-.btn.green{background:var(--ok)}
-.btn.gray{background:var(--fill);color:var(--txt)}
-.btn.sm{padding:8px 12px;font-size:12.5px;border-radius:11px;width:auto}
-.btn[disabled]{opacity:.5;pointer-events:none}
-.rowbtns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
-
-/* ---------- segmented control ---------- */
-.seg{display:grid;grid-auto-flow:column;gap:4px;background:var(--fill);border-radius:12px;padding:3px;margin:12px 0 4px}
-.seg > div{
-  padding:8px 8px;text-align:center;border-radius:10px;font-weight:700;font-size:13px;
-  color:var(--sub);cursor:pointer;transition:.15s;-webkit-user-select:none;user-select:none;
-}
-.seg > div.on{background:var(--card);color:var(--txt);box-shadow:0 2px 8px rgba(0,0,0,.14)}
-
-/* ---------- rows (lists) ---------- */
-.row{
-  display:flex;align-items:center;gap:10px;border:1px solid var(--sep);background:var(--card);
-  border-radius:16px;padding:11px 13px;margin-bottom:9px;box-shadow:var(--shadow);
-}
-.row .mono{font-family:var(--mono);font-size:12.5px;word-break:break-all;flex:1;min-width:0;direction:ltr;text-align:left}
-.row .grow{flex:1;min-width:0}
-.row .tt{font-weight:700;font-size:13.5px}
-.row .ic{font-size:20px;width:30px;text-align:center}
-.bar{height:4px;border-radius:2px;background:var(--sep);width:52px;overflow:hidden}
-.bar i{display:block;height:100%;border-radius:2px;background:var(--ok)}
-
-/* ---------- WG flow ---------- */
-.stephead{display:flex;align-items:center;gap:10px;margin:4px 2px 12px}
-.stephead .dots{display:flex;gap:5px}
-.stephead .dots i{width:7px;height:7px;border-radius:50%;background:var(--sep)}
-.stephead .dots i.on{background:var(--acc);width:20px;border-radius:4px}
-.stephead .lbl{color:var(--sub);font-size:12.5px;font-weight:700}
-.optcard{
-  display:flex;align-items:center;gap:12px;padding:14px;border:1.5px solid var(--sep);
-  border-radius:16px;background:var(--card);margin-bottom:10px;cursor:pointer;transition:.15s;
-}
-.optcard:active{transform:scale(.97)}
-.optcard .ot{flex:1}
-.optcard .ot b{display:block;font-size:15px}
-.optcard .ot span{color:var(--sub);font-size:12px}
-.optcard .badge{font-size:11px;font-weight:800;color:var(--acc);background:rgba(0,122,255,.1);border-radius:8px;padding:4px 9px}
-.linkbox{
-  background:var(--card2);border:1px solid var(--sep);border-radius:14px;
-  padding:12px;font-family:var(--mono);font-size:11.5px;color:var(--acc);
-  word-break:break-all;direction:ltr;text-align:left;cursor:pointer;max-height:110px;overflow:auto;
-}
-html[data-theme="dark"] .linkbox{background:#0F0F12}
-.badges{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
-.steps{counter-reset:st;margin:10px 0 0;padding:0;list-style:none}
-.steps li{counter-increment:st;display:flex;gap:11px;align-items:flex-start;margin-bottom:10px;color:var(--sub);font-size:13.5px}
-.steps li::before{
-  content:counter(st);flex:0 0 24px;height:24px;border-radius:8px;background:rgba(0,122,255,.12);color:var(--acc);
-  font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center;margin-top:2px;
-}
-.okring{
-  width:62px;height:62px;border-radius:50%;color:#fff;font-size:28px;
-  background:linear-gradient(135deg,#30D158,#1E9E46);display:flex;align-items:center;justify-content:center;
-  margin:2px auto 10px;animation:pop .5s cubic-bezier(.2,1.5,.4,1);
-  box-shadow:0 10px 24px rgba(48,209,88,.4);
-}
-@keyframes pop{0%{transform:scale(.25);opacity:0}100%{transform:scale(1);opacity:1}}
-
-/* ---------- youtube ---------- */
-.qrow{
-  display:flex;align-items:center;gap:12px;padding:12px 14px;border:1.5px solid var(--sep);
-  border-radius:15px;background:var(--card);margin-bottom:9px;cursor:pointer;transition:.15s;
-}
-.qrow:active{transform:scale(.98)}
-.qrow.sel{border-color:var(--acc);background:rgba(0,122,255,.07)}
-.qrow .qt{flex:1;min-width:0}
-.qrow .qt b{display:block;font-size:14px}
-.qrow .qt span{color:var(--sub);font-size:11.5px}
-.qradio{width:22px;height:22px;border-radius:50%;border:2px solid var(--sep);flex:0 0 22px;position:relative}
-.qrow.sel .qradio{border-color:var(--acc)}
-.qrow.sel .qradio::after{content:"";position:absolute;inset:4px;border-radius:50%;background:var(--acc)}
+.btn.primary{background:var(--acc);color:#fff;box-shadow:0 8px 20px rgba(10,95,255,.35)}
+.btn.dark{background:var(--txt);color:var(--bg)}
+.btn.ghost{background:var(--fill);color:var(--txt)}
+.btn.danger{background:var(--fill);color:var(--bad);font-weight:800}
+.btn.subtle{background:var(--fill);color:var(--sub)}
+.btn:disabled{opacity:.45;pointer-events:none}
+.btnrow{display:flex;gap:10px}
+.btnrow .btn{flex:1}
 
 /* ---------- inputs ---------- */
 .inp{
-  width:100%;border:1.5px solid transparent;background:var(--fill);color:var(--txt);
-  border-radius:13px;padding:12px 14px;font-family:inherit;font-size:14px;outline:none;transition:.2s;
+  width:100%;background:var(--fill);border:1.5px solid transparent;border-radius:14px;
+  padding:13px 14px;font-size:14.5px;outline:none;transition:.15s;
 }
-.inp:focus{border-color:var(--acc)}
-textarea.inp{min-height:96px;resize:vertical}
+.inp:focus{border-color:var(--acc);background:var(--card)}
+textarea.inp{resize:none;min-height:90px}
 
-/* ---------- tab bar ---------- */
-.tabbar{
-  position:fixed;bottom:0;left:0;right:0;z-index:50;
-  background:var(--bar);backdrop-filter:blur(20px) saturate(180%);
-  -webkit-backdrop-filter:blur(20px) saturate(180%);
-  border-top:1px solid var(--sep);
-  padding:6px 8px calc(env(safe-area-inset-bottom) + 6px);
-  display:grid;grid-template-columns:repeat(4,1fr);
-}
-.tabbar .tab{
-  display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;
-  color:var(--sub);font-size:10.5px;font-weight:700;padding:5px 0;border-radius:12px;
-  -webkit-user-select:none;user-select:none;transition:.15s;
-}
-.tabbar .tab .ti{font-size:19px;line-height:1}
-.tabbar .tab.on{color:var(--acc)}
+/* ---------- badges / status ---------- */
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:800;border-radius:999px;padding:4px 10px}
+.b-ok{background:rgba(52,199,89,.14);color:var(--ok)}
+.b-warn{background:rgba(255,149,0,.15);color:var(--warn)}
+.b-acc{background:rgba(10,132,255,.14);color:var(--acc)}
+.b-bad{background:rgba(255,59,48,.14);color:var(--bad)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+
+/* ---------- progress ---------- */
+.prog{height:8px;background:var(--fill);border-radius:999px;overflow:hidden}
+.prog>i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#0A84FF,#30B0C7);transition:width .4s ease}
+.prostats{display:flex;justify-content:space-between;color:var(--sub);font-size:11.5px;font-weight:700;margin-top:8px}
+
+/* ---------- youtube ---------- */
+.ytcard{display:flex;gap:12px;align-items:flex-start}
+.ytthumb{position:relative;width:128px;height:74px;border-radius:12px;overflow:hidden;background:var(--fill);flex:none}
+.ytthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.ytthumb .dur{position:absolute;bottom:4px;inset-inline-end:4px;background:rgba(0,0,0,.75);color:#fff;font-size:10px;font-weight:800;border-radius:5px;padding:1.5px 5px}
+.ytmeta{flex:1;min-width:0}
+.ytmeta b{display:block;font-size:13.5px;font-weight:800;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ytmeta span{color:var(--sub);font-size:11.5px;display:block;margin-top:3px}
+.qrow{display:flex;align-items:center;gap:12px;padding:12px 10px;border-radius:14px;border:.5px solid transparent;transition:.12s;cursor:pointer}
+.qrow:active{background:var(--fill)}
+.qrow.sel{background:var(--fill);border-color:var(--sep)}
+.qrow .radio{width:21px;height:21px;border-radius:50%;border:1.6px solid var(--faint);flex:none;transition:.15s;position:relative}
+.qrow.sel .radio{border-color:var(--acc);border-width:6.5px}
+
+/* ---------- conf result ---------- */
+code.k{font-family:var(--mono);font-size:12px;background:var(--fill);border-radius:8px;padding:3px 8px;color:var(--acc2);direction:ltr;unicode-bidi:embed}
+.epbox{display:flex;align-items:center;gap:10px;background:var(--fill);border-radius:14px;padding:12px;margin:10px 0}
+.epbox .e{flex:1;min-width:0;font-family:var(--mono);font-size:12.5px;font-weight:700;direction:ltr;unicode-bidi:embed;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ---------- misc ---------- */
-.spinner{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;background:var(--bar);backdrop-filter:blur(6px)}
-.spinner.on{display:flex}
-.spin{width:44px;height:44px;border-radius:50%;border:3px solid var(--sep);border-top-color:var(--acc);animation:sp 1s linear infinite}
-@keyframes sp{to{transform:rotate(360deg)}}
-.spinlabel{margin-top:12px;font-size:13px;color:var(--sub);text-align:center}
-#toast{
-  position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 12px);transform:translateX(-50%) translateY(-16px);z-index:70;
-  background:var(--card);border:1px solid var(--sep);color:var(--txt);
-  padding:10px 18px;border-radius:999px;font-size:13.5px;font-weight:700;opacity:0;transition:.25s;
-  max-width:86vw;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.25);
+.note{display:flex;gap:9px;background:var(--fill);border-radius:14px;padding:11px 13px;font-size:12px;color:var(--sub);line-height:1.7;margin:10px 0}
+.note b{color:var(--txt)}
+.note.blue{background:rgba(10,132,255,.1);color:var(--acc2)}
+html[data-theme="dark"] .note.blue{color:#6EB8FF}
+.skel{position:relative;overflow:hidden;background:var(--fill);border-radius:14px;height:44px;margin-bottom:10px}
+.skel::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(140,140,150,.22),transparent);animation:shim 1.15s infinite}
+@keyframes shim{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.empty{text-align:center;color:var(--faint);font-size:13px;padding:26px 10px;line-height:2}
+.empty .e{font-size:34px;margin-bottom:4px}
+.toast{
+  position:fixed;bottom:calc(96px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%) translateY(16px);
+  background:var(--sheet);backdrop-filter:blur(18px);color:var(--txt);border:1px solid var(--sep);
+  padding:11px 18px;border-radius:999px;font-size:13px;font-weight:800;box-shadow:var(--shadow2);
+  opacity:0;pointer-events:none;transition:.25s;z-index:99;max-width:86vw;text-align:center;
 }
-#toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
-.lockwrap{min-height:58vh;display:flex;align-items:center;justify-content:center;padding:20px 0}
-.lockcard{width:100%;text-align:center;background:var(--card);border:1px solid var(--sep);border-radius:22px;padding:28px 18px;box-shadow:var(--shadow)}
-.lockcard .big{font-size:42px}
-.lockcard p{color:var(--sub);font-size:13.5px}
-.center{text-align:center}
-.foot{text-align:center;color:var(--sub);font-size:11px;margin:18px 0 6px}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+.copybox{
+  background:var(--fill);border-radius:14px;padding:11px 13px;font-family:var(--mono);font-size:11.5px;
+  direction:ltr;unicode-bidi:embed;word-break:break-all;max-height:110px;overflow:auto;color:var(--acc2);
+}
+.link{color:var(--acc);text-decoration:none;font-weight:800}
+.divider{height:.5px;background:var(--sep);margin:12px 0}
+.kv{display:flex;justify-content:space-between;align-items:center;padding:9px 4px;border-bottom:.5px solid var(--sep);font-size:13px}
+.kv:last-child{border-bottom:none}
+.kv .k{color:var(--sub);font-weight:700}
+.kv .v{font-weight:800;text-align:start}
+.sticky-cta{position:sticky;bottom:calc(74px + env(safe-area-inset-bottom));z-index:30;padding-top:8px}
 </style>
 </head>
 <body>
-<div class="wrap">
 
+<div class="wrap">
   <div class="topbar">
-    <button class="iconbtn" id="btnBack" style="display:none">‹</button>
-    <div class="brand">
-      <div class="logo">🛡️</div>
-      <div>
-        <h1>AutoVless</h1>
-        <small data-i18n="tagline"></small>
+    <div class="tb">
+      <div class="brand">
+        <div class="logo">🛡️</div>
+        <div class="bt"><h1 id="brandTitle">AutoVless</h1><small id="brandSub">پنل ضد فیلترینگ</small></div>
+      </div>
+      <div class="tb-actions">
+        <button class="iconbtn" id="btnLang" onclick="toggleLang()">🌐</button>
+        <button class="iconbtn" id="btnTheme" onclick="cycleTheme()">◐</button>
       </div>
     </div>
-    <button class="iconbtn" id="btnTheme">🌓</button>
-    <button class="iconbtn" id="btnLang" style="width:auto;padding:0 11px;font-size:12.5px">EN</button>
+    <div class="pagetitle" id="pageTitle">خانه</div>
+    <div class="pagesub" id="pageSub">وضعیت سرویس‌ها و دسترسی سریع</div>
   </div>
 
-  <!-- not authenticated -->
-  <div class="view" id="v-nauth">
-    <div class="lockwrap"><div class="lockcard">
-      <div class="big">🔒</div>
-      <h3 data-i18n="nauth_t"></h3>
-      <p data-i18n="nauth_b"></p>
-    </div></div>
-  </div>
-
-  <!-- lock screen -->
-  <div class="view" id="v-lock">
-    <div class="lockwrap"><div class="lockcard">
-      <div class="big">🔐</div>
-      <h3 id="lockTitle"></h3>
-      <p id="lockText"></p>
-      <div class="mt12"><button class="btn green" id="btnJoin"></button></div>
-      <div class="mt8"><button class="btn tinted" id="btnVerify"></button></div>
-    </div></div>
-  </div>
-
-  <!-- HOME -->
-  <div class="view" id="v-home">
+  <!-- ================= HOME ================= -->
+  <div class="view on" id="v-home">
     <div class="hero">
-      <h2 data-i18n="hero_t"></h2>
-      <p data-i18n="hero_s"></p>
-      <div class="chips" id="heroChips"></div>
+      <h2 id="heroTitle">کانفیگ‌ساز رایگان وایرگارد</h2>
+      <p id="heroText">اندپوینت تمیز + ضد فیلترینگ AmneziaWG + دانلودر یوتیوب</p>
+      <div class="row" id="heroStats"><span class="pill">…</span></div>
     </div>
-    <div class="grid" id="homeGrid"></div>
-    <p class="foot">AutoVless V4.1.1 • iOS Edition</p>
+
+    <div class="grid2">
+      <button class="tile" onclick="go('wg')">
+        <div class="ico g-blue">🛡️</div>
+        <div class="tt" data-t="tile_wg_t">کانفیگ وایرگارد</div>
+        <div class="ss" data-t="tile_wg_s">WARP و ضد فیلترینگ</div>
+      </button>
+      <button class="tile" onclick="go('yt')">
+        <div class="ico g-red">🎬</div>
+        <div class="tt" data-t="tile_yt_t">دانلودر یوتیوب</div>
+        <div class="ss" data-t="tile_yt_s">با تامنیل و بدون محدودیت حجم</div>
+      </button>
+      <button class="tile" onclick="go('tools')">
+        <div class="ico g-teal">✈️</div>
+        <div class="tt" data-t="tile_mt_t">پروکسی تلگرام</div>
+        <div class="ss" data-t="tile_mt_s">MTProto سالم و تست‌شده</div>
+      </button>
+      <button class="tile" onclick="go('tools')">
+        <div class="ico g-orange">📶</div>
+        <div class="tt" data-t="tile_ip_t">آی‌پی تمیز اپراتورها</div>
+        <div class="ss" data-t="tile_ip_s">همراه اول، ایرانسل، مخابرات</div>
+      </button>
+    </div>
+
+    <div class="sec" data-t="sec_status">وضعیت زنده سرویس</div>
+    <div class="card tight" id="statusCard"><div class="skel"></div><div class="skel" style="height:26px"></div></div>
+
+    <div class="sec" data-t="sec_quick">دسترسی سریع</div>
+    <div class="card tight">
+      <div class="rows">
+        <div class="row tappable" onclick="go('wg')"><div class="ric g-green">⚡</div><div class="rt"><b data-t="q_awg">کانفیگ ضد فیلترینگ قوی</b><span data-t="q_awg_s">AmneziaWG با سرور اختصاصی</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="openSupport()"><div class="ric g-indigo">💬</div><div class="rt"><b data-t="q_sup">پشتیبانی</b><span data-t="q_sup_s">مشکل در اتصال؟ پیام بدهید</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="go('tools')"><div class="ric g-blue">📱</div><div class="rt"><b data-t="q_apps">برنامه‌های پیشنهادی</b><span data-t="q_apps_s">اپ مناسب گوشی شما</span></div><div class="rend">›</div></div>
+      </div>
+    </div>
   </div>
 
-  <!-- WIREGUARD -->
+  <!-- ================= WIREGUARD ================= -->
   <div class="view" id="v-wg">
-    <div class="stephead">
-      <div class="dots" id="wgDots"><i></i><i></i><i></i></div>
-      <div class="lbl" id="wgStepLbl"></div>
+    <div class="card">
+      <div class="sec" style="margin-top:0" data-t="wg_engine">موتور کانفیگ</div>
+      <div class="seg" id="segEngine">
+        <button class="on" onclick="pickEngine('warp')">🌐 وارپ (رایگان)</button>
+        <button onclick="pickEngine('awg')">🛡 ضد فیلترینگ</button>
+      </div>
+      <div class="note" id="engineNote"></div>
+
+      <div class="sec" data-t="wg_device">دستگاه شما</div>
+      <div class="seg" id="segPlat">
+        <button onclick="pickPlat('android')">🤖 اندروید</button>
+        <button class="on" onclick="pickPlat('ios')">🍏 آیفون</button>
+        <button onclick="pickPlat('windows')">🪟 ویندوز</button>
+      </div>
+
+      <div id="modeWrap">
+        <div class="sec" data-t="wg_mode">مسیر آی‌پی</div>
+        <div class="seg" id="segMode">
+          <button class="on" onclick="pickMode('ipv4')">IPv4</button>
+          <button onclick="pickMode('ipv6')">IPv6</button>
+        </div>
+        <div class="note" id="modeNote"></div>
+      </div>
     </div>
-    <div id="wgStep1">
-      <div class="sect"><h3 data-i18n="wg_t"></h3></div>
-      <p class="desc" data-i18n="wg_pick_device" style="margin:0 2px 10px"></p>
-      <div class="glist" id="wgDevices"></div>
-    </div>
-    <div id="wgStep2" style="display:none">
-      <div class="sect"><h3 id="wgDevTitle"></h3></div>
-      <p class="desc" data-i18n="wg_pick_mode" style="margin:0 2px 10px"></p>
-      <div id="wgModes"></div>
-      <button class="btn tinted mt12" id="btnWgBack1"></button>
-    </div>
-    <div id="wgStep3" style="display:none"></div>
+
+    <div class="sticky-cta"><button class="btn primary" id="btnGen" onclick="generateWG()">⚡ ساخت کانفیگ</button></div>
+    <div id="wgResult"></div>
   </div>
 
-  <!-- YOUTUBE -->
+  <!-- ================= YOUTUBE ================= -->
   <div class="view" id="v-yt">
     <div class="card">
-      <h3 data-i18n="yt_t"></h3>
-      <p class="desc" data-i18n="yt_s"></p>
-      <input class="inp mt12" id="ytUrl" dir="ltr" placeholder="https://youtu.be/..." inputmode="url">
-      <button class="btn mt12" id="btnYtFetch"></button>
+      <div class="sec" style="margin-top:0" data-t="yt_link">لینک ویدیو</div>
+      <input class="inp" id="ytUrl" data-ph="yt_ph" placeholder="https://youtu.be/…" dir="ltr" style="text-align:start">
+      <div style="height:10px"></div>
+      <button class="btn primary" id="ytFetchBtn" onclick="ytFetch()">🔎 دریافت اطلاعات</button>
+      <div class="note" id="ytHint" data-html="yt_hint"><b>💡 دانلود مستقیم داخل مینی‌اپ:</b> هر حجمی تا حدود ۱.۵ گیگ — فایل‌های بزرگ از طریق مرورگر ذخیره می‌شوند.</div>
     </div>
     <div id="ytResult"></div>
   </div>
 
-  <!-- TOOLS hub -->
+  <!-- ================= TOOLS ================= -->
   <div class="view" id="v-tools">
-    <div class="sect"><h3 data-i18n="tools_t"></h3></div>
-    <p class="desc" data-i18n="tools_s" style="margin:0 2px 12px"></p>
-    <div class="glist" id="toolsList"></div>
-  </div>
+    <div class="sec" style="margin-top:2px">✈️ <span data-t="t_mt">پروکسی تلگرام (MTProto)</span></div>
+    <div class="card tight" id="mtCard"><div class="skel"></div><div class="skel" style="height:26px"></div></div>
 
-  <!-- MTPROTO -->
-  <div class="view" id="v-mt">
-    <div class="sect"><h3 data-i18n="mt_t"></h3></div>
-    <p class="desc" data-i18n="mt_s" style="margin:0 2px 12px"></p>
-    <div id="mtList"></div>
-    <button class="btn tinted mt8" id="btnMtRefresh"></button>
-  </div>
-
-  <!-- IPS -->
-  <div class="view" id="v-ips">
-    <div class="sect"><h3 data-i18n="ips_t"></h3></div>
-    <p class="desc" data-i18n="ips_s" style="margin:0 2px 4px"></p>
-    <div class="seg" id="opSeg"></div>
-    <div id="ipList" class="mt12"></div>
-    <div id="ip6List"></div>
-  </div>
-
-  <!-- APPS -->
-  <div class="view" id="v-apps">
-    <div class="sect"><h3 data-i18n="apps_t"></h3></div>
-    <div class="glist mt12" id="appsList"></div>
-  </div>
-
-  <!-- GUIDE -->
-  <div class="view" id="v-guide">
-    <div class="sect"><h3 data-i18n="gd_t"></h3></div>
+    <div class="sec">📶 <span data-t="t_ips">آی‌پی تمیز اپراتورها</span></div>
     <div class="card">
-      <ol class="steps" id="guideSteps"></ol>
-      <p class="desc mt12" id="guideNote"></p>
+      <div class="seg small" id="segOp">
+        <button class="on" onclick="pickOp('mci')">🔵 همراه اول</button>
+        <button onclick="pickOp('mtn')">🟡 ایرانسل</button>
+        <button onclick="pickOp('mkh')">🟢 مخابرات</button>
+      </div>
+      <div class="rows" id="ipRows"><div class="empty"><div class="e">…</div></div></div>
+    </div>
+
+    <div class="sec">📱 <span data-t="t_apps">برنامه‌های پیشنهادی</span></div>
+    <div class="card tight" id="appsCard"></div>
+
+    <div class="sec">📖 <span data-t="t_guide">آموزش اتصال</span></div>
+    <div class="card tight" id="guideCard"></div>
+
+    <div class="sec">⚙️ <span data-t="t_set">تنظیمات و پشتیبانی</span></div>
+    <div class="card tight">
+      <div class="rows">
+        <div class="row"><div class="ric g-indigo">🎨</div><div class="rt"><b data-t="set_theme">ظاهر برنامه</b><span data-t="set_theme_s">روشن، تیره یا خودکار</span></div>
+          <div class="rend"><div class="seg small" style="margin:0;width:130px" id="segTheme">
+            <button onclick="setTheme('auto')" class="on">خودکار</button><button onclick="setTheme('light')">روشن</button><button onclick="setTheme('dark')">تیره</button>
+          </div></div></div>
+        <div class="row tappable" onclick="openSupport()"><div class="ric g-green">💬</div><div class="rt"><b data-t="set_sup">تماس با پشتیبانی</b><span data-t="set_sup_s">تلگرام</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="ticketFlow()"><div class="ric g-orange">✉️</div><div class="rt"><b data-t="set_ticket">ارسال پیام به مدیر</b><span data-t="set_ticket_s">مشکل یا پیشنهاد</span></div><div class="rend">›</div></div>
+      </div>
     </div>
   </div>
-
-  <!-- SUPPORT -->
-  <div class="view" id="v-sup">
-    <div class="sect"><h3 data-i18n="sup_t"></h3></div>
-    <p class="desc" data-i18n="sup_s" style="margin:0 2px 12px"></p>
-    <button class="btn green" id="btnSupDirect"></button>
-    <textarea class="inp mt12" id="supText"></textarea>
-    <button class="btn mt8" id="btnSupSend"></button>
-  </div>
-
 </div>
 
-<!-- tab bar -->
-<nav class="tabbar" id="tabbar">
-  <div class="tab on" data-tab="home"><span class="ti">🏠</span><span data-i18n="tab_home"></span></div>
-  <div class="tab" data-tab="wg"><span class="ti">🛡️</span><span data-i18n="tab_wg"></span></div>
-  <div class="tab" data-tab="yt"><span class="ti">🎬</span><span data-i18n="tab_yt"></span></div>
-  <div class="tab" data-tab="tools"><span class="ti">⚙️</span><span data-i18n="tab_tools"></span></div>
-</nav>
+<div class="tabbar"><div class="in">
+  <button class="tab on" id="tab-home" onclick="go('home')"><span class="ti">🏠</span><span class="tt" data-t="tab_home">خانه</span></button>
+  <button class="tab" id="tab-wg" onclick="go('wg')"><span class="ti">🛡️</span><span class="tt" data-t="tab_wg">وایرگارد</span></button>
+  <button class="tab" id="tab-yt" onclick="go('yt')"><span class="ti">🎬</span><span class="tt" data-t="tab_yt">یوتیوب</span></button>
+  <button class="tab" id="tab-tools" onclick="go('tools')"><span class="ti">🧰</span><span class="tt" data-t="tab_tools">ابزارها</span></button>
+</div></div>
 
-<div class="spinner" id="spin"><div><div class="spin"></div><div class="spinlabel" id="spinLbl"></div></div></div>
-<div id="toast"></div>
+<div class="toast" id="toast"></div>
 
 <script>
-const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-try { if (tg) { tg.ready(); tg.expand(); } } catch(e) {}
-
+"use strict";
+/* ============================ core ============================ */
 const API = '/api/v4.1';
-const state = { lang:'fa', data:null, view:'home', wg:{plat:null,mode:null,bundle:null}, op:'mci', yt:null, ytSel:null, ytFilter:'all' };
-
-const I18N = {
-fa: {
-  tagline:'مرکز ابزار ضدسانسور',
-  tab_home:'خانه', tab_wg:'وایرگارد', tab_yt:'یوتیوب', tab_tools:'ابزارها',
-  hero_t:'⚡ همه ابزارها، یک‌جا',
-  hero_s:'کانفیگ وایرگارد، پروکسی تلگرام، آی‌پی تمیز، دانلود یوتیوب و بیشتر — رایگان و خودکار.',
-  hero_best:'بهترین رله', pool:'استخر سالم', ping:'پینگ', hero_ac:'ضدسانسور', hero_on:'فعال',
-  f_wg:'وایرگارد', f_wg_s:'ساخت کانفیگ رایگان',
-  f_mt:'پروکسی تلگرام', f_mt_s:'MTProto آماده',
-  f_ips:'آی‌پی تمیز', f_ips_s:'به تفکیک اپراتور',
-  f_yt:'دانلودر یوتیوب', f_yt_s:'MP4 و MP3 با هر کیفیت',
-  f_apps:'برنامه‌ها', f_apps_s:'اپ‌های پیشنهادی',
-  f_guide:'آموزش اتصال', f_guide_s:'۳ قدم ساده',
-  f_sup:'پشتیبانی', f_sup_s:'تیکت و چت مستقیم',
-  tools_t:'⚙️ ابزارها', tools_s:'بقیه ابزارهای حرفه‌ای:',
-  tools_mt:'پروکسی تلگرام', tools_mt_s:'پروکسی‌های MTProto زنده',
-  tools_ips:'آی‌پی تمیز', tools_ips_s:'سالم‌ترین IPهای کلودفلر',
-  tools_apps:'برنامه‌های پیشنهادی', tools_apps_s:'بهترین اپ‌ها برای اتصال',
-  tools_guide:'آموزش اتصال', tools_guide_s:'۳ قدم ساده تا اتصال',
-  tools_sup:'پشتیبانی', tools_sup_s:'تیکت و چت مستقیم',
-  wg_t:'🛡️ کانفیگ‌ساز رایگان وایرگارد',
-  wg_pick_device:'قدم ۱ — دستگاه خود را انتخاب کنید:',
-  wg_pick_mode:'قدم ۲ — مدل آی‌پی را انتخاب کنید:',
-  wg_s1:'قدم ۱ از ۲ — انتخاب دستگاه', wg_s2:'قدم ۲ از ۲ — انتخاب مدل IP', wg_s3:'آماده شد',
-  wg_d_android:'اندروید', wg_d_ios:'آیفون / آیپد', wg_d_windows:'ویندوز',
-  wg_d_android_s:'اپ پیشنهادی: AmneziaWG یا v2rayNG',
-  wg_d_ios_s:'اپ پیشنهادی: Streisand یا AmneziaWG',
-  wg_d_windows_s:'اپ پیشنهادی: AmneziaWG / Wintun',
-  wg_mode_v4:'مسیر اصلی IPv4', wg_mode_v4_s:'سازگار با اکثر اپراتورها — انتخاب اول',
-  wg_mode_v6:'مسیر جایگزین IPv6', wg_mode_v6_s:'وقتی IPv4 کند یا بُریده می‌شود',
-  wg_badge_v4:'پیشنهادی', wg_badge_v6:'جایگزین',
-  wg_back:'تغییر دستگاه',
-  wg_building:'در حال ساخت کانفیگ و انتخاب اندپوینت سالم...',
-  wg_ready:'کانفیگ آماده است',
-  wg_endpoint:'اندپوینت سالم', wg_ac:'ضدسانسور فورترس',
-  wg_link_t:'🔗 لینک اتصال — برای کپی تپ کنید',
-  wg_copy:'کپی لینک', wg_file:'دانلود فایل .conf', wg_fresh:'🔄 تعویض آی‌پی تمیز',
-  wg_note:'فایل ضمیمه مخصوص AmneziaWG است — قوی‌ترین ضدفیلترینگ (پروفایل فورترس: ماسک QUIC + TLS + هدرهای تصادفی) به‌همراه DNS اصلی (1.1.1.1). لینک را در v2rayNG / MahsaNG / Streisand ایمپورت کنید.',
-  wg_guide1:'لینک را کپی کنید', wg_guide2:'در اپ بزنید «Import from Clipboard»', wg_guide3:'اتصال را روشن کنید',
-  wg_another:'دستگاه یا حالت دیگر؟',
-  mt_t:'✈️ پروکسی تلگرام (MTProto)', mt_s:'سریع‌ترین پروکسی‌های زنده تست‌شده:',
-  mt_open:'اتصال', mt_copy:'کپی', mt_refresh:'🔄 تست و بروزرسانی زنده',
-  mt_loading:'در حال تست زنده پروکسی‌ها...',
-  ips_t:'📶 آی‌پی تمیز اپراتورها', ips_s:'سالم‌ترین IPهای کلودفلر به تفکیک اپراتور — کپی و در کانفیگ استفاده کنید.',
-  ips_v6:'IPv6 اپراتور',
-  yt_t:'🎬 دانلودر یوتیوب', yt_s:'لینک ویدیو را بفرستید و با کیفیت دلخواه MP4 (ویدیو) یا MP3 (صوت) دانلود کنید.',
-  yt_fetch:'دریافت کیفیت‌ها', yt_need:'اول لینک یوتیوب را وارد کنید',
-  yt_wait:'در حال دریافت اطلاعات ویدیو...', yt_dl_wait:'در حال آماده‌سازی فایل... (تا یک دقیقه)',
-  yt_downloading:'دانلود شروع شد', yt_pick:'کیفیت مورد نظر را انتخاب کنید:',
-  yt_f_all:'همه', yt_f_mp4:'ویدیو', yt_f_mp3:'صوت', yt_dl:'⬇️ دانلود', yt_pickfirst:'اول یک کیفیت انتخاب کنید',
-  apps_t:'📱 برنامه‌های پیشنهادی',
-  gd_t:'📖 آموزش اتصال (وایرگارد)',
-  gd_note:'💡 وصل نشد؟ «تعویض آی‌پی تمیز» را بزنید تا کلید و اندپوینت تازه بگیرید. ضدسانسور و انتخاب اندپوینت سالم خودکار است.',
-  sup_t:'💬 پشتیبانی', sup_s:'سؤال یا مشکل دارید؟ مستقیم پیام دهید یا تیکتی بفرستید.',
-  sup_direct:'چت مستقیم', sup_send:'ارسال تیکت', sup_ph:'متن پیام...', sup_ok:'تیکت ارسال شد ✅',
-  nauth_t:'باز شدن داخل تلگرام', nauth_b:'این مینی‌اپ فقط از داخل ربات تلگرام قابل استفاده است.',
-  lock_verify:'بررسی / تایید', lock_join:'عضویت',
-  copy_ok:'کپی شد ✅', err:'خطا',
-  op_mci:'همراه اول', op_mtn:'ایرانسل', op_mkh:'مخابرات',
-},
-en: {
-  tagline:'Anti-censorship toolkit',
-  tab_home:'Home', tab_wg:'WireGuard', tab_yt:'YouTube', tab_tools:'Tools',
-  hero_t:'⚡ Every tool, one place',
-  hero_s:'WireGuard configs, Telegram proxies, clean IPs, YouTube downloads — free & automatic.',
-  hero_best:'Best relay', pool:'Healthy pool', ping:'ping', hero_ac:'Anti-censorship', hero_on:'ON',
-  f_wg:'WireGuard', f_wg_s:'Free config maker',
-  f_mt:'Telegram Proxy', f_mt_s:'Live MTProto',
-  f_ips:'Clean IPs', f_ips_s:'By operator',
-  f_yt:'YouTube Downloader', f_yt_s:'MP4 & MP3',
-  f_apps:'Apps', f_apps_s:'Recommended clients',
-  f_guide:'Guide', f_guide_s:'3 easy steps',
-  f_sup:'Support', f_sup_s:'Ticket & direct chat',
-  tools_t:'⚙️ Tools', tools_s:'The rest of the professional tools:',
-  tools_mt:'Telegram Proxy', tools_mt_s:'Live MTProto proxies',
-  tools_ips:'Clean IPs', tools_ips_s:'Healthiest Cloudflare IPs',
-  tools_apps:'Recommended Apps', tools_apps_s:'Best clients to connect',
-  tools_guide:'Connection Guide', tools_guide_s:'3 easy steps to connect',
-  tools_sup:'Support', tools_sup_s:'Ticket & direct chat',
-  wg_t:'🛡️ Free WireGuard Config Maker',
-  wg_pick_device:'Step 1 — select your device:',
-  wg_pick_mode:'Step 2 — pick the IP mode:',
-  wg_s1:'Step 1 of 2 — device', wg_s2:'Step 2 of 2 — IP mode', wg_s3:'Ready',
-  wg_d_android:'Android', wg_d_ios:'iPhone / iPad', wg_d_windows:'Windows',
-  wg_d_android_s:'Suggested app: AmneziaWG or v2rayNG',
-  wg_d_ios_s:'Suggested app: Streisand or AmneziaWG',
-  wg_d_windows_s:'Suggested app: AmneziaWG / Wintun',
-  wg_mode_v4:'Main IPv4 path', wg_mode_v4_s:'Works on most carriers — first choice',
-  wg_mode_v6:'Alternative IPv6 path', wg_mode_v6_s:'When IPv4 is slow or throttled',
-  wg_badge_v4:'Recommended', wg_badge_v6:'Alternate',
-  wg_back:'Change device',
-  wg_building:'Building config & picking a healthy endpoint...',
-  wg_ready:'Config is ready',
-  wg_endpoint:'Healthy endpoint', wg_ac:'Fortress anti-DPI',
-  wg_link_t:'🔗 Connection link — tap to copy',
-  wg_copy:'Copy link', wg_file:'Download .conf file', wg_fresh:'🔄 Fresh clean IP',
-  wg_note:'The attached file is for AmneziaWG — strongest anti-DPI (Fortress profile: QUIC + TLS mask + randomized headers) with main DNS (1.1.1.1). Import the link into v2rayNG / MahsaNG / Streisand.',
-  wg_guide1:'Copy the link', wg_guide2:'Tap "Import from Clipboard" in the app', wg_guide3:'Turn the connection on',
-  wg_another:'Other device or mode?',
-  mt_t:'✈️ Telegram Proxy (MTProto)', mt_s:'Fastest live-tested proxies:',
-  mt_open:'Connect', mt_copy:'Copy', mt_refresh:'🔄 Live test & refresh',
-  mt_loading:'Live-testing proxies...',
-  ips_t:'📶 Clean IPs by Operator', ips_s:'Healthiest Cloudflare IPs per operator — copy & use in configs.',
-  ips_v6:'Operator IPv6',
-  yt_t:'🎬 YouTube Downloader', yt_s:'Send a video link and download it as MP4 (video) or MP3 (audio).',
-  yt_fetch:'Fetch qualities', yt_need:'Enter a YouTube link first',
-  yt_wait:'Fetching video info...', yt_dl_wait:'Preparing file... (up to a minute)',
-  yt_downloading:'Download started', yt_pick:'Pick a quality:',
-  yt_f_all:'All', yt_f_mp4:'Video', yt_f_mp3:'Audio', yt_dl:'⬇️ Download', yt_pickfirst:'Pick a quality first',
-  apps_t:'📱 Recommended Apps',
-  gd_t:'📖 Connection Guide (WireGuard)',
-  gd_note:'💡 Not connecting? Tap "Fresh clean IP" for a new key & endpoint. Anti-censorship & endpoint selection are automatic.',
-  sup_t:'💬 Support', sup_s:'Questions or issues? Message us directly or open a ticket.',
-  sup_direct:'Direct chat', sup_send:'Send ticket', sup_ph:'Your message...', sup_ok:'Ticket sent ✅',
-  nauth_t:'Open inside Telegram', nauth_b:'This mini app can only be used from inside the Telegram bot.',
-  lock_verify:'Verify', lock_join:'Join',
-  copy_ok:'Copied ✅', err:'Error',
-  op_mci:'MCI', op_mtn:'MTN Irancell', op_mkh:'TCI',
-}
+const TG = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+const LS = window.localStorage;
+const S = {
+  lang: LS.getItem('av_lang') || 'fa',
+  theme: LS.getItem('av_theme') || 'auto',
+  bs: null,
+  wg: { engine: 'warp', platform: 'ios', mode: 'ipv4', busy: false },
+  yt: { info: null, jid: null, fid: null, poll: null, lastState: null },
+  op: 'mci',
 };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-function t(k){ return (I18N[state.lang] && I18N[state.lang][k]) || I18N.fa[k] || k; }
-function el(s){ return document.querySelector(s); }
-function haptic(type){ try { if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred(type||'light'); } catch(e) {} }
-function escapeHtml(s){ return String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
-let toastTimer=null;
-function toast(msg){ const x=el('#toast'); x.textContent=msg; x.classList.add('on'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>x.classList.remove('on'),2600); }
-function busy(on,label){ const s=el('#spin'); el('#spinLbl').textContent=label||''; s.classList.toggle('on',!!on); }
+const T = {
+  fa: {
+    title:'AutoVless', sub:'پنل ضد فیلترینگ', tab_home:'خانه', tab_wg:'وایرگارد', tab_yt:'یوتیوب', tab_tools:'ابزارها',
+    home_t:'خانه', home_s:'وضعیت سرویس‌ها و دسترسی سریع',
+    heroTitle:'کانفیگ‌ساز رایگان وایرگارد', heroText:'اندپوینت تمیز + ضد فیلترینگ AmneziaWG + دانلودر یوتیوب',
+    tile_wg_t:'کانفیگ وایرگارد', tile_wg_s:'WARP و ضد فیلترینگ',
+    tile_yt_t:'دانلودر یوتیوب', tile_yt_s:'با تامنیل و بدون محدودیت حجم',
+    tile_mt_t:'پروکسی تلگرام', tile_mt_s:'MTProto سالم و تست‌شده',
+    tile_ip_t:'آی‌پی تمیز اپراتورها', tile_ip_s:'همراه اول، ایرانسل، مخابرات',
+    sec_status:'وضعیت زنده سرویس', sec_quick:'دسترسی سریع',
+    q_awg:'کانفیگ ضد فیلترینگ قوی', q_awg_s:'AmneziaWG با سرور اختصاصی',
+    q_sup:'پشتیبانی', q_sup_s:'مشکل در اتصال؟ پیام بدهید',
+    q_apps:'برنامه‌های پیشنهادی', q_apps_s:'اپ مناسب گوشی شما',
+    wg_t:'کانفیگ‌ساز وایرگارد', wg_s:'دو موتور: WARP رایگان و ضد فیلترینگ اختصاصی',
+    wg_engine:'موتور کانفیگ', wg_device:'دستگاه شما', wg_mode:'مسیر آی‌پی',
+    warp_note:'<b>WARP کلودفلر:</b> رایگان و نامحدود؛ اندپوینت تمیز خودکار + نویز ضد DPI روی لینک.',
+    awg_note:'<b>ضد فیلترینگ (AmneziaWG):</b> کانفیگ با بسته‌های مزاحم QUIC/TLS و هدرهای مخفی روی سرور اختصاصی پنل — قوی‌ترین حالت برای اختلال سنگین.',
+    mode_note_4:'IPv4 مسیر اصلی و سازگار با همه اپراتورهاست.',
+    mode_note_6:'IPv6 مسیر جایگزین است؛ اگر IPv4 کند یا قطع بود امتحانش کنید.',
+    btn_gen:'⚡ ساخت کانفیگ', gen_busy:'⏳ در حال ساخت…',
+    r_ready:'کانفیگ آماده شد', r_endpoint:'اندپوینت سالم', r_dns:'DNS داخلی کانفیگ', r_ping:'پینگ',
+    r_copy:'📋 کپی لینک اتصال', r_conf:'⬇️ دانلود فایل کانفیگ', r_copyconf:'📋 کپی متن کانفیگ',
+    apps_android:'اپ پیشنهادی: v2rayNG / MahsaNG / Hiddify', apps_ios:'اپ پیشنهادی: Streisand (لینک اتصال) یا Amnezia (فایل)', apps_windows:'اپ پیشنهادی: Amnezia / Hiddify / WireSock',
+    apps_android_awg:'اپ مناسب: AmneziaVPN (فایل را ایمپورت کنید)', apps_ios_awg:'اپ مناسب: AmneziaVPN از اپ‌استور (فایل را ایمپورت کنید)', apps_windows_awg:'اپ مناسب: AmneziaVPN برای ویندوز (فایل را ایمپورت کنید)',
+    guide_import:'۱) لینک را کپی کنید ۲) در اپ «Import from Clipboard» بزنید ۳) اتصال را روشن کنید. اگر اولین تلاش وصل نشد، ۵ ثانیه بعد دوباره وصل شوید.',
+    guide_awg:'فایل را دانلود و در اپ Amnezia ایمپورت کنید. DNS و ضد فیلترینگ داخل خود کانفیگ فعال است.',
+    yt_t:'دانلودر یوتیوب', yt_s:'تامنیل، کیفیت‌ها و دانلود داخل مینی‌اپ',
+    yt_link:'لینک ویدیو', yt_ph:'https://youtu.be/…', yt_fetch:'🔎 دریافت اطلاعات', yt_fetching:'⏳ در حال دریافت…',
+    yt_hint:'<b>💡 دانلود مستقیم داخل مینی‌اپ:</b> هر حجمی تا حدود ۱.۵ گیگ — فایل‌های بزرگ از طریق مرورگر ذخیره می‌شوند.',
+    yt_pick:'کیفیت را انتخاب کنید', yt_dl:'⬇️ شروع دانلود', yt_ready:'✅ دانلود کامل شد — ذخیره فایل',
+    yt_dl_big:'این فایل بزرگ است و در مرورگر ذخیره می‌شود (خارج از محدودیت تلگرام)',
+    yt_open_file:'⬇️ ذخیره فایل', yt_err:'خطا', yt_big:'حجم بالا', yt_speed:'سرعت', yt_eta:'زمان باقی‌مانده',
+    t_mt:'پروکسی تلگرام (MTProto)', t_ips:'آی‌پی تمیز اپراتورها', t_apps:'برنامه‌های پیشنهادی', t_guide:'آموزش اتصال', t_set:'تنظیمات و پشتیبانی',
+    set_theme:'ظاهر برنامه', set_theme_s:'روشن، تیره یا خودکار', set_sup:'تماس با پشتیبانی', set_sup_s:'تلگرام',
+    set_ticket:'ارسال پیام به مدیر', set_ticket_s:'مشکل یا پیشنهاد',
+    th_auto:'خودکار', th_light:'روشن', th_dark:'تیره',
+    guide_title:'📚 راهنمای سریع اتصال',
+    guide_body:'<b>وایرگارد:</b> لینک را کپی → در اپ → Import from Clipboard → روشن.<br><b>فایل کانفیگ:</b> دانلود → ایمپورت در Amnezia.<br><b>نکته:</b> اگر یک اندپوینت وصل نشد، دکمه «ساخت مجدد» را بزنید تا اندپوینت تازه بگیرید.',
+    ticket_title:'✉️ پیام به مدیر',
+    ticket_body:'متن پیام را بنویسید؛ مستقیم برای مدیر ارسال می‌شود.',
+    ticket_send:'📨 ارسال', ticket_ok:'پیام شما ارسال شد — ممنون!',
+    copied:'کپی شد ✅', copy_fail:'کپی نشد — دستی کپی کنید', generic_err:'خطا — دوباره تلاش کنید',
+    net_err:'ارتباط با سرور برقرار نشد — اینترنت را چک کنید',
+    no_mt:'فعلاً پروکسی فعالی پیدا نشد — بعداً دوباره چک کنید',
+    no_ips:'آی‌پی فعالی برای این اپراتور نیست',
+    st_pool:'استخر اندپوینت', st_best:'بهترین پینگ', st_awg:'سرور ضد فیلترینگ', st_users:'کاربران فعال',
+    online:'آنلاین', offline:'قطع',
+    lat_ago:'دقایقی پیش',
+  },
+  en: {
+    title:'AutoVless', sub:'Anti-filter panel', tab_home:'Home', tab_wg:'WireGuard', tab_yt:'YouTube', tab_tools:'Tools',
+    home_t:'Home', home_s:'Live status & quick access',
+    heroTitle:'Free WireGuard Config Maker', heroText:'Clean endpoints + AmneziaWG anti-filter + YouTube downloader',
+    tile_wg_t:'WireGuard Config', tile_wg_s:'WARP & anti-filter',
+    tile_yt_t:'YouTube Downloader', tile_yt_s:'Thumbnails, big files',
+    tile_mt_t:'Telegram Proxy', tile_mt_s:'Tested MTProto proxies',
+    tile_ip_t:'Clean IPs', tile_ip_s:'MCI, MTN, TCI operators',
+    sec_status:'Live status', sec_quick:'Quick access',
+    q_awg:'Strong anti-filter config', q_awg_s:'AmneziaWG on our own server',
+    q_sup:'Support', q_sup_s:'Connection issues? Message us',
+    q_apps:'Recommended apps', q_apps_s:'The right app for your device',
+    wg_t:'WireGuard Maker', wg_s:'Two engines: free WARP & dedicated anti-filter',
+    wg_engine:'Config engine', wg_device:'Your device', wg_mode:'IP path',
+    warp_note:'<b>Cloudflare WARP:</b> free & unlimited; auto clean endpoint + client-side DPI noise.',
+    awg_note:'<b>Anti-Filter (AmneziaWG):</b> QUIC/TLS junk + hidden headers on our own server — strongest mode under heavy shutdowns.',
+    mode_note_4:'IPv4 is the main path, compatible with every carrier.',
+    mode_note_6:'IPv6 is the alternative path; try it when IPv4 is slow or blocked.',
+    btn_gen:'⚡ Build config', gen_busy:'⏳ Building…',
+    r_ready:'Config ready', r_endpoint:'Healthy endpoint', r_dns:'Built-in DNS', r_ping:'Ping',
+    r_copy:'📋 Copy connect link', r_conf:'⬇️ Download .conf', r_copyconf:'📋 Copy conf text',
+    apps_android:'Apps: v2rayNG / MahsaNG / Hiddify', apps_ios:'Apps: Streisand (link) or Amnezia (file)', apps_windows:'Apps: Amnezia / Hiddify / WireSock',
+    apps_android_awg:'App: AmneziaVPN (import the file)', apps_ios_awg:'App: AmneziaVPN from App Store (import the file)', apps_windows_awg:'App: AmneziaVPN for Windows (import the file)',
+    guide_import:'1) copy the link 2) Import from Clipboard in the app 3) connect. If the first try fails, reconnect after 5 seconds.',
+    guide_awg:'Download the file and import it into Amnezia. DNS and anti-filter are built into the config.',
+    yt_t:'YouTube Downloader', yt_s:'Thumbnail, qualities & in-app download',
+    yt_link:'Video link', yt_ph:'https://youtu.be/…', yt_fetch:'🔎 Fetch info', yt_fetching:'⏳ Fetching…',
+    yt_hint:'<b>💡 In-app download:</b> up to ~1.5 GB — big files are saved via the browser.',
+    yt_pick:'Pick a quality', yt_dl:'⬇️ Start download', yt_ready:'✅ Ready — save file',
+    yt_dl_big:'This file is large and saves via the browser (outside Telegram limits)',
+    yt_open_file:'⬇️ Save file', yt_err:'Error', yt_big:'Big file', yt_speed:'Speed', yt_eta:'ETA',
+    t_mt:'Telegram Proxy (MTProto)', t_ips:'Clean IPs by operator', t_apps:'Recommended apps', t_guide:'Connection guide', t_set:'Settings & support',
+    set_theme:'Appearance', set_theme_s:'Light, dark or auto', set_sup:'Contact support', set_sup_s:'Telegram',
+    set_ticket:'Message the admin', set_ticket_s:'Issue or suggestion',
+    th_auto:'Auto', th_light:'Light', th_dark:'Dark',
+    guide_title:'📚 Quick connection guide',
+    guide_body:'<b>WireGuard:</b> copy link → app → Import from Clipboard → connect.<br><b>Conf file:</b> download → import into Amnezia.<br><b>Tip:</b> if an endpoint fails, tap rebuild to get a fresh one.',
+    ticket_title:'✉️ Message the admin',
+    ticket_body:'Write your message; it goes straight to the admin.',
+    ticket_send:'📨 Send', ticket_ok:'Message sent — thank you!',
+    copied:'Copied ✅', copy_fail:'Copy failed — copy manually', generic_err:'Error — try again',
+    net_err:'Cannot reach the server — check your internet',
+    no_mt:'No active proxy right now — check again later',
+    no_ips:'No live IP for this operator',
+    st_pool:'Endpoint pool', st_best:'Best ping', st_awg:'Anti-filter server', st_users:'Active users',
+    online:'Online', offline:'Down',
+    lat_ago:'a while ago',
+  }
+};
+const tr = (k) => (T[S.lang] && T[S.lang][k]) || T.fa[k] || k;
 
-async function api(path, method='GET', body=null){
-  const headers = {'Content-Type':'application/json'};
-  if (tg && tg.initData) headers['X-Telegram-Init-Data'] = tg.initData;
-  let res;
-  try { res = await fetch(API + path, {method, headers, body: body?JSON.stringify(body):undefined}); }
-  catch(e){ return {ok:false,error:'network'}; }
-  const d = await res.json().catch(()=>({ok:false,error:'HTTP '+res.status}));
-  if (!res.ok && !d.error) d.error = 'HTTP '+res.status;
-  return d;
+function applyLang() {
+  document.documentElement.lang = S.lang;
+  document.documentElement.dir = S.lang === 'fa' ? 'rtl' : 'ltr';
+  LS.setItem('av_lang', S.lang);
+  $('brandTitle').textContent = tr('title');
+  $('brandSub').textContent = tr('sub');
+  document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = tr(el.getAttribute('data-t')); });
+  document.querySelectorAll('[data-html]').forEach((el) => { el.innerHTML = tr(el.getAttribute('data-html')); });
+  const ph = $('ytUrl'); if (ph) ph.placeholder = tr('yt_ph');
+  const cur = $('pageTitle').getAttribute('data-view') || 'home';
+  setHeader(cur);
+  $('segTheme').querySelectorAll('button').forEach((b, i) => { b.textContent = [tr('th_auto'), tr('th_light'), tr('th_dark')][i]; });
+  renderApps(); renderGuide(); renderStatus(); renderEngineNote(); renderModeNote();
 }
 
-async function copyText(txt){
-  try { await navigator.clipboard.writeText(txt); toast(t('copy_ok')); return; } catch(e){}
-  const ta=document.createElement('textarea'); ta.value=txt; ta.style.position='fixed'; ta.style.opacity='0';
-  document.body.appendChild(ta); ta.select();
-  try{ document.execCommand('copy'); toast(t('copy_ok')); }catch(e){ toast('⚠️'); }
-  ta.remove();
+function setHeader(view) {
+  const map = {
+    home: ['home_t', 'home_s'], wg: ['wg_t', 'wg_s'], yt: ['yt_t', 'yt_s'], tools: ['t_set', 't_apps'],
+  };
+  const m = map[view] || map.home;
+  $('pageTitle').textContent = tr(m[0]);
+  $('pageSub').textContent = view === 'tools' ? tr('t_apps') : tr(m[1]);
+  $('pageTitle').setAttribute('data-view', view);
 }
 
-/* ---------- theme (auto / light / dark) ---------- */
-function applyTheme(){
-  const pref = localStorage.getItem('avx_theme') || 'auto';
-  const dark = pref==='dark' || (pref==='auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  el('#btnTheme').textContent = pref==='auto' ? '🌓' : (dark ? '☀️' : '🌙');
+function go(view) {
+  document.querySelectorAll('.view').forEach((v) => v.classList.remove('on'));
+  $('v-' + view).classList.add('on');
+  document.querySelectorAll('.tab').forEach((t) => t.classList.remove('on'));
+  const tb = $('tab-' + view); if (tb) tb.classList.add('on');
+  setHeader(view);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (TG && TG.HapticFeedback) TG.HapticFeedback.selectionChanged();
+  if (view === 'tools') { loadMtproto(); loadIps(); }
 }
-el('#btnTheme').onclick=()=>{
-  haptic('light');
-  const order=['auto','light','dark'];
-  const cur=localStorage.getItem('avx_theme')||'auto';
-  localStorage.setItem('avx_theme', order[(order.indexOf(cur)+1)%3]);
+
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove('on'), 2300);
+}
+
+async function api(path, opts = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  try {
+    if (TG && TG.initData) headers['X-Telegram-Init-Data'] = TG.initData;
+  } catch (e) {}
+  const res = await fetch(API + path, {
+    method: opts.method || 'GET',
+    headers,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  let data = {};
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+function copyText(txt, okMsg) {
+  const done = () => { toast(okMsg || tr('copied')); if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success'); };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopy(txt, done));
+  } else fallbackCopy(txt, done);
+}
+function fallbackCopy(txt, done) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); document.body.removeChild(ta); done();
+  } catch (e) { toast(tr('copy_fail')); }
+}
+
+/* ============================ theme ============================ */
+function applyTheme() {
+  let dark = false;
+  if (S.theme === 'dark') dark = true;
+  else if (S.theme === 'auto') {
+    try { dark = !!(TG && TG.colorScheme === 'dark'); } catch (e) {}
+    if (!TG && window.matchMedia) dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  const seg = $('segTheme');
+  if (seg) seg.querySelectorAll('button').forEach((b) => b.classList.remove('on'));
+  const idx = S.theme === 'auto' ? 0 : S.theme === 'light' ? 1 : 2;
+  if (seg) seg.querySelectorAll('button')[idx].classList.add('on');
+  $('btnTheme').textContent = dark ? '☀' : '◐';
+}
+function setTheme(t) { S.theme = t; LS.setItem('av_theme', t); applyTheme(); if (TG && TG.HapticFeedback) TG.HapticFeedback.selectionChanged(); }
+function cycleTheme() { setTheme(S.theme === 'auto' ? 'light' : S.theme === 'light' ? 'dark' : 'auto'); }
+function toggleLang() { S.lang = S.lang === 'fa' ? 'en' : 'fa'; applyLang(); }
+
+/* ============================ home ============================ */
+function fmtDur(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+}
+function renderStatus() {
+  const c = $('statusCard');
+  if (!S.bs) return;
+  const w = S.bs.warp || {}, a = S.bs.awg || {};
+  const ping = w.ping ? Math.round(w.ping) + ' ms' : '—';
+  c.innerHTML = '<div class="rows">'
+    + '<div class="row"><div class="ric g-blue">🌐</div><div class="rt"><b>' + tr('st_pool') + '</b><span>' + esc(w.ep4 || '—') + '</span></div><div class="rend badge b-ok"><span class="dot"></span>' + tr('online') + '</div></div>'
+    + '<div class="row"><div class="ric g-teal">⚡</div><div class="rt"><b>' + tr('st_best') + '</b><span>' + (w.v4_count || 0) + ' v4 • ' + (w.v6_count || 0) + ' v6</span></div><div class="rend">' + ping + '</div></div>'
+    + '<div class="row"><div class="ric g-indigo">🛡️</div><div class="rt"><b>' + tr('st_awg') + '</b><span>' + esc(a.endpoint || '—') + '</span></div><div class="rend">' + (a.peers || 0) + ' 👥</div></div>'
+    + '</div>';
+}
+async function boot() {
   applyTheme();
-};
-window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{ if((localStorage.getItem('avx_theme')||'auto')==='auto') applyTheme(); });
-
-/* ---------- navigation ---------- */
-const SUB_VIEWS=['v-mt','v-ips','v-apps','v-guide','v-sup'];
-const TAB_MAP={ 'v-home':'home','v-wg':'wg','v-yt':'yt','v-tools':'tools' };
-function show(name){
-  document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
-  const v=el('#'+name); if(v) v.classList.add('on');
-  state.view=name.replace('v-','');
-  el('#btnBack').style.display = (name!=='v-home'&&name!=='v-lock'&&name!=='v-nauth') ? 'flex' : 'none';
-  const tab = TAB_MAP[name] || (SUB_VIEWS.includes(name) ? 'tools' : null);
-  document.querySelectorAll('#tabbar .tab').forEach(x=>x.classList.toggle('on', x.dataset.tab===tab));
-  window.scrollTo({top:0,behavior:'smooth'});
+  try { if (TG) { TG.ready(); TG.expand(); if (TG.setHeaderColor) TG.setHeaderColor('#F2F2F7'); } } catch (e) {}
+  applyLang();
+  try {
+    S.bs = await api('/bootstrap');
+    if (S.bs.lang) { S.lang = S.bs.lang; LS.setItem('av_lang', S.lang); applyLang(); }
+    if (S.bs.locked) {
+      $('heroTitle').textContent = S.bs.lock_type === 'tg' ? '🔒' : '🎬';
+      $('heroText').textContent = S.bs.lock_text || '';
+      $('heroStats').innerHTML = '<a class="pill" href="' + esc(S.bs.lock_url || '#') + '" style="text-decoration:none">🔓 Open / Unlock</a>';
+      return;
+    }
+    const w = S.bs.warp || {};
+    $('heroStats').innerHTML =
+      '<span class="pill">🟢 <b>' + (w.v4_count || 0) + '</b> v4</span>'
+      + '<span class="pill">🟢 <b>' + (w.v6_count || 0) + '</b> v6</span>'
+      + '<span class="pill">⚡ <b>' + (w.ping ? Math.round(w.ping) + 'ms' : '—') + '</b></span>';
+    renderStatus();
+  } catch (e) {
+    $('heroStats').innerHTML = '<span class="pill">⚠️ ' + esc(tr('net_err')) + '</span>';
+    $('statusCard').innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(tr('net_err')) + '</div>';
+  }
 }
-el('#btnBack').onclick=()=>{ haptic('light'); show(SUB_VIEWS.includes('v-'+state.view)?'v-tools':'v-home'); };
-document.querySelectorAll('#tabbar .tab').forEach(x=>{
-  x.onclick=()=>{ haptic('light'); show('v-'+x.dataset.tab); };
+
+/* ============================ wireguard ============================ */
+function renderEngineNote() {
+  $('engineNote').innerHTML = tr(S.wg.engine === 'warp' ? 'warp_note' : 'awg_note');
+  $('segEngine').querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', (i === 0) === (S.wg.engine === 'warp')));
+  $('modeWrap').style.display = S.wg.engine === 'warp' ? '' : 'none';
+}
+function renderModeNote() {
+  const note = $('modeNote');
+  if (note) note.innerHTML = tr(S.wg.mode === 'ipv4' ? 'mode_note_4' : 'mode_note_6');
+  const seg = $('segMode');
+  if (seg) seg.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', (i === 0) === (S.wg.mode === 'ipv4')));
+}
+function pickEngine(e) { S.wg.engine = e; renderEngineNote(); haptic(); }
+function pickPlat(p) {
+  S.wg.platform = p;
+  $('segPlat').querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', ['android', 'ios', 'windows'][i] === p));
+  haptic();
+}
+function pickMode(m) { S.wg.mode = m; renderModeNote(); haptic(); }
+function haptic() { if (TG && TG.HapticFeedback) TG.HapticFeedback.selectionChanged(); }
+
+function appsText(platform, engine) {
+  if (engine === 'awg') return tr('apps_' + platform + '_awg');
+  return tr('apps_' + platform);
+}
+
+function dlBlob(name, text) {
+  try {
+    const blob = new Blob([text], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return true;
+  } catch (e) { return false; }
+}
+
+async function generateWG() {
+  if (S.wg.busy) return;
+  const btn = $('btnGen');
+  S.wg.busy = true;
+  btn.disabled = true; btn.textContent = tr('gen_busy');
+  try {
+    let res;
+    if (S.wg.engine === 'warp') {
+      res = await api('/warp/generate', { method: 'POST', body: { ip_mode: S.wg.mode, platform: S.wg.platform } });
+    } else {
+      res = await api('/awg/generate', { method: 'POST', body: { platform: S.wg.platform } });
+    }
+    renderWGResult(res);
+    if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
+  } catch (e) {
+    toast(e.message && e.message.length < 120 ? e.message : tr('generic_err'));
+  } finally {
+    S.wg.busy = false; btn.disabled = false; btn.textContent = tr('btn_gen');
+  }
+}
+
+function renderWGResult(res) {
+  const box = $('wgResult');
+  const ping = res.ping_ms ? Math.round(res.ping_ms) + ' ms' : '—';
+  const link = res.wireguard_uri || '';
+  const conf = res.conf || res.amnezia_conf || '';
+  const fname = res.filename || res.amnezia_filename || 'config.conf';
+  const dns = res.dns || '1.1.1.1';
+  box.innerHTML = '<div class="card">'
+    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="badge b-ok"><span class="dot"></span>' + esc(tr('r_ready')) + '</span><span class="badge b-acc">' + esc(S.wg.engine === 'awg' ? 'AmneziaWG 🛡' : 'WARP 🌐') + '</span><span class="badge b-warn">⚡ ' + esc(ping) + '</span></div>'
+    + '<div class="epbox"><div class="e">' + esc(res.endpoint || '') + '</div><button class="iconbtn" onclick="copyText(\'' + esc(res.endpoint || '').replace(/'/g, '') + '\')">📋</button></div>'
+    + '<div class="kv"><span class="k">' + esc(tr('r_dns')) + '</span><span class="v"><code class="k">' + esc(dns) + '</code></span></div>'
+    + (link ? '<div style="height:10px"></div><button class="btn primary" onclick="copyText(window.__wglb, undefined)">' + esc(tr('r_copy')) + '</button>' : '')
+    + (conf ? '<div style="height:10px"></div><div class="btnrow"><button class="btn ghost" onclick="dlBlob(window.__wgf, window.__wgc) || toast(tr(\'copy_fail\'))">' + esc(tr('r_conf')) + '</button><button class="btn subtle" onclick="copyText(window.__wgc, undefined)">' + esc(tr('r_copyconf')) + '</button></div>' : '')
+    + '<div class="divider"></div>'
+    + '<div class="note blue">📱 ' + esc(appsText(S.wg.platform, S.wg.engine)) + '</div>'
+    + '<div class="note">📚 ' + esc(tr(S.wg.engine === 'awg' ? 'guide_awg' : 'guide_import')) + '</div>'
+    + '</div>';
+  window.__wglb = link; window.__wgc = conf; window.__wgf = fname;
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+/* ============================ youtube ============================ */
+async function ytFetch() {
+  const url = $('ytUrl').value.trim();
+  if (!url) { toast(tr('yt_hint').replace(/<[^>]+>/g, '')); return; }
+  const btn = $('ytFetchBtn');
+  btn.disabled = true; btn.textContent = tr('yt_fetching');
+  $('ytResult').innerHTML = '<div class="card"><div class="skel"></div><div class="skel" style="height:26px"></div><div class="skel" style="height:26px"></div></div>';
+  try {
+    const data = await api('/yt/info', { method: 'POST', body: { url } });
+    S.yt.info = data; S.yt.jid = data.job_id; S.yt.fid = null; S.yt.lastState = null;
+    renderYtInfo(data);
+    if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
+  } catch (e) {
+    $('ytResult').innerHTML = '<div class="card"><div class="empty"><div class="e">😕</div>' + esc(e.message || tr('generic_err')) + '</div></div>';
+  } finally {
+    btn.disabled = false; btn.textContent = tr('yt_fetch');
+  }
+}
+
+function renderYtInfo(d) {
+  const box = $('ytResult');
+  let rows = '';
+  const choices = d.choices || [];
+  choices.forEach((c, i) => {
+    const emo = c.kind === 'mp4' ? '🎬' : '🎵';
+    const big = !c.tg_ok;
+    rows += '<div class="qrow' + (i === 0 ? ' sel' : '') + '" onclick="pickQuality(\'' + c.id + '\',this)">'
+      + '<div class="radio"></div><div class="ric ' + (c.kind === 'mp4' ? 'g-red' : 'g-orange') + '">' + emo + '</div>'
+      + '<div class="rt"><b>' + esc(c.label) + '</b><span>' + (big ? esc(tr('yt_dl_big')) : 'Telegram ✓') + '</span></div>'
+      + (big ? '<div class="rend badge b-warn">' + esc(tr('yt_big')) + '</div>' : '<div class="rend badge b-ok">TG</div>')
+      + '</div>';
+  });
+  box.innerHTML = '<div class="card">'
+    + '<div class="ytcard">'
+    + '<div class="ytthumb">' + (d.thumbnail ? '<img src="' + esc(d.thumbnail) + '" alt="">' : '') + (d.duration ? '<span class="dur">' + fmtDur(d.duration) + '</span>' : '') + '</div>'
+    + '<div class="ytmeta"><b>' + esc(d.title || '') + '</b><span>' + esc(d.channel || '') + '</span></div>'
+    + '</div>'
+    + '<div class="divider"></div><div class="sec" style="margin:6px 0">' + esc(tr('yt_pick')) + '</div>'
+    + '<div class="rows">' + rows + '</div>'
+    + '<div style="height:12px"></div><button class="btn primary" id="ytDlBtn" onclick="ytStart()">' + esc(tr('yt_dl')) + '</button>'
+    + '</div><div id="ytProg"></div>';
+  S.yt.fid = choices.length ? choices[0].id : null;
+}
+
+function pickQuality(fid, el) {
+  S.yt.fid = fid;
+  document.querySelectorAll('#ytResult .qrow').forEach((r) => r.classList.remove('sel'));
+  el.classList.add('sel');
+  haptic();
+}
+
+function fmtSpeed(bps) {
+  if (!bps) return '—';
+  const mb = bps / (1024 * 1024);
+  return (mb >= 1 ? mb.toFixed(1) : (bps / 1024).toFixed(0) + 'K') + ' MB/s';
+}
+function fmtEta(sec) {
+  if (!sec || sec < 0) return '—';
+  const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+  return m ? m + 'm ' + s + 's' : s + 's';
+}
+
+async function ytStart() {
+  if (!S.yt.jid || !S.yt.fid) return;
+  const prog = $('ytProg');
+  prog.innerHTML = '<div class="card">'
+    + '<div style="font-weight:800;font-size:14px;margin-bottom:10px" id="ypTitle">⏳ ' + esc(tr('yt_dl')) + '</div>'
+    + '<div class="prog"><i id="ypBar" style="width:2%"></i></div>'
+    + '<div class="prostats"><span id="ypPct">2%</span><span id="ypSpd">—</span><span id="ypEta">—</span></div>'
+    + '<div id="ypMsg" style="margin-top:10px;color:var(--sub);font-size:12px"></div></div>';
+  prog.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  try { await api('/yt/start', { method: 'POST', body: { job_id: S.yt.jid, fid: S.yt.fid } }); } catch (e) {
+    $('ypMsg').textContent = e.message || tr('generic_err');
+    return;
+  }
+  if (S.yt.poll) clearInterval(S.yt.poll);
+  S.yt.poll = setInterval(ytPoll, 1400);
+  ytPoll();
+}
+
+async function ytPoll() {
+  if (!S.yt.jid) { clearInterval(S.yt.poll); return; }
+  let st;
+  try { st = await api('/yt/status?jid=' + encodeURIComponent(S.yt.jid)); } catch (e) { return; }
+  const bar = $('ypBar'), pct = $('ypPct'), spd = $('ypSpd'), eta = $('ypEta'), msg = $('ypMsg'), ttl = $('ypTitle');
+  if (!bar) { clearInterval(S.yt.poll); return; }
+  if (st.status === 'downloading') {
+    bar.style.width = Math.max(2, st.pct) + '%';
+    pct.textContent = Math.max(2, st.pct) + '%';
+    spd.textContent = tr('yt_speed') + ': ' + fmtSpeed(st.speed);
+    eta.textContent = tr('yt_eta') + ': ' + fmtEta(st.eta);
+  } else if (st.status === 'processing') {
+    ttl.textContent = '⚙️ ' + tr('yt_ready');
+    bar.style.width = '97%';
+    msg.textContent = '…';
+  } else if (st.status === 'done') {
+    clearInterval(S.yt.poll);
+    bar.style.width = '100%'; pct.textContent = '100%';
+    ttl.textContent = '✅ ' + tr('yt_ready');
+    const fileUrl = API + '/yt/file?jid=' + encodeURIComponent(S.yt.jid) + '&fid=' + encodeURIComponent(S.yt.fid || '');
+    msg.innerHTML = '<a class="btn primary" style="margin-top:8px" href="' + esc(fileUrl) + '" target="_blank" rel="noopener">' + esc(tr('yt_open_file')) + '</a>'
+      + '<div style="margin-top:8px;font-size:11.5px">' + esc(tr('yt_dl_big')) + ' — 💡 ' + (S.lang === 'fa' ? 'اگر دانلود شروع نشد، لینک را کپی و در مرورگر (Safari/Chrome) باز کنید.' : 'If the download does not start, copy the link and open it in Safari/Chrome.') + '</div>';
+    msg.querySelectorAll('.btn').forEach((a) => a.addEventListener('click', () => setTimeout(() => toast(tr('yt_dl_big')), 300)));
+    if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
+  } else if (st.status === 'error') {
+    clearInterval(S.yt.poll);
+    ttl.textContent = '❌ ' + tr('yt_err');
+    msg.textContent = st.error || tr('generic_err');
+  }
+}
+
+/* ============================ tools ============================ */
+async function loadMtproto() {
+  const c = $('mtCard');
+  try {
+    const d = await api('/mtproto');
+    if (!d.proxies || !d.proxies.length) { c.innerHTML = '<div class="empty"><div class="e">✈️</div>' + esc(tr('no_mt')) + '</div>'; return; }
+    let rows = '';
+    d.proxies.slice(0, 8).forEach((p) => {
+      const link = p.tg_url || p.link || '';
+      const ms = p.ping_ms || p.latency_ms;
+      rows += '<div class="row tappable" onclick="copyText(\'' + esc(link).replace(/'/g, '') + '\')">'
+        + '<div class="ric g-teal">✈️</div><div class="rt"><b>' + esc(p.server || p.host || 'proxy') + ' : ' + esc(p.port || '') + '</b><span>' + esc(p.description || p.country || '') + '</span></div>'
+        + (ms ? '<div class="rend badge b-ok">⚡' + esc(Math.round(ms)) + 'ms</div>' : '<div class="rend badge b-acc">TG</div>')
+        + '</div>';
+    });
+    c.innerHTML = '<div class="rows">' + rows + '</div><div style="padding:8px 4px;color:var(--faint);font-size:11px">' + (S.lang === 'fa' ? 'روی هر پروکسی بزنید تا لینکش کپی شود' : 'Tap any proxy to copy its link') + '</div>';
+  } catch (e) {
+    c.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(tr('net_err')) + '</div>';
+  }
+}
+
+function pickOp(op) {
+  S.op = op;
+  $('segOp').querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', ['mci', 'mtn', 'mkh'][i] === op));
+  loadIps(); haptic();
+}
+async function loadIps() {
+  const c = $('ipRows');
+  c.innerHTML = '<div class="skel"></div><div class="skel" style="height:26px"></div>';
+  try {
+    const d = await api('/ips?op=' + S.op);
+    const ips = (d.ips || []).slice(0, 8);
+    if (!ips.length) { c.innerHTML = '<div class="empty"><div class="e">📶</div>' + esc(tr('no_ips')) + '</div>'; return; }
+    let rows = '';
+    ips.forEach((x) => {
+      const ms = x.latency_ms ? Math.round(x.latency_ms) + ' ms' : '—';
+      rows += '<div class="row tappable" onclick="copyText(\'' + esc(x.ip) + '\')">'
+        + '<div class="ric g-orange">🌐</div><div class="rt"><b dir="ltr">' + esc(x.ip) + '</b><span>' + esc(x.source || 'clean') + '</span></div><div class="rend">' + esc(ms) + '</div></div>';
+    });
+    c.innerHTML = '<div class="rows">' + rows + '</div>';
+  } catch (e) {
+    c.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(tr('net_err')) + '</div>';
+  }
+}
+
+const APP_LINKS = {
+  android: [
+    ['v2rayNG', 'https://play.google.com/store/apps/details?id=com.v2ray.v2rayng'],
+    ['MahsaNG', 'https://github.com/V2rayRoot/Mahsa-NG/releases'],
+    ['Hiddify', 'https://hiddify.com'],
+    ['AmneziaVPN', 'https://play.google.com/store/apps/details?id=org.amnezia.vpn'],
+  ],
+  ios: [
+    ['Streisand', 'https://apps.apple.com/app/streisand/id637376913'],
+    ['AmneziaVPN', 'https://apps.apple.com/app/amneziavpn/id6482760228'],
+  ],
+  windows: [
+    ['AmneziaVPN', 'https://github.com/amnezia-vpn/client/releases'],
+    ['Hiddify', 'https://hiddify.com'],
+    ['WireSock', 'https://www.wiresock.net'],
+  ],
+};
+function renderApps() {
+  const c = $('appsCard');
+  if (!c) return;
+  const plat = S.wg.platform;
+  const links = (APP_LINKS[plat] || APP_LINKS.android).map((a) =>
+    '<div class="row tappable" onclick="window.open(\'' + a[1] + '\',\'_blank\')">'
+    + '<div class="ric g-blue">⬇️</div><div class="rt"><b>' + esc(a[0]) + '</b></div><div class="rend">›</div></div>').join('');
+  c.innerHTML = '<div class="rows">' + links + '</div>';
+}
+function renderGuide() {
+  const c = $('guideCard');
+  if (!c) return;
+  c.innerHTML = '<div class="note" style="margin:0"><div>' + tr('guide_body') + '</div></div>';
+}
+
+function openSupport() {
+  const url = (S.bs && S.bs.support_url) || '';
+  if (url) window.open(url, '_blank');
+  else toast(S.lang === 'fa' ? 'پشتیبانی تنظیم نشده' : 'Support not set');
+}
+
+async function ticketFlow() {
+  const txt = prompt(tr('ticket_body'));
+  if (!txt || !txt.trim()) return;
+  try {
+    await api('/support/ticket', { method: 'POST', body: { text: txt.trim().slice(0, 1500) } });
+    toast(tr('ticket_ok'));
+    if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
+  } catch (e) { toast(tr('generic_err')); }
+}
+
+/* ============================ boot ============================ */
+document.addEventListener('DOMContentLoaded', () => {
+  applyTheme();
+  boot();
+  if (window.matchMedia) {
+    try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme()); } catch (e) {}
+  }
 });
-
-/* ---------- home ---------- */
-const FEATURES=[
-  {id:'wg',  ic:'🛡️', grad:'g-blue', wide:true},
-  {id:'yt',  ic:'🎬', grad:'g-red'},
-  {id:'mt',  ic:'✈️', grad:'g-indigo'},
-  {id:'ips', ic:'📶', grad:'g-green'},
-  {id:'apps',ic:'📱', grad:'g-purple'},
-  {id:'guide',ic:'📖', grad:'g-orange'},
-  {id:'sup', ic:'💬', grad:'g-teal'},
-];
-function renderHome(){
-  const g=el('#homeGrid'); g.innerHTML='';
-  FEATURES.forEach(f=>{
-    const d=document.createElement('div');
-    d.className='tile'+(f.wide?' wide':'');
-    d.innerHTML='<div class="ico '+f.grad+'">'+f.ic+'</div><div><div class="tt">'+t('f_'+f.id)+'</div><div class="ss">'+t('f_'+f.id+'_s')+'</div></div>';
-    d.onclick=()=>{ haptic('medium'); openFeature(f.id); };
-    g.appendChild(d);
-  });
-}
-function openFeature(id){
-  if(id==='wg'){ resetWg(); show('v-wg'); }
-  else if(id==='mt'){ show('v-mt'); loadMtproto(false); }
-  else if(id==='ips'){ show('v-ips'); renderOps(); loadIps(); }
-  else if(id==='yt'){ el('#ytResult').innerHTML=''; show('v-yt'); }
-  else if(id==='apps'){ renderApps(); show('v-apps'); }
-  else if(id==='guide'){ show('v-guide'); }
-  else if(id==='sup'){ show('v-sup'); }
-}
-function renderHeroChips(){
-  const w=(state.data&&state.data.warp)||{};
-  const p=w.ping?Math.round(w.ping)+'ms':'—';
-  el('#heroChips').innerHTML =
-    '<span class="chip">🎯 '+t('hero_best')+': <b>'+(w.ep4||'—')+'</b></span>' +
-    '<span class="chip">⚡ '+t('ping')+': <b>'+p+'</b></span>' +
-    '<span class="chip">📦 '+t('pool')+': <b>'+((w.v4_count||0)+(w.v6_count||0))+'</b></span>' +
-    '<span class="chip">🛡️ '+t('hero_ac')+': <b>'+t('hero_on')+'</b></span>';
-}
-function renderHeroSkeleton(){
-  el('#heroChips').innerHTML='<span class="sk"></span><span class="sk"></span><span class="sk"></span>';
-}
-
-/* ---------- tools hub ---------- */
-function renderTools(){
-  const L=el('#toolsList'); L.innerHTML='';
-  [['mt','✈️','g-indigo'],['ips','📶','g-green'],['apps','📱','g-purple'],['guide','📖','g-orange'],['sup','💬','g-teal']].forEach(([id,ic,grad])=>{
-    const a=document.createElement('div'); a.className='grow';
-    a.innerHTML='<div class="gico '+grad+'">'+ic+'</div><div class="gtt"><b>'+t('tools_'+id)+'</b><span>'+t('tools_'+id+'_s')+'</span></div><div class="chev">‹</div>';
-    a.onclick=()=>{ haptic('medium'); openFeature(id); };
-    L.appendChild(a);
-  });
-}
-
-/* ---------- wireguard ---------- */
-function setWgStep(n){
-  const dots=el('#wgDots').children;
-  for(let i=0;i<dots.length;i++) dots[i].classList.toggle('on', i<n);
-  el('#wgStepLbl').textContent = n===1?t('wg_s1') : n===2?t('wg_s2') : t('wg_s3');
-}
-function resetWg(){
-  state.wg={plat:null,mode:null,bundle:null};
-  el('#wgStep1').style.display='block'; el('#wgStep2').style.display='none'; el('#wgStep3').style.display='none'; el('#wgStep3').innerHTML='';
-  renderDevices(); setWgStep(1);
-}
-function renderDevices(){
-  const g=el('#wgDevices'); g.innerHTML='';
-  [['android','🤖','g-green'],['ios','🍏','g-cyan'],['windows','🪟','g-blue']].forEach(([p,ic,grad])=>{
-    const d=document.createElement('div'); d.className='grow';
-    d.innerHTML='<div class="gico '+grad+'">'+ic+'</div><div class="gtt"><b>'+t('wg_d_'+p)+'</b><span>'+t('wg_d_'+p+'_s')+'</span></div><div class="chev">‹</div>';
-    d.onclick=()=>{ haptic('medium'); pickPlat(p); };
-    g.appendChild(d);
-  });
-}
-function pickPlat(p){
-  state.wg.plat=p;
-  el('#wgDevTitle').textContent = {'android':'🤖','ios':'🍏','windows':'🪟'}[p]+' '+t('wg_d_'+p);
-  const M=el('#wgModes'); M.innerHTML='';
-  [['ipv4','wg_mode_v4','wg_mode_v4_s','wg_badge_v4','🌐','g-blue'],['ipv6','wg_mode_v6','wg_mode_v6_s','wg_badge_v6','🌐','g-cyan']].forEach(([mode,tt,ss,bg,ic,grad])=>{
-    const d=document.createElement('div'); d.className='optcard';
-    d.innerHTML='<div class="gico '+grad+'">'+ic+'</div><div class="ot"><b>'+t(tt)+'</b><span>'+t(ss)+'</span></div><div class="badge">'+t(bg)+'</div>';
-    d.onclick=()=>{ haptic('medium'); wgGenerate(mode); };
-    M.appendChild(d);
-  });
-  el('#wgStep1').style.display='none'; el('#wgStep2').style.display='block'; el('#wgStep3').style.display='none';
-  setWgStep(2);
-}
-async function wgGenerate(mode){
-  state.wg.mode=mode;
-  busy(true, t('wg_building'));
-  const d = await api('/warp/generate','POST',{ip_mode:mode, platform:state.wg.plat});
-  busy(false);
-  if(!d.ok){ toast('❌ '+(d.error||t('err'))); return; }
-  haptic('success');
-  state.wg.bundle=d;
-  renderWgResult(d);
-}
-function renderWgResult(b){
-  setWgStep(3);
-  const st=el('#wgStep3');
-  st.innerHTML =
-    '<div class="card">' +
-      '<div class="okring">✓</div>' +
-      '<h3 class="center">'+t('wg_ready')+' — '+({ipv4:'IPv4',ipv6:'IPv6'}[state.wg.mode]||'')+'</h3>' +
-      '<div class="badges center">' +
-        '<span class="chip dark">🎯 '+t('wg_endpoint')+': <b>'+(b.endpoint||'—')+'</b></span>' +
-        '<span class="chip dark">⚡ '+(b.ping_ms?Math.round(b.ping_ms)+'ms':'—')+'</span>' +
-        '<span class="chip dark">🛡️ '+t('wg_ac')+'</span>' +
-      '</div>' +
-      '<div class="sub">'+t('wg_link_t')+'</div>' +
-      '<div class="linkbox mt8" id="wgLink">'+(b.wireguard_uri||'')+'</div>' +
-      '<div class="rowbtns mt12">' +
-        '<button class="btn" id="btnWgCopy">📋 '+t('wg_copy')+'</button>' +
-        '<button class="btn gray" id="btnWgFile">📄 '+t('wg_file')+'</button>' +
-      '</div>' +
-      '<div class="mt8"><button class="btn green" id="btnWgFresh">'+t('wg_fresh')+'</button></div>' +
-      '<p class="desc mt12">'+t('wg_note')+'</p>' +
-      '<ol class="steps"><li>'+t('wg_guide1')+'</li><li>'+t('wg_guide2')+'</li><li>'+t('wg_guide3')+'</li></ol>' +
-      '<div class="mt12"><button class="btn tinted" id="btnWgAgain">'+t('wg_another')+'</button></div>' +
-    '</div>';
-  el('#wgStep2').style.display='none'; st.style.display='block';
-  el('#wgLink').onclick=()=>copyText(b.wireguard_uri);
-  el('#btnWgCopy').onclick=()=>copyText(b.wireguard_uri);
-  el('#btnWgFile').onclick=()=>{
-    const blob=new Blob([b.amnezia_conf||''],{type:'text/plain'});
-    const a=document.createElement('a');
-    a.href=URL.createObjectURL(blob);
-    a.download=b.amnezia_filename||'autovless-amnezia.conf';
-    document.body.appendChild(a); a.click(); a.remove();
-  };
-  el('#btnWgFresh').onclick=()=>wgGenerate(state.wg.mode);
-  el('#btnWgAgain').onclick=()=>resetWg();
-}
-
-/* ---------- mtproto ---------- */
-async function loadMtproto(force){
-  if(force) busy(true, t('mt_loading'));
-  const d = await api('/mtproto'+(force?'?refresh=1':''));
-  busy(false);
-  const L=el('#mtList');
-  if(!d.ok){ L.innerHTML='<div class="card sub">❌ '+(d.error||t('err'))+'</div>'; return; }
-  L.innerHTML='';
-  (d.proxies||[]).slice(0,8).forEach((p,i)=>{
-    const ms=(p.ms!==undefined&&p.ms!==null)?Math.round(p.ms):null;
-    const r=document.createElement('div'); r.className='row';
-    const pct = ms? Math.max(15, Math.min(100, Math.round(100-(ms-40)/3))):60;
-    const col = pct>60?'var(--ok)':(pct>35?'var(--warn)':'var(--bad)');
-    r.innerHTML='<div class="ic">✈️</div><div class="grow"><div class="tt">#'+(i+1)+' · '+(ms?ms+'ms':'⚡')+'</div>' +
-      '<div class="bar mt8"><i style="width:'+pct+'%;background:'+col+'"></i></div>' +
-      '<div class="mono mt8">'+(p.server||'')+':'+(p.port||'')+'</div></div>';
-    const b1=document.createElement('button'); b1.className='btn sm green'; b1.textContent=t('mt_open');
-    b1.onclick=()=>{ haptic('medium'); if(p.web) window.open(p.web,'_blank'); };
-    const b2=document.createElement('button'); b2.className='btn sm gray'; b2.textContent=t('mt_copy');
-    b2.onclick=()=>{ if(p.tg) copyText(p.tg); };
-    const col2=document.createElement('div');
-    col2.style.display='flex'; col2.style.flexDirection='column'; col2.style.gap='6px';
-    col2.appendChild(b1); col2.appendChild(b2);
-    r.appendChild(col2);
-    L.appendChild(r);
-  });
-  if(!(d.proxies||[]).length) L.innerHTML='<div class="card sub">⚠️ —</div>';
-}
-
-/* ---------- ips ---------- */
-const OPS=['mci','mtn','mkh'];
-function renderOps(){
-  const box=el('#opSeg'); box.innerHTML='';
-  OPS.forEach(op=>{
-    const d=document.createElement('div'); d.className=(state.op===op?'on':''); d.textContent=t('op_'+op);
-    d.onclick=()=>{ haptic('light'); state.op=op; renderOps(); loadIps(); };
-    box.appendChild(d);
-  });
-}
-async function loadIps(){
-  const d = await api('/ips?op='+state.op);
-  const L=el('#ipList'), L6=el('#ip6List');
-  if(!d.ok){ L.innerHTML='<div class="card sub">❌ '+(d.error||t('err'))+'</div>'; return; }
-  const mk=(ip,ms,colo)=>{
-    const r=document.createElement('div'); r.className='row';
-    r.innerHTML='<div class="mono">'+ip+'</div>' +
-      '<span class="chip dark">🟢 '+(ms?Math.round(ms)+'ms':'⚡')+(colo?' · '+colo:'')+'</span>';
-    const b=document.createElement('button'); b.className='btn sm gray'; b.textContent=t('mt_copy');
-    b.onclick=()=>copyText(ip);
-    r.appendChild(b); return r;
-  };
-  L.innerHTML=''; L6.innerHTML='';
-  (d.ips||[]).forEach(x=>L.appendChild(mk(x.ip, x.latency_ms, x.colo)));
-  if((d.ipv6||[]).length){
-    const h=document.createElement('div'); h.className='sect'; h.innerHTML='<h3>'+t('ips_v6')+'</h3>'; L6.appendChild(h);
-    const box=document.createElement('div');
-    d.ipv6.forEach(x=>box.appendChild(mk(x.ip||x, x.latency_ms, x.colo)));
-    L6.appendChild(box);
-  }
-  if(!(d.ips||[]).length) L.innerHTML='<div class="card sub">⏳ —</div>';
-}
-
-/* ---------- youtube ---------- */
-async function ytFetch(){
-  const url = el('#ytUrl').value.trim();
-  if(!url){ toast(t('yt_need')); return; }
-  busy(true, t('yt_wait'));
-  const d = await api('/yt/info','POST',{url});
-  busy(false);
-  if(!d.ok){ el('#ytResult').innerHTML='<div class="card sub">❌ '+(d.error||t('err'))+'</div>'; return; }
-  state.yt=d; state.ytSel=null;
-  renderYtResult();
-}
-function renderYtResult(){
-  const d=state.yt; if(!d) return;
-  const R=el('#ytResult');
-  const dur=d.duration||0;
-  const list=d.choices.filter(c=> state.ytFilter==='all' || c.kind===state.ytFilter);
-  let html='<div class="card">' +
-    '<h3>✅ '+escapeHtml(d.title)+'</h3>' +
-    (dur?'<p class="sub">⏱ '+Math.floor(dur/60)+':'+String(dur%60).padStart(2,'0')+'</p>':'') +
-    '<div class="seg" id="ytSeg">' +
-      '<div data-f="all" class="'+(state.ytFilter==='all'?'on':'')+'">'+t('yt_f_all')+'</div>' +
-      '<div data-f="mp4" class="'+(state.ytFilter==='mp4'?'on':'')+'">'+t('yt_f_mp4')+'</div>' +
-      '<div data-f="mp3" class="'+(state.ytFilter==='mp3'?'on':'')+'">'+t('yt_f_mp3')+'</div>' +
-    '</div>' +
-    '<p class="desc mt8">'+t('yt_pick')+'</p><div class="mt8" id="ytQList">';
-  list.forEach(c=>{
-    html+='<div class="qrow" data-fid="'+c.id+'" data-kind="'+c.kind+'">' +
-      '<div class="qradio"></div>' +
-      '<div class="qt"><b>'+(c.kind==='mp4'?'🎬':'🎵')+' '+c.label+'</b><span>'+(c.kind==='mp4'?'MP4':'MP3')+'</span></div>' +
-    '</div>';
-  });
-  html+='</div>' +
-    '<button class="btn mt12" id="btnYtDl"'+(state.ytSel?'':' disabled')+'>'+(state.ytSel?t('yt_dl'):t('yt_pickfirst'))+'</button>' +
-    '<p class="sub mt8">💡 '+t('yt_dl_wait')+'</p></div>';
-  R.innerHTML=html;
-  R.querySelectorAll('#ytSeg > div').forEach(s=>{
-    s.onclick=()=>{ haptic('light'); state.ytFilter=s.dataset.f; state.ytSel=null; renderYtResult(); };
-  });
-  R.querySelectorAll('.qrow').forEach(q=>{
-    q.onclick=()=>{ haptic('light'); state.ytSel=q.dataset.fid;
-      R.querySelectorAll('.qrow').forEach(x=>x.classList.toggle('sel', x.dataset.fid===state.ytSel));
-      const b=el('#btnYtDl'); b.disabled=false; b.textContent=t('yt_dl');
-    };
-  });
-  const dl=el('#btnYtDl');
-  if(dl) dl.onclick=()=>{ if(state.ytSel) ytGet(state.ytSel, dl); };
-}
-async function ytGet(fid, btn){
-  if(!state.yt) return;
-  const ch=(state.yt.choices||[]).find(c=>c.id===fid);
-  btn.disabled=true; const old=btn.textContent; btn.textContent='⏳ ...';
-  try{
-    const headers={};
-    if(tg && tg.initData) headers['X-Telegram-Init-Data']=tg.initData;
-    const res=await fetch(API+'/yt/file?jid='+encodeURIComponent(state.yt.job_id)+'&fid='+encodeURIComponent(fid),{headers});
-    if(!res.ok){ let e='HTTP '+res.status; try{const j=await res.json(); e=j.error||e;}catch(_){} throw new Error(e); }
-    const blob=await res.blob();
-    const a=document.createElement('a');
-    a.href=URL.createObjectURL(blob);
-    a.download=(state.yt.title||'video')+(ch&&ch.kind==='mp3'?'.mp3':'.mp4');
-    document.body.appendChild(a); a.click(); a.remove();
-    toast('⬇️ '+t('yt_downloading'));
-  }catch(e){
-    toast('❌ '+e.message);
-  }finally{
-    btn.disabled=false; btn.textContent=old;
-  }
-}
-
-/* ---------- apps / guide ---------- */
-const APPS=[
-  ['🔥','Hiddify (iOS / Android / Windows)','https://github.com/hiddify/hiddify-app/releases/latest','g-orange'],
-  ['🛡️','AmneziaWG (Anti-DPI)','https://github.com/amnezia-vpn/amneziawg-android/releases/latest','g-blue'],
-  ['🤖','v2rayNG (Android)','https://github.com/2dust/v2rayNG/releases/latest','g-green'],
-  ['🍏','Streisand (iOS)','https://apps.apple.com/app/streisand/id6450534064','g-cyan'],
-  ['🪟','v2rayN (Windows)','https://github.com/2dust/v2rayN/releases/latest','g-indigo'],
-];
-function renderApps(){
-  const L=el('#appsList'); L.innerHTML='';
-  APPS.forEach(([ic,name,url,grad])=>{
-    const a=document.createElement('a');
-    a.className='grow'; a.href=url; a.target='_blank';
-    a.innerHTML='<div class="gico '+grad+'">'+ic+'</div><div class="gtt"><b>'+name+'</b></div><div class="chev">‹</div>';
-    L.appendChild(a);
-  });
-}
-function renderGuide(){
-  const g=el('#guideSteps'); if(!g) return;
-  g.innerHTML='<li>'+t('wg_guide1')+'</li><li>'+t('wg_guide2')+'</li><li>'+t('wg_guide3')+'</li>';
-  el('#guideNote').textContent=t('gd_note');
-}
-
-/* ---------- support ---------- */
-async function sendTicket(){
-  const txt=el('#supText').value.trim();
-  if(!txt){ toast('⚠️'); return; }
-  busy(true);
-  const d=await api('/support/ticket','POST',{text:txt});
-  busy(false);
-  if(d.ok){ toast(t('sup_ok')+' #'+d.ticket_id); el('#supText').value=''; }
-  else toast('❌ '+(d.error||t('err')));
-}
-
-/* ---------- locks ---------- */
-function renderLock(d){
-  el('#lockTitle').textContent = d.lock_type==='tg' ? '🔒 Telegram' : '🎬 YouTube';
-  el('#lockText').textContent = d.lock_text || '';
-  const j=el('#btnJoin');
-  if(d.lock_url){ j.style.display='flex'; j.textContent='📢 '+t('lock_join'); j.onclick=()=>window.open(d.lock_url,'_blank'); }
-  else j.style.display='none';
-}
-
-/* ---------- language / boot ---------- */
-el('#btnLang').onclick=async()=>{
-  haptic('light');
-  state.lang = state.lang==='fa'?'en':'fa';
-  applyLang();
-  if (state.data) await api('/lang','POST',{lang:state.lang});
-};
-function applyLang(){
-  document.documentElement.lang = state.lang;
-  document.documentElement.dir = state.lang==='fa' ? 'rtl' : 'ltr';
-  el('#btnLang').textContent = state.lang==='fa' ? 'EN' : 'فا';
-  document.querySelectorAll('[data-i18n]').forEach(n=>{ n.textContent = t(n.getAttribute('data-i18n')); });
-  el('#btnWgBack1').textContent = '‹ ' + t('wg_back');
-  el('#btnYtFetch').textContent = '🔎 ' + t('yt_fetch');
-  el('#btnMtRefresh').textContent = t('mt_refresh');
-  el('#btnSupSend').textContent = '📩 ' + t('sup_send');
-  el('#btnSupDirect').textContent = '💬 ' + t('sup_direct');
-  el('#btnVerify').textContent = t('lock_verify');
-  el('#supText').placeholder = t('sup_ph');
-  renderHome(); renderGuide(); renderTools(); renderOps(); renderDevices();
-  if (state.wg.plat && el('#wgStep2').style.display!=='none') pickPlat(state.wg.plat);
-  if (state.data && state.data.warp) renderHeroChips();
-  if (state.yt) renderYtResult();
-}
-
-el('#btnWgBack1').onclick=()=>{ el('#wgStep2').style.display='none'; el('#wgStep1').style.display='block'; setWgStep(1); };
-el('#btnMtRefresh').onclick=()=>loadMtproto(true);
-el('#btnYtFetch').onclick=()=>{ haptic('medium'); ytFetch(); };
-el('#btnSupSend').onclick=()=>sendTicket();
-el('#btnVerify').onclick=async()=>{
-  busy(true);
-  const d=await api('/lock/verify','POST',{});
-  busy(false);
-  if(d.ok && d.unlocked) bootstrap();
-  else toast('⚠️');
-};
-
-async function bootstrap(){
-  renderHeroSkeleton();
-  const d = await api('/bootstrap');
-  if(!d.ok){ toast(d.error||t('err')); renderHeroSkeleton(); return; }
-  state.lang = d.lang==='en'?'en':'fa';
-  applyLang();
-  if(d.authenticated===false){ show('v-nauth'); return; }
-  if(d.locked){ renderLock(d); show('v-lock'); return; }
-  state.data=d;
-  renderHeroChips();
-  show('v-home');
-}
-
-applyTheme();
-renderTools();
-applyLang();
-show('v-home');
-bootstrap();
 </script>
 </body>
 </html>

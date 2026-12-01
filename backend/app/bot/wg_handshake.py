@@ -28,7 +28,12 @@ def _tai64n_now() -> bytes:
     ns = time.time_ns()
     return struct.pack(">QI", (ns // 1_000_000_000) + 4611686018427387914, ns % 1_000_000_000)
 
-def build_wireguard_handshake_initiation(client_private_key_b64: str, peer_public_key_b64: str, reserved: list[int] | None = None) -> tuple[bytes, int]:
+def build_wireguard_handshake_initiation(client_private_key_b64: str, peer_public_key_b64: str, reserved: list[int] | None = None, magic_header: int | None = None) -> tuple[bytes, int]:
+    """Build a WG (or AmneziaWG, via magic_header) handshake initiation packet.
+
+    Standard WireGuard: first 4 bytes = type(1B) + reserved(3B).
+    AmneziaWG: the whole first 4 bytes are replaced by the H1 magic header (LE u32).
+    """
     s_priv = x25519.X25519PrivateKey.from_private_bytes(base64.b64decode(client_private_key_b64))
     s_pub_bytes = s_priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     r_pub_bytes = base64.b64decode(peer_public_key_b64)
@@ -44,11 +49,57 @@ def build_wireguard_handshake_initiation(client_private_key_b64: str, peer_publi
     h = _blake2s(h + enc_s)
     ck, k = _kdf2(ck, s_priv.exchange(r_pub))
     enc_t = _aead_encrypt(k, 0, _tai64n_now(), h)
-    res = (reserved or [0, 0, 0])[:3]
     sidx = struct.unpack("<I", os.urandom(4))[0]
-    body = bytes([1, res[0] & 0xFF, res[1] & 0xFF, res[2] & 0xFF]) + struct.pack("<I", sidx) + e_pub_bytes + enc_s + enc_t
+    if magic_header is not None:
+        head = struct.pack("<I", int(magic_header) & 0xFFFFFFFF)
+    else:
+        res = (reserved or [0, 0, 0])[:3]
+        head = bytes([1, res[0] & 0xFF, res[1] & 0xFF, res[2] & 0xFF])
+    body = head + struct.pack("<I", sidx) + e_pub_bytes + enc_s + enc_t
     mac1 = _blake2s(body, key=_blake2s(_LABEL_MAC1 + r_pub_bytes), digest_size=16)
     return body + mac1 + (b"\x00" * 16), sidx
+
+
+async def probe_awg_handshake(host: str, port: int, client_private_key_b64: str, server_public_key_b64: str, h1: int, h2: int, s1: int = 0, s2: int = 0, timeout_sec: float = 2.5) -> tuple[bool, float | None]:
+    """Real AmneziaWG handshake (AWG v3 wire format, no header-protection key).
+
+    Client datagram = S1 random junk bytes + 148-byte initiation whose first
+    4 bytes are the H1 magic (LE u32). A valid server answers with an S2-junk
+    prefix + 92-byte response whose first 4 bytes are H2 and whose bytes
+    [8:12] echo our sender index.
+
+    Uses an UNCONNECTED UDP socket on purpose: when the panel self-tests from
+    inside a container the reply's source address differs from the target
+    (bridge IP vs target IP) and a connected socket would filter it out.
+    """
+    loop = asyncio.get_running_loop()
+    transport = None
+    try:
+        clean = host.strip("[]")
+        family = socket.AF_INET6 if ipaddress.ip_address(clean).version == 6 else socket.AF_INET
+        pkt, sidx = build_wireguard_handshake_initiation(client_private_key_b64, server_public_key_b64, magic_header=h1)
+        if s1 > 0:
+            pkt = os.urandom(s1) + pkt
+        fut = loop.create_future()
+        transport, _ = await asyncio.wait_for(
+            loop.create_datagram_endpoint(lambda: _WGRespProto(fut), family=family),
+            timeout=timeout_sec,
+        )
+        t0 = time.perf_counter()
+        transport.sendto(pkt, (clean, port))
+        resp: bytes = await asyncio.wait_for(fut, timeout=timeout_sec)
+        rtt = round((time.perf_counter() - t0) * 1000.0, 2)
+        if len(resp) >= s2 + 92:
+            body = resp[s2:]
+            # response = Type(4) + ServerSenderIndex(4) + Receiver(4, echoes our sidx)
+            if struct.unpack("<I", body[:4])[0] == (int(h2) & 0xFFFFFFFF) and struct.unpack("<I", body[8:12])[0] == sidx:
+                return True, rtt
+        return False, None
+    except Exception:
+        return False, None
+    finally:
+        if transport is not None:
+            transport.close()
 
 class _WGRespProto(asyncio.DatagramProtocol):
     def __init__(self, fut: asyncio.Future): self.fut = fut
