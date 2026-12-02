@@ -1828,15 +1828,43 @@ async def _send_wg_config(cb: CallbackQuery, platform: str,
     ep6 = (await bg_engine.pick_live_endpoint(6)).get("endpoint") or ""
     if ep6 and ep6 not in eps:
         eps.append(ep6)
+    # V6.9 — adaptive slot: when NO IPv4 candidate is Iran-verified (ir_ok),
+    # the engage relays are likely filtered on the user's network (live
+    # report 2026-12-02: all four IPv4 relays dead in MahsaNG while the IPv6
+    # path answered in 1315ms). Ship a SECOND distinct IPv6 path instead of a
+    # fourth blind IPv4 relay, keeping the delivery diverse where it counts.
+    def _pool_ir_ok(ep: str) -> bool:
+        # "verified" = Iran-OK AND zero recorded failures — ir_ok alone can be
+        # stale (the worker verified it on a different Iranian network before
+        # it started failing on the user's), so a relay with any ir_fails does
+        # not count as proven and keeps the adaptive IPv6 slot active.
+        e = bg_engine.find_pool_entry(ep)[2] or {}
+        return bool(e.get("ir_ok")) and int(e.get("ir_fails") or 0) == 0
+    v4_unverified = not any(not ep.startswith("[") and _pool_ir_ok(ep) for ep in eps)
+    if v4_unverified and ep6:
+        alt6 = (await bg_engine.pick_live_endpoint(6, exclude={ep6} | set(eps))).get("endpoint") or ""
+        if alt6 and alt6 not in eps:
+            v4_cnt = sum(1 for e in eps if not e.startswith("["))
+            keep = max(3, v4_cnt - 1)  # drop the weakest IPv4 relay, keep >= 3
+            eps = [e for e in eps if not e.startswith("[")][:keep] + [ep6, alt6]
 
     brand = _brand_label()
     plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
-    # A distinct MTU per slot: safe -> fast, IPv6 keeps a conservative one.
-    mtus = (1280, 1340, 1380, 1420, 1312)
+    # A distinct MTU per slot: safe -> fast. IPv6 keeps conservative values
+    # (oversized v6 packets fragment badly on Iranian mobile networks).
+    v4_mtus = (1280, 1340, 1380, 1420)
+    v6_mtus = (1312, 1340)
     cfgs: list[dict] = []
+    vi = 0
+    ai = 0
     for i, ep in enumerate(eps[:5]):
         fam = 6 if ep.startswith("[") else 4
-        mtu = mtus[i]
+        if fam == 6:
+            mtu = v6_mtus[min(vi, len(v6_mtus) - 1)]
+            vi += 1
+        else:
+            mtu = v4_mtus[min(ai, len(v4_mtus) - 1)]
+            ai += 1
         uri = build_v2rayng_uri(reg, ep, f"{brand} • WG-IPv{fam} • MTU{mtu} • {plat_tag}",
                                 family=fam, mtu=mtu)
         cfgs.append({
@@ -1895,11 +1923,13 @@ async def _wg_send_multi(out_msg: Message, lang: str, platform: str, cfgs: list[
         how = "👇 Test top-down; keep the first one that connects ✅"
         fresh = "🔄 5 fresh configs"
     fam_lbl = {4: "🟢 IPv4", 6: "🔵 IPv6"}
+    v6_note = "🌀 مسیر جایگزین IPv6" if lang == "fa" else "🔄 alternative IPv6 path"
     parts = [title, "━━━━━━━━━━━━━━━━━━━━"]
     for i, c in enumerate(cfgs):
         ping = f" — {c['ping']}ms" if c.get("ping") else ""
+        note = notes[i] if c["fam"] == 4 else v6_note
         parts.append(
-            f"{nums[i]} {fam_lbl[c['fam']]} • MTU <b>{c['mtu']}</b> • {notes[i]}{ping}\n"
+            f"{nums[i]} {fam_lbl[c['fam']]} • MTU <b>{c['mtu']}</b> • {note}{ping}\n"
             f"<blockquote><code>{html.escape(c['uri'])}</code></blockquote>"
         )
     parts.append(how)
