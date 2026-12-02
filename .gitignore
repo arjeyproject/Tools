@@ -2,5 +2,6 @@
 .env
 __pycache__/
 data/
+backups/
 .env.*
 !.env.example

@@ -1,11 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_URL="${REPO_URL:-https://github.com/arjeyproject/panelcf.git}"
-INSTALL_DIR="${INSTALL_DIR:-$HOME/panelcf}"
+REPO_URL="${REPO_URL:-https://github.com/arjeyproject/Tools.git}"
+INSTALL_DIR="${INSTALL_DIR:-/root/Tools}"
+
+# Interactive prompts (step 3) need a real terminal. "curl ... | bash" pipes the
+# script through stdin, so the prompts would eat the script itself — tell the
+# user the correct one-liner instead of breaking halfway.
+if ! [ -t 0 ]; then
+  echo "[!] Interactive installer detected a non-terminal stdin ('curl ... | bash')."
+  echo "    Please run the one-line installer like this instead:"
+  echo ""
+  echo "      bash <(curl -fsSL https://raw.githubusercontent.com/arjeyproject/Tools/main/install.sh)"
+  echo ""
+  exit 1
+fi
 
 echo "============================================================"
-echo "  AutoVless V3.6 — One-Click Installer (Bot + iOS Mini App + 24/7)"
+echo "  AutoVless V7.2 — One-Click Installer (Bot + Mini App + Toolbox + 24/7)"
 echo "============================================================"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -37,7 +49,7 @@ chmod 777 data
 echo ">>> [3/5] Configuring .env..."
 if [ ! -f .env ]; then
   read -rp "Enter TELEGRAM_BOT_TOKEN: " BOT_TOKEN
-  read -rp "Enter Admin Telegram numeric ID (e.g. 8516792883): " ADMIN_ID
+  read -rp "Enter Admin Telegram numeric ID (e.g. 123456789): " ADMIN_ID
   read -rp "Enter Mini App HTTPS URL [https://app.prostoreshop.site]: " APP_URL
   APP_URL="${APP_URL:-https://app.prostoreshop.site}"
   read -rp "Enter Support Username without @ (optional): " SUP_USER
@@ -76,13 +88,14 @@ __WD_EOF__
 chmod +x /usr/local/bin/cfhub-watchdog.sh
 (crontab -l 2>/dev/null | grep -v "cfhub-watchdog.sh"; echo "*/2 * * * * /usr/local/bin/cfhub-watchdog.sh") | crontab - || true
 
-echo ">>> [5/5] Building and starting telegram_bot (V3.6)..."
+echo ">>> [5/5] Building and starting telegram_bot (V7.2)..."
 docker compose up -d --build --no-deps telegram_bot
 sleep 5
 echo -n "Health check: "
 curl -s http://127.0.0.1:8088/health || true
 echo ""
 echo "============================================================"
-echo "  DONE! Bot & iOS Mini App are running 24/7 on port 8088."
+echo "  DONE! Bot & Mini App are running 24/7 on port 8088."
 echo "  View logs: cd $INSTALL_DIR && docker compose logs -f telegram_bot"
+echo "  Quick run/update helper: bash $INSTALL_DIR/run.sh"
 echo "============================================================"
