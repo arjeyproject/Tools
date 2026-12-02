@@ -932,6 +932,9 @@ async function generateWG() {
 function renderWGResult(res) {
   // V6.2 — link-first, synced with the bot delivery: ONE wireguard:// deep
   // link + Hiddify download. No .conf files, no ✅/❌ feedback buttons.
+  // V6.8 — after the result a per-platform client guide renders (same matrix
+  // as the bot delivery: recommended clients + why + import steps, all with
+  // tap-to-download via saveFile/TG.openLink).
   const box = $('wgResult');
   const ping = res.ping_ms ? Math.round(res.ping_ms) + ' ms' : '—';
   const link = res.wireguard_uri || '';
@@ -943,8 +946,7 @@ function renderWGResult(res) {
     + (link ? '<div style="height:12px"></div><button class="btn primary" onclick="copyText(window.__wglb, undefined)">' + esc(tr('r_copy')) + '</button>'
              + '<div style="height:8px"></div><button class="btn dark" onclick="saveFile(\'https://github.com/hiddify/hiddify-app/releases/latest\')">📲 Hiddify — دانلود / Download</button>' : '')
     + '<div class="divider"></div>'
-    + '<div class="note blue">📱 ' + esc(appsText(S.wg.platform)) + '</div>'
-    + '<div class="note">📚 ' + esc(tr('guide_import')) + '</div>'
+    + wgGuideHTML(S.wg.platform)
     + '</div>';
   window.__wglb = link; window.__wg_ep = res.endpoint || '';
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1235,23 +1237,92 @@ async function loadIps() {
   }
 }
 
+// V6.8 — verified per-platform client matrix (same as the bot delivery).
+// Every URL checked live (HTTP 200) on 2026-12-02; the old Mahsa-NG and
+// Streisand App-Store links were 404 and are fixed here.
 const APP_LINKS = {
   android: [
-    ['v2rayNG', 'https://play.google.com/store/apps/details?id=com.v2ray.v2rayng'],
-    ['MahsaNG', 'https://github.com/V2rayRoot/Mahsa-NG/releases'],
-    ['Hiddify', 'https://hiddify.com'],
-    ['AmneziaVPN', 'https://play.google.com/store/apps/details?id=org.amnezia.vpn'],
+    ['v2rayNG', 'https://github.com/2dust/v2rayNG/releases/latest'],
+    ['MahsaNG', 'https://github.com/GFW-knocker/MahsaNG/releases'],
+    ['Karing', 'https://github.com/KaringX/karing/releases'],
   ],
   ios: [
-    ['Streisand', 'https://apps.apple.com/app/streisand/id637376913'],
-    ['AmneziaVPN', 'https://apps.apple.com/app/amneziavpn/id6482760228'],
+    ['Streisand', 'https://apps.apple.com/app/streisand/id6450534064'],
+    ['Karing', 'https://github.com/KaringX/karing/releases'],
+    ['Hiddify', 'https://github.com/hiddify/hiddify-app/releases/latest'],
   ],
   windows: [
-    ['AmneziaVPN', 'https://github.com/amnezia-vpn/client/releases'],
-    ['Hiddify', 'https://hiddify.com'],
-    ['WireSock', 'https://www.wiresock.net'],
+    ['Hiddify', 'https://github.com/hiddify/hiddify-app/releases/latest'],
+    ['v2rayN', 'https://github.com/2dust/v2rayN/releases/latest'],
+    ['Karing', 'https://github.com/KaringX/karing/releases'],
   ],
 };
+
+// V6.8 — client guide shown right after a config is generated (bot-synced):
+// recommended clients that natively import WARP wireguard:// links with real
+// reserved bytes, with the import steps per platform.
+const WG_CLIENTS = {
+  android: {
+    fa: { title: '🤖 کلاینت‌های مناسب اندروید (به ترتیب پیشنهاد)',
+      steps: '۱) کلاینت را نصب کنید ۲) لینک کانفیگ را کپی کنید ۳) در اپ: ➕ ← Import from Clipboard ۴) اتصال را روشن کنید — اگر وصل نشد، لینک/کلاینت بعدی را تست کنید.',
+      apps: [
+        ['v2rayNG', 'پیشنهاد اول — لینک را با reserved کامل می‌شناسد', 'https://github.com/2dust/v2rayNG/releases/latest'],
+        ['MahsaNG', 'نسخه تقویت‌شده v2rayNG با هسته ضد فیلتر Mahsa', 'https://github.com/GFW-knocker/MahsaNG/releases'],
+        ['Karing', 'جایگزین مدرن با پشتیبانی WireGuard', 'https://github.com/KaringX/karing/releases'],
+      ] },
+    en: { title: '🤖 Recommended Android clients (in order)',
+      steps: '1) Install the client 2) Copy the config link 3) In the app: ➕ ← Import from Clipboard 4) Connect — if it fails, try the next client/link.',
+      apps: [
+        ['v2rayNG', 'First pick — parses wireguard:// links with full reserved support', 'https://github.com/2dust/v2rayNG/releases/latest'],
+        ['MahsaNG', 'Hardened v2rayNG fork with the Mahsa anti-filter core', 'https://github.com/GFW-knocker/MahsaNG/releases'],
+        ['Karing', 'Modern alternative with WireGuard support', 'https://github.com/KaringX/karing/releases'],
+      ] },
+  },
+  ios: {
+    fa: { title: '🍏 کلاینت‌های مناسب آیفون / آیپد (به ترتیب پیشنهاد)',
+      steps: '۱) Streisand را از App Store نصب کنید ۲) لینک کانفیگ را کپی کنید ۳) در اپ: ➕ ← Import from Clipboard ۴) اتصال — اگر وصل نشد، لینک بعدی یا کلاینت دوم را تست کنید.',
+      apps: [
+        ['Streisand', 'پیشنهاد اول — WireGuard کامل + Import از کلیپ‌بورد', 'https://apps.apple.com/app/streisand/id6450534064'],
+        ['Karing', 'جایگزین؛ WireGuard و رابط ساده', 'https://github.com/KaringX/karing/releases'],
+        ['Hiddify', 'جایگزین؛ بر پایه sing-box با WireGuard', 'https://github.com/hiddify/hiddify-app/releases/latest'],
+      ] },
+    en: { title: '🍏 Recommended iOS clients (in order)',
+      steps: '1) Install Streisand from the App Store 2) Copy the config link 3) In the app: ➕ ← Import from Clipboard 4) Connect — if it fails, try the next link or the second client.',
+      apps: [
+        ['Streisand', 'First pick — full WireGuard + clipboard import', 'https://apps.apple.com/app/streisand/id6450534064'],
+        ['Karing', 'Alternative; WireGuard with a simple UI', 'https://github.com/KaringX/karing/releases'],
+        ['Hiddify', 'Alternative; sing-box based with WireGuard', 'https://github.com/hiddify/hiddify-app/releases/latest'],
+      ] },
+  },
+  windows: {
+    fa: { title: '🪟 کلاینت‌های مناسب ویندوز (به ترتیب پیشنهاد)',
+      steps: '۱) کلاینت را نصب کنید ۲) لینک کانفیگ را کپی کنید ۳) در اپ: Import from clipboard / Add profile ۴) اتصال. ℹ️ AmneziaWG فقط فایل .conf می‌پذیرد — از ربات فایل بخواهید.',
+      apps: [
+        ['Hiddify', 'پیشنهاد اول — WireGuard کامل + واردکردن لینک', 'https://github.com/hiddify/hiddify-app/releases/latest'],
+        ['v2rayN', 'حرفه‌ای‌تر — WireGuard با reserved کامل', 'https://github.com/2dust/v2rayN/releases/latest'],
+        ['Karing', 'جایگزین سبک با WireGuard', 'https://github.com/KaringX/karing/releases'],
+      ] },
+    en: { title: '🪟 Recommended Windows clients (in order)',
+      steps: '1) Install the client 2) Copy the config link 3) In the app: Import from clipboard / Add profile 4) Connect. ℹ️ AmneziaWG only accepts .conf files — request one from the bot.',
+      apps: [
+        ['Hiddify', 'First pick — full WireGuard + link import', 'https://github.com/hiddify/hiddify-app/releases/latest'],
+        ['v2rayN', 'Power users — WireGuard with full reserved support', 'https://github.com/2dust/v2rayN/releases/latest'],
+        ['Karing', 'Lightweight alternative with WireGuard', 'https://github.com/KaringX/karing/releases'],
+      ] },
+  },
+};
+
+function wgGuideHTML(platform) {
+  const g = (WG_CLIENTS[platform] || WG_CLIENTS.android)[S.lang === 'en' ? 'en' : 'fa'];
+  const rows = g.apps.map((a) =>
+    '<div class="row tappable" onclick="saveFile(\'' + a[2] + '\')">'
+    + '<div class="ric g-blue">⬇️</div>'
+    + '<div class="rt"><b>' + esc(a[0]) + '</b><span>' + esc(a[1]) + '</span></div>'
+    + '<div class="rend">›</div></div>').join('');
+  return '<div class="note blue">📲 <b>' + esc(g.title) + '</b></div>'
+    + '<div class="rows">' + rows + '</div>'
+    + '<div class="note">' + esc(g.steps) + '</div>';
+}
 function renderApps() {
   const c = $('appsCard');
   if (!c) return;

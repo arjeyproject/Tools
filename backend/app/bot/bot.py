@@ -1636,16 +1636,102 @@ def _wg_plat_label(lang: str, platform: str) -> str:
 
 def _wg_plat_apps(lang: str, platform: str) -> str:
     fa = {
-        "android": "🤖 <b>اپ‌های مناسب:</b> v2rayNG / MahsaNG",
-        "ios": "🍏 <b>اپ مناسب:</b> Streisand",
-        "windows": "🪟 <b>اپ‌های مناسب:</b> AmneziaWG / Hiddify",
+        "android": "🤖 <b>اپ‌های مناسب:</b> v2rayNG / MahsaNG / Karing",
+        "ios": "🍏 <b>اپ مناسب:</b> Streisand / Karing / Hiddify",
+        "windows": "🪟 <b>اپ‌های مناسب:</b> Hiddify / v2rayN / Karing",
     }
     en = {
-        "android": "🤖 <b>Apps:</b> v2rayNG / MahsaNG",
-        "ios": "🍏 <b>App:</b> Streisand",
-        "windows": "🪟 <b>Apps:</b> AmneziaWG / Hiddify",
+        "android": "🤖 <b>Apps:</b> v2rayNG / MahsaNG / Karing",
+        "ios": "🍏 <b>App:</b> Streisand / Karing / Hiddify",
+        "windows": "🪟 <b>Apps:</b> Hiddify / v2rayN / Karing",
     }
     return (fa if lang == "fa" else en).get(platform, fa["android"])
+
+
+# V6.8 — per-platform client matrix for the delivered wireguard:// links.
+# Only clients that natively import WARP wireguard:// deep links (real
+# reserved bytes) are listed. Every URL below was verified live (HTTP 200)
+# on 2026-12-02 — no guessed links, no broken App-Store IDs.
+WG_CLIENT_GUIDE: dict[str, dict[str, dict]] = {
+    "android": {
+        "fa": {
+            "title": "🤖 کلاینت‌های مناسب اندروید (به ترتیب پیشنهاد)",
+            "clients": [
+                ("v2rayNG", "پیشنهاد اول — لینک را با reserved کامل می‌شناسد",
+                 "https://github.com/2dust/v2rayNG/releases/latest"),
+                ("MahsaNG", "نسخه تقویت‌شده v2rayNG با هسته ضد فیلتر Mahsa",
+                 "https://github.com/GFW-knocker/MahsaNG/releases"),
+                ("Karing", "جایگزین مدرن با پشتیبانی WireGuard",
+                 "https://github.com/KaringX/karing/releases"),
+            ],
+            "steps": "➡️ ۱) کلاینت را نصب کنید ۲) لینک ۱️⃣ را کپی کنید ۳) در اپ: ➕ ← Import from Clipboard ۴) اتصال را روشن کنید — اگر لینک اول وصل نشد، لینک‌های بعدی را به‌ترتیب تست کنید.",
+        },
+        "en": {
+            "title": "🤖 Recommended Android clients (in order)",
+            "clients": [
+                ("v2rayNG", "First pick — parses wireguard:// links with full reserved support",
+                 "https://github.com/2dust/v2rayNG/releases/latest"),
+                ("MahsaNG", "Hardened v2rayNG fork with the Mahsa anti-filter core",
+                 "https://github.com/GFW-knocker/MahsaNG/releases"),
+                ("Karing", "Modern alternative with WireGuard support",
+                 "https://github.com/KaringX/karing/releases"),
+            ],
+            "steps": "➡️ 1) Install the client 2) Copy link 1️⃣ 3) In the app: ➕ ← Import from Clipboard 4) Connect — if the first link fails, try the next ones in order.",
+        },
+    },
+    "ios": {
+        "fa": {
+            "title": "🍏 کلاینت‌های مناسب آیفون / آیپد (به ترتیب پیشنهاد)",
+            "clients": [
+                ("Streisand", "پیشنهاد اول — WireGuard کامل + Import از کلیپ‌بورد",
+                 "https://apps.apple.com/app/streisand/id6450534064"),
+                ("Karing", "جایگزین؛ WireGuard و رابط ساده",
+                 "https://github.com/KaringX/karing/releases"),
+                ("Hiddify", "جایگزین؛ بر پایه sing-box با WireGuard",
+                 "https://github.com/hiddify/hiddify-app/releases/latest"),
+            ],
+            "steps": "➡️ ۱) Streisand را از App Store نصب کنید ۲) لینک ۱️⃣ را کپی کنید ۳) در اپ: ➕ ← Import from Clipboard ۴) اتصال — اگر وصل نشد، لینک بعدی یا کلاینت دوم را تست کنید.",
+        },
+        "en": {
+            "title": "🍏 Recommended iOS clients (in order)",
+            "clients": [
+                ("Streisand", "First pick — full WireGuard + clipboard import",
+                 "https://apps.apple.com/app/streisand/id6450534064"),
+                ("Karing", "Alternative; WireGuard with a simple UI",
+                 "https://github.com/KaringX/karing/releases"),
+                ("Hiddify", "Alternative; sing-box based with WireGuard",
+                 "https://github.com/hiddify/hiddify-app/releases/latest"),
+            ],
+            "steps": "➡️ 1) Install Streisand from the App Store 2) Copy link 1️⃣ 3) In the app: ➕ ← Import from Clipboard 4) Connect — if it fails, try the next link or the second client.",
+        },
+    },
+    "windows": {
+        "fa": {
+            "title": "🪟 کلاینت‌های مناسب ویندوز (به ترتیب پیشنهاد)",
+            "clients": [
+                ("Hiddify", "پیشنهاد اول — WireGuard کامل + واردکردن لینک",
+                 "https://github.com/hiddify/hiddify-app/releases/latest"),
+                ("v2rayN", "حرفه‌ای‌تر — WireGuard با reserved کامل",
+                 "https://github.com/2dust/v2rayN/releases/latest"),
+                ("Karing", "جایگزین سبک با WireGuard",
+                 "https://github.com/KaringX/karing/releases"),
+            ],
+            "steps": "➡️ ۱) کلاینت را نصب کنید ۲) لینک ۱️⃣ را کپی کنید ۳) در اپ: Import from clipboard / Add profile ۴) اتصال. ℹ️ AmneziaWG فقط فایل .conf می‌پذیرد — اگر خواستید بگویید تا فایل بفرستم.",
+        },
+        "en": {
+            "title": "🪟 Recommended Windows clients (in order)",
+            "clients": [
+                ("Hiddify", "First pick — full WireGuard + link import",
+                 "https://github.com/hiddify/hiddify-app/releases/latest"),
+                ("v2rayN", "Power users — WireGuard with full reserved support",
+                 "https://github.com/2dust/v2rayN/releases/latest"),
+                ("Karing", "Lightweight alternative with WireGuard",
+                 "https://github.com/KaringX/karing/releases"),
+            ],
+            "steps": "➡️ 1) Install the client 2) Copy link 1️⃣ 3) In the app: Import from clipboard / Add profile 4) Connect. ℹ️ AmneziaWG only accepts .conf files — ask the bot for a file if needed.",
+        },
+    },
+}
 
 
 @router.callback_query(F.data.in_({"wg:home", "m:warp"}))
@@ -1786,8 +1872,10 @@ async def _wg_send_multi(out_msg: Message, lang: str, platform: str, cfgs: list[
 
     Every slot = a DIFFERENT relay AND a DIFFERENT MTU, ordered safe -> fast,
     with the IPv6 alternative last. Numbered quotes keep it scannable; the
-    user copies links top-down into v2rayNG and keeps the first that connects."""
-    vng_url = "https://github.com/2dust/v2rayNG/releases/latest"
+    user copies links top-down into the recommended client and keeps the first
+    that connects. V6.8: after the configs a per-platform client guide is
+    rendered (recommended apps + why + import steps) with tap-to-download
+    buttons for every listed client — links verified live, see WG_CLIENT_GUIDE."""
     if lang == "fa":
         nums = ("۱️⃣", "۲️⃣", "۳️⃣", "۴️⃣", "۵️⃣")
         words = ("یک", "دو", "سه", "چهار", "پنج")
@@ -1795,10 +1883,8 @@ async def _wg_send_multi(out_msg: Message, lang: str, platform: str, cfgs: list[
                  3: "🚀 حداکثر سرعت", 4: "🔄 مسیر جایگزین"}
         title = (f"✅ <b>{words[len(cfgs) - 1]} کانفیگ آماده</b> — اندپوینت‌ها و MTUهای متفاوت؛"
                  " حداقل یکی وصل می‌شود")
-        how = ("━━━━━━━━━━━━━━━━━━━━\n"
-               "📲 <b>v2rayNG</b> را نصب کنید → لینک را کپی کنید → ➕ ← <b>افزودن از کلیپ‌بورد</b>\n"
-               "👇 از بالا به پایین تست کنید؛ اولی که وصل شد را نگه دارید ✅")
-        dl_lbl, fresh = "📲 دانلود v2rayNG", "🔄 ۵ کانفیگ تازه"
+        how = "👇 از بالا به پایین تست کنید؛ اولی که وصل شد را نگه دارید ✅"
+        fresh = "🔄 ۵ کانفیگ تازه"
     else:
         nums = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣")
         words = ("One", "Two", "Three", "Four", "Five")
@@ -1806,10 +1892,8 @@ async def _wg_send_multi(out_msg: Message, lang: str, platform: str, cfgs: list[
                  3: "🚀 max speed", 4: "🔄 alternative path"}
         title = (f"✅ <b>{words[len(cfgs) - 1]} configs ready</b> — different relays & MTUs;"
                  " at least one will connect")
-        how = ("━━━━━━━━━━━━━━━━━━━━\n"
-               "📲 Install <b>v2rayNG</b> → copy a link → ➕ ← <b>Add from clipboard</b>\n"
-               "👇 Test top-down; keep the first one that connects ✅")
-        dl_lbl, fresh = "📲 Download v2rayNG", "🔄 5 fresh configs"
+        how = "👇 Test top-down; keep the first one that connects ✅"
+        fresh = "🔄 5 fresh configs"
     fam_lbl = {4: "🟢 IPv4", 6: "🔵 IPv6"}
     parts = [title, "━━━━━━━━━━━━━━━━━━━━"]
     for i, c in enumerate(cfgs):
@@ -1819,14 +1903,25 @@ async def _wg_send_multi(out_msg: Message, lang: str, platform: str, cfgs: list[
             f"<blockquote><code>{html.escape(c['uri'])}</code></blockquote>"
         )
     parts.append(how)
+    # V6.8 — per-platform client guide right after the configs: recommended
+    # clients (why + import steps) and tap-to-download buttons for each.
+    guide = WG_CLIENT_GUIDE.get(platform) or WG_CLIENT_GUIDE["android"]
+    g = guide.get(lang) or guide["fa"]
+    parts.append("━━━━━━━━━━━━━━━━━━━━")
+    parts.append(f"📲 <b>{g['title']}</b>")
+    for name, why, _u in g["clients"]:
+        parts.append(f"• <b>{name}</b> — {why}")
+    parts.append(g["steps"])
     txt = "\n".join(parts)
-    rows = [
-        [btn(dl_lbl, url=vng_url, style="success"),
-         btn(fresh, callback_data=f"wg:plat:{platform}", style="primary")],
-        [btn("✅ وصل شد" if lang == "fa" else "✅ Connected", callback_data="wg:fb:ok", style="primary"),
-         btn("❌ وصل نشد" if lang == "fa" else "❌ Failed", callback_data="wg:fb:bad", style="primary")],
-        [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
-    ]
+    rows = []
+    cl = g["clients"]
+    rows.append([btn(cl[0][0], url=cl[0][2], style="success"),
+                 btn(cl[1][0], url=cl[1][2], style="primary")])
+    rows.append([btn(cl[2][0], url=cl[2][2], style="primary"),
+                 btn(fresh, callback_data=f"wg:plat:{platform}", style="primary")])
+    rows.append([btn("✅ وصل شد" if lang == "fa" else "✅ Connected", callback_data="wg:fb:ok", style="primary"),
+                 btn("❌ وصل نشد" if lang == "fa" else "❌ Failed", callback_data="wg:fb:bad", style="primary")])
+    rows.append([btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")])
     await out_msg.answer(
         txt, parse_mode="HTML", disable_web_page_preview=True,
         reply_markup=kb(rows),
