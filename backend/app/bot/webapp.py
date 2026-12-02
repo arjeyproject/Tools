@@ -20,7 +20,7 @@ from app.bot import ig_service
 from app.bot.bg_engine import _rank_pooled as _rank_pooled_w
 from app.bot.ir_probe_agent import render_agent_script
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
-from app.bot.warp_builder import OPERATOR_KEYS, build_operator_backups, build_warp_bundle
+from app.bot.warp_builder import OPERATOR_KEYS, build_v2rayng_uri, build_warp_bundle
 from app.bot import warp_pool
 from app.bot import toolbox
 from app.bot.webapp_ui import MINI_APP_HTML
@@ -473,17 +473,16 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         if lock:
             return web.json_response(lock, status=423)
         body = await _safe_json(request)
-        # V6.2: honor the user's explicit IPv4/IPv6 choice (same as the bot flow).
-        ip_mode = str(body.get("ip_mode", "ipv4")).lower()
-        if ip_mode not in ("ipv4", "ipv6"):
-            ip_mode = "ipv4"
+        # V7.0 — EVERY build = EIGHT configs: four IPv4 relays + four IPv6
+        # paths (bot-synced, user directive 2026-12-02). The ip_mode param is
+        # still accepted for backward compatibility but no longer gates the
+        # composition; platform only picks the profile naming.
         platform = str(body.get("platform", "android")).lower()
         if platform not in ("ios", "android", "windows"):
             platform = "android"
         # V6.3: optional network-family hint (mci/mtn/mkh/modem) — same
-        # operator-aware endpoint ranking as the bot flow; "auto" keeps the
-        # plain global ranking. The WARP key is valid on every relay, so the
-        # backup links below work with the same registration.
+        # operator-aware endpoint ranking as the bot flow. The WARP key is
+        # valid on every relay, so all eight links share one registration.
         op_key = str(body.get("op", "auto")).lower()
         if op_key not in OPERATOR_KEYS:
             op_key = "auto"
@@ -494,35 +493,47 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         brand = str(cfg.get("brand_name") or "").strip()
         mtu_override = cfg.get("warp_mtu") or None
         mtu_override = int(mtu_override) if mtu_override else None
-        if ip_mode == "ipv6":
-            # Alternative path: serve the top-ranked v6 candidate straight from
-            # the pool (same semantics as the bot's wg:mode:ipv6 handler).
-            picked6 = await bg_engine.pick_live_endpoint(6)
-            ep6 = picked6.get("endpoint")
-            if not ep6:
-                return web.json_response(
-                    {"ok": False, "no_v6": True,
-                     "error": "IPv6 path unavailable — please generate an IPv4 config."},
-                    status=503)
-            bundle = build_warp_bundle(reg, ep6, ep6, platform, ip_mode="ipv6", ping_ms=None,
-                                       brand=brand or "FreeWG", profile_id="none",
-                                       mtu_override=mtu_override)
-            bundle["ping_ms"] = None
-            bundle["ir_ok"] = False
-        else:
-            # V6.3 operator-aware ranked pool: per-network votes over the
-            # global ranking, plus same-key backup relays for blocked ISPs.
-            picked = await bg_engine.pick_operator_endpoint(4, op_key)
-            ep4 = picked["endpoint"]
-            ping = picked.get("rtt")
-            bundle = build_warp_bundle(reg, ep4, None, platform, ip_mode="ipv4", ping_ms=ping,
-                                       brand=brand or "FreeWG", profile_id="none",
-                                       mtu_override=mtu_override)
-            bundle["ping_ms"] = ping
-            bundle["ir_ok"] = bool(picked.get("ir_ok"))
-            bundle["op"] = op_key
-            bundle["backups"] = build_operator_backups(reg, picked.get("backups") or [],
-                                                       platform, mtu_override=mtu_override)
+        picked = await bg_engine.pick_operator_endpoint(4, op_key, want_backups=3)
+        ep4 = picked.get("endpoint")
+        if not ep4:
+            return web.json_response(
+                {"ok": False, "error": "No healthy endpoint right now — please retry shortly."},
+                status=503)
+        eps_v4 = [ep4] + [e for e in (picked.get("backups") or []) if e and e != ep4]
+        while len(eps_v4) < 4:
+            extra = (await bg_engine.pick_live_endpoint(4, exclude=set(eps_v4))).get("endpoint")
+            if not extra or extra in eps_v4:
+                break
+            eps_v4.append(extra)
+        eps_v6: list[str] = []
+        while len(eps_v6) < 4:
+            extra = (await bg_engine.pick_live_endpoint(6, exclude=set(eps_v6))).get("endpoint")
+            if not extra or extra in eps_v6:
+                break
+            eps_v6.append(extra)
+        ping = picked.get("rtt")
+        bundle = build_warp_bundle(reg, ep4, None, platform, ip_mode="ipv4", ping_ms=ping,
+                                   brand=brand or "FreeWG", profile_id="none",
+                                   mtu_override=mtu_override)
+        bundle["ping_ms"] = ping
+        bundle["ir_ok"] = bool(picked.get("ir_ok"))
+        bundle["op"] = op_key
+        # V7.0 configs — ONE key, distinct relay + MTU per slot (bot-synced).
+        plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
+        v4_mtus = (1280, 1340, 1380, 1420)
+        v6_mtus = (1280, 1312, 1340, 1360)
+        configs = []
+        for i, ep in enumerate(eps_v4[:4]):
+            mtu = mtu_override or v4_mtus[i]
+            configs.append({"uri": build_v2rayng_uri(
+                reg, ep, f"{brand or 'FreeWG'} • WG-IPv4 • MTU{mtu} • {plat_tag}",
+                family=4, mtu=mtu), "endpoint": ep, "mtu": mtu, "fam": 4})
+        for i, ep in enumerate(eps_v6[:4]):
+            mtu = mtu_override or v6_mtus[i]
+            configs.append({"uri": build_v2rayng_uri(
+                reg, ep, f"{brand or 'FreeWG'} • WG-IPv6 • MTU{mtu} • {plat_tag}",
+                family=6, mtu=mtu), "endpoint": ep, "mtu": mtu, "fam": 6})
+        bundle["configs"] = configs
         store.increment_stat(u["id"], "wg_generated")
         store.increment_stat(u["id"], "warp_generated")
         return web.json_response({"ok": True, **bundle})

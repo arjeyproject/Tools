@@ -378,15 +378,6 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
         <button class="on" onclick="pickPlat('ios')">🍏 آیفون</button>
         <button onclick="pickPlat('windows')">🪟 ویندوز</button>
       </div>
-
-      <div id="modeWrap">
-        <div class="sec" data-t="wg_mode">مسیر آی‌پی</div>
-        <div class="seg" id="segMode">
-          <button class="on" onclick="pickMode('ipv4')">IPv4</button>
-          <button onclick="pickMode('ipv6')">IPv6</button>
-        </div>
-        <div class="note" id="modeNote"></div>
-      </div>
     </div>
 
     <div class="sticky-cta"><button class="btn primary" id="btnGen" onclick="generateWG()">⚡ ساخت کانفیگ</button></div>
@@ -930,25 +921,32 @@ async function generateWG() {
 }
 
 function renderWGResult(res) {
-  // V6.2 — link-first, synced with the bot delivery: ONE wireguard:// deep
-  // link + Hiddify download. No .conf files, no ✅/❌ feedback buttons.
-  // V6.8 — after the result a per-platform client guide renders (same matrix
-  // as the bot delivery: recommended clients + why + import steps, all with
-  // tap-to-download via saveFile/TG.openLink).
+  // V7.0 — bot-synced: EIGHT configs (4× IPv4 relays + 4× IPv6 paths), each
+  // with its own tap-to-copy box, + the V6.8 per-platform client guide.
   const box = $('wgResult');
   const ping = res.ping_ms ? Math.round(res.ping_ms) + ' ms' : '—';
   const link = res.wireguard_uri || '';
-  const isV6 = (res.ip_mode || 'ipv4') === 'ipv6';
+  const cfgs = (Array.isArray(res.configs) && res.configs.length)
+    ? res.configs
+    : (link ? [{ uri: link, endpoint: res.endpoint || '', mtu: 0, fam: (res.ip_mode === 'ipv6' ? 6 : 4) }] : []);
+  window.__wgcs = cfgs.map((c) => c.uri || '');
+  window.__wglb = cfgs.length ? window.__wgcs[0] : '';
+  window.__wg_ep = res.endpoint || (cfgs[0] ? cfgs[0].endpoint : '');
+  const v4n = cfgs.filter((c) => c.fam !== 6).length;
+  const v6n = cfgs.length - v4n;
+  const rows = cfgs.map((c, i) =>
+    '<div class="epbox" style="margin-top:8px"><div class="e" style="font-size:12px">'
+    + '<span class="badge ' + (c.fam === 6 ? 'b-acc' : 'b-ok') + '">' + (c.fam === 6 ? '🔵 IPv6' : '🟢 IPv4') + '</span> '
+    + 'MTU ' + esc(String(c.mtu || '—')) + ' • <code class="k">' + esc(String(c.endpoint || '').replace(/^\[|\]$/g, '')) + '</code>'
+    + '</div><button class="iconbtn" onclick="copyText(window.__wgcs[' + i + '], undefined)">📋</button></div>').join('');
   box.innerHTML = '<div class="card">'
-    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><span class="badge b-ok"><span class="dot"></span>' + esc(tr('r_ready')) + '</span><span class="badge b-acc">' + (isV6 ? '🌀 IPv6' : '✅ IPv4') + '</span><span class="badge b-warn">⚡ ' + esc(ping) + '</span><span class="badge b-ok">🛡 AWG</span>' + (res.ir_ok ? '<span class="badge b-ok">🇮🇷</span>' : '') + '</div>'
-    + '<div class="epbox"><div class="e">' + esc(res.endpoint || '') + '</div><button class="iconbtn" onclick="copyText(window.__wg_ep, undefined)">📋</button></div>'
+    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><span class="badge b-ok"><span class="dot"></span>' + esc(tr('r_ready')) + '</span><span class="badge b-acc">' + esc(cfgs.length + ' configs — ' + v4n + '×IPv4 + ' + v6n + '×IPv6') + '</span><span class="badge b-warn">⚡ ' + esc(ping) + '</span><span class="badge b-ok">🛡 AWG</span>' + (res.ir_ok ? '<span class="badge b-ok">🇮🇷</span>' : '') + '</div>'
     + '<div class="kv"><span class="k">' + esc(tr('r_dns')) + '</span><span class="v"><code class="k">' + esc(res.dns || '1.1.1.1') + '</code></span></div>'
-    + (link ? '<div style="height:12px"></div><button class="btn primary" onclick="copyText(window.__wglb, undefined)">' + esc(tr('r_copy')) + '</button>'
+    + (cfgs.length ? '<div style="height:12px"></div><div style="font-size:12px;opacity:.7">' + esc(tr('r_copy')) + '</div>' + rows
              + '<div style="height:8px"></div><button class="btn dark" onclick="saveFile(\'https://github.com/hiddify/hiddify-app/releases/latest\')">📲 Hiddify — دانلود / Download</button>' : '')
     + '<div class="divider"></div>'
     + wgGuideHTML(S.wg.platform)
     + '</div>';
-  window.__wglb = link; window.__wg_ep = res.endpoint || '';
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 

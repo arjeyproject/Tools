@@ -1785,23 +1785,23 @@ async def cb_wg_plat(cb: CallbackQuery) -> None:
 
 async def _send_wg_config(cb: CallbackQuery, platform: str,
                           exclude: set[str] | None = None) -> None:
-    """V6.5 multi delivery — ONE registration, FIVE ready-to-import links.
+    """V7.0 multi delivery — ONE registration, EIGHT ready-to-import links.
 
-    After the platform tap the user gets ONE tidy message with up to FIVE
-    WireGuard configs: the best-ranked IPv4 relay plus three alternative
-    relays (ranked pool + operator-proven builtins like 188.114.x) and the
-    IPv6 path — each with a DIFFERENT MTU (1280 / 1340 / 1380 / 1420 / 1312).
-    Endpoint AND MTU diversity is the point: Iranian networks throttle
-    relays and fragment oversized packets differently, so at least one
-    combination should connect. All links use the v2rayNG-native
-    wireguard:// format (verified against the official v2rayNG parser)."""
+    After the platform tap the user gets ONE tidy message with up to EIGHT
+    WireGuard configs: the four best-ranked IPv4 relays AND the four
+    best-ranked IPv6 paths (4+4, user directive 2026-12-02 — supersedes the
+    V6.9 adaptive slot), each with a DIFFERENT MTU. Endpoint AND MTU
+    diversity is the point: Iranian networks throttle relays and fragment
+    oversized packets differently, so at least one combination should
+    connect. All links use the v2rayNG-native wireguard:// format (verified
+    against the official v2rayNG parser)."""
     uid = cb.from_user.id
     lang = store.get_lang(uid)
     if not cb.message:
         return
     wait = await cb.message.answer(
-        "⏳ <b>در حال ساخت ۵ کانفیگ متنوع (اندپوینت + MTU)...</b>" if lang == "fa"
-        else "⏳ <b>Building 5 diverse configs (endpoint + MTU)...</b>",
+        "⏳ <b>در حال ساخت ۸ کانفیگ متنوع (۴×IPv4 + ۴×IPv6)...</b>" if lang == "fa"
+        else "⏳ <b>Building 8 diverse configs (4×IPv4 + 4×IPv6)...</b>",
         parse_mode="HTML",
     )
     reg = await warp_pool.get().acquire()
@@ -1809,13 +1809,28 @@ async def _send_wg_config(cb: CallbackQuery, platform: str,
         await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>", parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang))
         return
 
-    # ONE ranked pick returns the best IPv4 relay + up to 3 diverse backups;
-    # dedup keeps every delivered link distinct.
+    # V7.0 — fixed 4+4 composition: four distinct IPv4 relays (ranked pool +
+    # operator-proven builtins) and four distinct IPv6 paths. ONE registration
+    # signs every link — the WARP key is valid on every relay. The pools are
+    # small (v6 ≈ 6 live entries), so each family degrades gracefully below 4.
     picked = await bg_engine.pick_operator_endpoint(4, "auto", exclude=exclude, want_backups=3)
-    eps: list[str] = []
+    eps_v4: list[str] = []
     for ep in [picked.get("endpoint")] + (picked.get("backups") or []):
-        if ep and ep not in eps:
-            eps.append(ep)
+        if ep and ep not in eps_v4:
+            eps_v4.append(ep)
+    while len(eps_v4) < 4:
+        extra = (await bg_engine.pick_live_endpoint(
+            4, exclude=set(eps_v4) | set(exclude or ()))).get("endpoint")
+        if not extra or extra in eps_v4:
+            break
+        eps_v4.append(extra)
+    eps_v6: list[str] = []
+    while len(eps_v6) < 4:
+        extra = (await bg_engine.pick_live_endpoint(6, exclude=set(eps_v6))).get("endpoint")
+        if not extra or extra in eps_v6:
+            break
+        eps_v6.append(extra)
+    eps = eps_v4[:4] + eps_v6[:4]
     if not eps:
         await wait.edit_text(
             "⚠️ فعلاً اندپوینت سالمی در دسترس نیست — چند لحظه بعد دوباره امتحان کنید." if lang == "fa"
@@ -1823,41 +1838,17 @@ async def _send_wg_config(cb: CallbackQuery, platform: str,
             parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang),
         )
         return
-    # IPv6 — alternative path slot #5 (the phone is the only vantage point
-    # that can judge carrier IPv6; feedback demotes dead candidates).
-    ep6 = (await bg_engine.pick_live_endpoint(6)).get("endpoint") or ""
-    if ep6 and ep6 not in eps:
-        eps.append(ep6)
-    # V6.9 — adaptive slot: when NO IPv4 candidate is Iran-verified (ir_ok),
-    # the engage relays are likely filtered on the user's network (live
-    # report 2026-12-02: all four IPv4 relays dead in MahsaNG while the IPv6
-    # path answered in 1315ms). Ship a SECOND distinct IPv6 path instead of a
-    # fourth blind IPv4 relay, keeping the delivery diverse where it counts.
-    def _pool_ir_ok(ep: str) -> bool:
-        # "verified" = Iran-OK AND zero recorded failures — ir_ok alone can be
-        # stale (the worker verified it on a different Iranian network before
-        # it started failing on the user's), so a relay with any ir_fails does
-        # not count as proven and keeps the adaptive IPv6 slot active.
-        e = bg_engine.find_pool_entry(ep)[2] or {}
-        return bool(e.get("ir_ok")) and int(e.get("ir_fails") or 0) == 0
-    v4_unverified = not any(not ep.startswith("[") and _pool_ir_ok(ep) for ep in eps)
-    if v4_unverified and ep6:
-        alt6 = (await bg_engine.pick_live_endpoint(6, exclude={ep6} | set(eps))).get("endpoint") or ""
-        if alt6 and alt6 not in eps:
-            v4_cnt = sum(1 for e in eps if not e.startswith("["))
-            keep = max(3, v4_cnt - 1)  # drop the weakest IPv4 relay, keep >= 3
-            eps = [e for e in eps if not e.startswith("[")][:keep] + [ep6, alt6]
 
     brand = _brand_label()
     plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
-    # A distinct MTU per slot: safe -> fast. IPv6 keeps conservative values
+    # A distinct MTU per slot: safe -> fast. IPv6 stays conservative
     # (oversized v6 packets fragment badly on Iranian mobile networks).
     v4_mtus = (1280, 1340, 1380, 1420)
-    v6_mtus = (1312, 1340)
+    v6_mtus = (1280, 1312, 1340, 1360)
     cfgs: list[dict] = []
     vi = 0
     ai = 0
-    for i, ep in enumerate(eps[:5]):
+    for i, ep in enumerate(eps[:8]):
         fam = 6 if ep.startswith("[") else 4
         if fam == 6:
             mtu = v6_mtus[min(vi, len(v6_mtus) - 1)]
@@ -1896,38 +1887,45 @@ def _wg_record_delivery(uid: int, b: dict, platform: str) -> None:
 
 
 async def _wg_send_multi(out_msg: Message, lang: str, platform: str, cfgs: list[dict]) -> None:
-    """V6.5 — ONE tidy message, up to FIVE quoted wireguard:// links.
+    """V7.0 — ONE tidy message, up to EIGHT quoted wireguard:// links.
 
-    Every slot = a DIFFERENT relay AND a DIFFERENT MTU, ordered safe -> fast,
-    with the IPv6 alternative last. Numbered quotes keep it scannable; the
-    user copies links top-down into the recommended client and keeps the first
-    that connects. V6.8: after the configs a per-platform client guide is
-    rendered (recommended apps + why + import steps) with tap-to-download
-    buttons for every listed client — links verified live, see WG_CLIENT_GUIDE."""
+    Fixed 4+4 composition (V7.0): four IPv4 relays then four IPv6 paths,
+    every slot a DIFFERENT relay AND a DIFFERENT MTU, ordered safe -> fast.
+    Numbered quotes keep it scannable; the user copies links top-down into
+    the recommended client and keeps the first that connects. V6.8: after
+    the configs a per-platform client guide is rendered (recommended apps +
+    why + import steps) with tap-to-download buttons for every listed
+    client — links verified live, see WG_CLIENT_GUIDE."""
+    v4n = sum(1 for c in cfgs if c["fam"] == 4)
+    v6n = len(cfgs) - v4n
     if lang == "fa":
-        nums = ("۱️⃣", "۲️⃣", "۳️⃣", "۴️⃣", "۵️⃣")
-        words = ("یک", "دو", "سه", "چهار", "پنج")
-        notes = {0: "🔒 ایمن‌ترین", 1: "⚖️ متعادل", 2: "⚡ سریع‌تر",
-                 3: "🚀 حداکثر سرعت", 4: "🔄 مسیر جایگزین"}
-        title = (f"✅ <b>{words[len(cfgs) - 1]} کانفیگ آماده</b> — اندپوینت‌ها و MTUهای متفاوت؛"
+        nums = ("۱️⃣", "۲️⃣", "۳️⃣", "۴️⃣", "۵️⃣", "۶️⃣", "۷️⃣", "۸️⃣")
+        words = ("یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت")
+        notes = {0: "🔒 ایمن‌ترین", 1: "⚖️ متعادل", 2: "⚡ سریع‌تر", 3: "🚀 حداکثر سرعت"}
+        v6_notes = ("🌀 بهترین IPv6", "🔄 IPv6 دوم", "⚡ IPv6 سوم", "🛟 IPv6 پشتیبان")
+        title = (f"✅ <b>{words[len(cfgs) - 1]} کانفیگ آماده</b> — {v4n}×IPv4 + {v6n}×IPv6؛"
                  " حداقل یکی وصل می‌شود")
         how = "👇 از بالا به پایین تست کنید؛ اولی که وصل شد را نگه دارید ✅"
-        fresh = "🔄 ۵ کانفیگ تازه"
+        fresh = "🔄 ۸ کانفیگ تازه"
     else:
-        nums = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣")
-        words = ("One", "Two", "Three", "Four", "Five")
-        notes = {0: "🔒 safest", 1: "⚖️ balanced", 2: "⚡ faster",
-                 3: "🚀 max speed", 4: "🔄 alternative path"}
-        title = (f"✅ <b>{words[len(cfgs) - 1]} configs ready</b> — different relays & MTUs;"
+        nums = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣")
+        words = ("One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight")
+        notes = {0: "🔒 safest", 1: "⚖️ balanced", 2: "⚡ faster", 3: "🚀 max speed"}
+        v6_notes = ("🌀 best IPv6", "🔄 IPv6 alt 2", "⚡ IPv6 alt 3", "🛟 IPv6 backup")
+        title = (f"✅ <b>{words[len(cfgs) - 1]} configs ready</b> — {v4n}×IPv4 + {v6n}×IPv6;"
                  " at least one will connect")
         how = "👇 Test top-down; keep the first one that connects ✅"
-        fresh = "🔄 5 fresh configs"
+        fresh = "🔄 8 fresh configs"
     fam_lbl = {4: "🟢 IPv4", 6: "🔵 IPv6"}
-    v6_note = "🌀 مسیر جایگزین IPv6" if lang == "fa" else "🔄 alternative IPv6 path"
     parts = [title, "━━━━━━━━━━━━━━━━━━━━"]
+    v6_i = 0
     for i, c in enumerate(cfgs):
         ping = f" — {c['ping']}ms" if c.get("ping") else ""
-        note = notes[i] if c["fam"] == 4 else v6_note
+        if c["fam"] == 4:
+            note = notes.get(i, "🔒")
+        else:
+            note = v6_notes[min(v6_i, len(v6_notes) - 1)]
+            v6_i += 1
         parts.append(
             f"{nums[i]} {fam_lbl[c['fam']]} • MTU <b>{c['mtu']}</b> • {note}{ping}\n"
             f"<blockquote><code>{html.escape(c['uri'])}</code></blockquote>"
