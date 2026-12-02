@@ -516,7 +516,7 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
         <button class="btn dark" onclick="adWarpScan(0)">🚀 <span data-t="ep_scan">اسکن کامل</span></button>
       </div>
       <div id="adEpsAdd" style="display:none;margin-top:10px">
-        <textarea class="inp" id="adEpsAddTxt" rows="4" style="width:100%;font-size:12px;direction:ltr" placeholder="162.159.192.1:2408\n[2606:4700:d0::a29f:c001]:2408"></textarea>
+        <textarea class="inp" id="adEpsAddTxt" rows="4" style="width:100%;font-size:12px;direction:ltr" placeholder="162.159.192.1:2408&#10;[2606:4700:d0::a29f:c001]:2408"></textarea>
         <div class="note" style="margin-top:6px">⚡ <span data-t="ep_add_note">هر پوینت با Handshake واقعی از سرور خود ربات بررسی می‌شود؛ پوینت‌های دستی شما همیشه اولویت اول تحویل هستند. بدون هیچ وابستگی به سرور ایران.</span></div>
         <div class="btnrow" style="margin-top:8px">
           <button class="btn primary" onclick="adEpsAdd()">✅ جایگذاری</button>
@@ -635,6 +635,7 @@ const T = {
     ig_video:'ویدیو', ig_photo:'عکس', ig_owner:'دسته',
     t_mt:'پروکسی تلگرام (MTProto)', t_ips:'آی‌پی تمیز اپراتورها', t_help:'راهنما و برنامه‌ها', t_apps:'برنامه‌های پیشنهادی', t_guide:'آموزش اتصال', t_set:'تنظیمات و پشتیبانی',
     mt_connect:'🔌 اتصال', mt_hint:'روی دکمه «اتصال» بزنید تا مستقیم در تلگرام وصل شود؛ یا لینک را کپی کنید.',
+    tools_t:'ابزارها و سرویس‌ها', tools_s:'جعبه ابزار، پروکسی تلگرام، آی‌پی تمیز و راهنما',
     set_theme:'ظاهر برنامه', set_theme_s:'روشن، تیره یا خودکار', set_sup:'تماس با پشتیبانی', set_sup_s:'تلگرام',
     set_ticket:'ارسال پیام به مدیر', set_ticket_s:'مشکل یا پیشنهاد',
     th_auto:'خودکار', th_light:'روشن', th_dark:'تیره',
@@ -705,6 +706,7 @@ const T = {
     ig_video:'Video', ig_photo:'Photo', ig_owner:'Owner',
     t_mt:'Telegram Proxy (MTProto)', t_ips:'Clean IPs by operator', t_help:'Guide & apps', t_apps:'Recommended apps', t_guide:'Connection guide', t_set:'Settings & support',
     mt_connect:'🔌 Connect', mt_hint:'Tap Connect to connect right inside Telegram, or copy the link.',
+    tools_t:'Tools & services', tools_s:'Toolbox, MTProto proxy, clean IPs & guide',
     set_theme:'Appearance', set_theme_s:'Light, dark or auto', set_sup:'Contact support', set_sup_s:'Telegram',
     set_ticket:'Message the admin', set_ticket_s:'Issue or suggestion',
     th_auto:'Auto', th_light:'Light', th_dark:'Dark',
@@ -749,11 +751,11 @@ function applyLang() {
 function setHeader(view) {
   const map = {
     home: ['home_t', 'home_s'], wg: ['wg_t', 'wg_s'], yt: ['yt_t', 'yt_s'],
-    ig: ['ig_t', 'ig_s'], tools: ['t_set', 't_apps'], admin: ['ad_stats', 'ad_warp'],
+    ig: ['ig_t', 'ig_s'], tools: ['tools_t', 'tools_s'], admin: ['ad_stats', 'ad_warp'],
   };
   const m = map[view] || map.home;
   $('pageTitle').textContent = tr(m[0]);
-  $('pageSub').textContent = view === 'tools' ? tr('t_apps') : tr(m[1]);
+  $('pageSub').textContent = tr(m[1]);
   $('pageTitle').setAttribute('data-view', view);
 }
 
@@ -820,6 +822,7 @@ function applyTheme() {
     if (!TG && window.matchMedia) dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
   }
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  try { if (TG && TG.setHeaderColor) TG.setHeaderColor(dark ? '#0C0C0F' : '#F2F2F7'); } catch (e) {}
   const seg = $('segTheme');
   if (seg) seg.querySelectorAll('button').forEach((b) => b.classList.remove('on'));
   const idx = S.theme === 'auto' ? 0 : S.theme === 'light' ? 1 : 2;
@@ -828,7 +831,12 @@ function applyTheme() {
 }
 function setTheme(t) { S.theme = t; LS.setItem('av_theme', t); applyTheme(); if (TG && TG.HapticFeedback) TG.HapticFeedback.selectionChanged(); }
 function cycleTheme() { setTheme(S.theme === 'auto' ? 'light' : S.theme === 'light' ? 'dark' : 'auto'); }
-function toggleLang() { S.lang = S.lang === 'fa' ? 'en' : 'fa'; applyLang(); }
+function toggleLang() {
+  S.lang = S.lang === 'fa' ? 'en' : 'fa';
+  applyLang();
+  // V7.1 — persist the choice server-side so the bot follows the same language.
+  api('/lang', { method: 'POST', body: { lang: S.lang } }).catch(() => {});
+}
 
 /* ============================ home ============================ */
 function fmtDur(sec) {
@@ -847,7 +855,7 @@ function renderStatus() {
 }
 async function boot() {
   applyTheme();
-  try { if (TG) { TG.ready(); TG.expand(); if (TG.setHeaderColor) TG.setHeaderColor('#F2F2F7'); } } catch (e) {}
+  try { if (TG) { TG.ready(); TG.expand(); } } catch (e) {}
   applyLang();
   try {
     S.bs = await api('/bootstrap');
@@ -865,8 +873,9 @@ async function boot() {
     if (tabAd) tabAd.style.display = S.isAdmin ? '' : 'none';
     renderStatus();
   } catch (e) {
-    $('heroStats').innerHTML = '<span class="pill">⚠️ ' + esc(tr('net_err')) + '</span>';
-    $('statusCard').innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(tr('net_err')) + '</div>';
+    const em = (e && e.message && e.message.length < 90 && !/^HTTP /.test(e.message)) ? e.message : tr('net_err');
+    $('heroStats').innerHTML = '<span class="pill">⚠️ ' + esc(em) + '</span>';
+    $('statusCard').innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(em) + '</div>';
   }
 }
 
@@ -883,6 +892,7 @@ function renderModeNote() {
 function pickPlat(p) {
   S.wg.platform = p;
   $('segPlat').querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', ['android', 'ios', 'windows'][i] === p));
+  renderApps();  // keep the Tools-tab apps card in sync with the picked device
   haptic();
 }
 function pickMode(m) { S.wg.mode = m; renderModeNote(); haptic(); }
@@ -1016,8 +1026,8 @@ function pickQuality(fid, el) {
 
 function fmtSpeed(bps) {
   if (!bps) return '—';
-  const mb = bps / (1024 * 1024);
-  return (mb >= 1 ? mb.toFixed(1) : (bps / 1024).toFixed(0) + 'K') + ' MB/s';
+  const kb = bps / 1024;
+  return (kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB/s' : Math.round(kb) + ' KB/s');
 }
 function fmtEta(sec) {
   if (!sec || sec < 0) return '—';
