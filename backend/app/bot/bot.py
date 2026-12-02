@@ -30,7 +30,8 @@ from app.bot.ui import (
     kb,
     main_menu_kb,
 )
-from app.bot.warp_builder import build_v2rayng_uri, register_real_warp_device
+from app.bot.warp_builder import build_v2rayng_uri
+from app.bot import warp_pool
 from app.bot.webapp import (
     ig_begin_download,
     ig_create_job,
@@ -1717,7 +1718,7 @@ async def _send_wg_config(cb: CallbackQuery, platform: str,
         else "⏳ <b>Building 5 diverse configs (endpoint + MTU)...</b>",
         parse_mode="HTML",
     )
-    reg = await register_real_warp_device()
+    reg = await warp_pool.get().acquire()
     if not reg.ok:
         await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>", parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang))
         return
@@ -2884,6 +2885,7 @@ async def run_polling() -> None:
     dp.include_router(router)
 
     bg_engine.start()
+    await warp_pool.get().start()  # V6.7: pre-registered account pool (instant delivery)
     try:
         _webapp_runner = await start_mini_app_server(store, bg_engine, bot=bot, port=8080)
     except Exception as exc:

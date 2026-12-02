@@ -20,8 +20,8 @@ from app.bot import ig_service
 from app.bot.bg_engine import _rank_pooled as _rank_pooled_w
 from app.bot.ir_probe_agent import render_agent_script
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
-from app.bot.warp_builder import (OPERATOR_KEYS, build_operator_backups, build_warp_bundle,
-                                  register_real_warp_device)
+from app.bot.warp_builder import OPERATOR_KEYS, build_operator_backups, build_warp_bundle
+from app.bot import warp_pool
 from app.bot import toolbox
 from app.bot.webapp_ui import MINI_APP_HTML
 from app.bot.yt_service import (
@@ -487,7 +487,7 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         op_key = str(body.get("op", "auto")).lower()
         if op_key not in OPERATOR_KEYS:
             op_key = "auto"
-        reg = await register_real_warp_device()
+        reg = await warp_pool.get().acquire()  # V6.7: instant pooled account (live fallback inside)
         if not reg.ok:
             return web.json_response({"ok": False, "error": reg.error or "WARP registration failed"}, status=502)
         cfg = store.data["settings"]
