@@ -21,6 +21,8 @@ from app.bot.bg_engine import _rank_pooled as _rank_pooled_w
 from app.bot.ir_probe_agent import render_agent_script
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
 from app.bot.warp_builder import OPERATOR_KEYS, build_v2rayng_uri, build_warp_bundle
+from app.bot.warp_endpoints import pick_set as wg_pick_set
+from app.bot import xray_autoscan
 from app.bot import warp_pool
 from app.bot import toolbox
 from app.bot.webapp_ui import MINI_APP_HTML
@@ -486,54 +488,48 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         op_key = str(body.get("op", "auto")).lower()
         if op_key not in OPERATOR_KEYS:
             op_key = "auto"
-        reg = await warp_pool.get().acquire()  # V6.7: instant pooled account (live fallback inside)
+        reg = await warp_pool.get().acquire()  # V8.0: headless pool first, local pool + live as fallback
         if not reg.ok:
             return web.json_response({"ok": False, "error": reg.error or "WARP registration failed"}, status=502)
         cfg = store.data["settings"]
         brand = str(cfg.get("brand_name") or "").strip()
-        mtu_override = cfg.get("warp_mtu") or None
-        mtu_override = int(mtu_override) if mtu_override else None
-        picked = await bg_engine.pick_operator_endpoint(4, op_key, want_backups=3)
-        ep4 = picked.get("endpoint")
+        # V8.0 — official-subnet endpoint engine (no 8.34/8.39, no 2408 lock),
+        # crowdsourced ISP ordering, MTU fixed at 1280 — bot-synced.
+        eps = wg_pick_set(
+            scores=store.data.setdefault("warp_ep_scores", {}),
+            isp=op_key, n_v4=10, n_v6=4,
+            manual_v4=[x["endpoint"] for x in bg_engine._manual_pool(4) if x.get("endpoint")][:4],
+            manual_v6=[x["endpoint"] for x in bg_engine._manual_pool(6) if x.get("endpoint")][:2],
+        )
+        eps_v4, eps_v6 = eps["v4"], eps["v6"]
+        ep4 = eps_v4[0] if eps_v4 else ""
         if not ep4:
             return web.json_response(
                 {"ok": False, "error": "No healthy endpoint right now — please retry shortly."},
                 status=503)
-        eps_v4 = [ep4] + [e for e in (picked.get("backups") or []) if e and e != ep4]
-        while len(eps_v4) < 4:
-            extra = (await bg_engine.pick_live_endpoint(4, exclude=set(eps_v4))).get("endpoint")
-            if not extra or extra in eps_v4:
-                break
-            eps_v4.append(extra)
-        eps_v6: list[str] = []
-        while len(eps_v6) < 4:
-            extra = (await bg_engine.pick_live_endpoint(6, exclude=set(eps_v6))).get("endpoint")
-            if not extra or extra in eps_v6:
-                break
-            eps_v6.append(extra)
-        ping = picked.get("rtt")
-        bundle = build_warp_bundle(reg, ep4, None, platform, ip_mode="ipv4", ping_ms=ping,
+        bundle = build_warp_bundle(reg, ep4, None, platform, ip_mode="ipv4", ping_ms=None,
                                    brand=brand or "FreeWG", profile_id="none",
-                                   mtu_override=mtu_override)
-        bundle["ping_ms"] = ping
-        bundle["ir_ok"] = bool(picked.get("ir_ok"))
+                                   mtu_override=1280)
+        bundle["ping_ms"] = None
+        bundle["ir_ok"] = False
         bundle["op"] = op_key
-        # V7.0 configs — ONE key, distinct relay + MTU per slot (bot-synced).
+        # V8.0 — 6 noised links (4×IPv4 + 2×IPv6) + the self-scan Xray JSON.
         plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
-        v4_mtus = (1280, 1340, 1380, 1420)
-        v6_mtus = (1280, 1312, 1340, 1360)
         configs = []
-        for i, ep in enumerate(eps_v4[:4]):
-            mtu = mtu_override or v4_mtus[i]
+        for ep in eps_v4[:4]:
             configs.append({"uri": build_v2rayng_uri(
-                reg, ep, f"{brand or 'FreeWG'} • WG-IPv4 • MTU{mtu} • {plat_tag}",
-                family=4, mtu=mtu), "endpoint": ep, "mtu": mtu, "fam": 4})
-        for i, ep in enumerate(eps_v6[:4]):
-            mtu = mtu_override or v6_mtus[i]
+                reg, ep, f"{brand or 'FreeWG'} • WG-IPv4 • AutoScan • {plat_tag}",
+                family=4, mtu=1280), "endpoint": ep, "mtu": 1280, "fam": 4})
+        for ep in eps_v6[:2]:
             configs.append({"uri": build_v2rayng_uri(
-                reg, ep, f"{brand or 'FreeWG'} • WG-IPv6 • MTU{mtu} • {plat_tag}",
-                family=6, mtu=mtu), "endpoint": ep, "mtu": mtu, "fam": 6})
+                reg, ep, f"{brand or 'FreeWG'} • WG-IPv6 • AutoScan • {plat_tag}",
+                family=6, mtu=1280), "endpoint": ep, "mtu": 1280, "fam": 6})
         bundle["configs"] = configs
+        try:
+            bundle["xray_json"] = xray_autoscan.build_autoscan_config(reg, eps_v4, eps_v6)
+            bundle["xray_filename"] = xray_autoscan.FILE_NAME
+        except Exception:
+            logger.exception("miniapp autoscan JSON build failed")
         store.increment_stat(u["id"], "wg_generated")
         store.increment_stat(u["id"], "warp_generated")
         return web.json_response({"ok": True, **bundle})

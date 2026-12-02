@@ -55,28 +55,27 @@ WARP_REG_URLS = [
 # IPv4-only DNS — one Cloudflare resolver + one independent resolver.
 WARP_DNS = "1.1.1.1, 9.9.9.9"
 
-# Lab-verified official IPv4 endpoints (full-tunnel verified from an Iranian
-# vantage point + handshake-verified from the bot server). These are the
-# FALLBACK family: Iran-verified scanner endpoints rank ahead of them.
+# Lab-verified official IPv4 endpoints (handshake-verified from the bot
+# server; the phone is the real judge via v2rayNG observatory). V8.0:
+# official stable subnets ONLY, non-standard ports — the 8.34/8.39 scanner
+# relays and the 2408 lock are retired everywhere.
 BUILTIN_V4_ENDPOINTS = [
-    "162.159.192.1:2408",
     "162.159.192.1:500",
-    "162.159.192.1:1701",
-    "162.159.192.1:4500",
+    "162.159.193.1:854",
+    "188.114.96.1:1701",
+    "188.114.97.1:4500",
 ]
 
-# V6.1 — official IPv6 endpoints (engage AAAA + documented WARP ports) are BACK
-# as the ALTERNATIVE path (explicit "IPv6" tap in the bot). No scan host has
-# IPv6 egress, so these cannot be tunnel-verified server-side — the phone is
-# the judge and the ❌ feedback demotes dead ones. They rank BELOW any
-# scanned/pinned v6 entry (bg_engine._family_candidates / _rank_pooled).
+# V8.0 — official IPv6 endpoints on the documented engage pattern
+# (2606:4700:d0/d1), non-standard WARP ports. No scan host has IPv6 egress —
+# the phone is the judge and the ❌ feedback demotes dead ones.
 BUILTIN_V6_ENDPOINTS = [
-    "[2606:4700:d0::a29f:c001]:2408",  # engage.cloudflareclient.com AAAA
-    "[2606:4700:d1::a29f:c101]:2408",
-    "[2606:4700:d0::a29f:c005]:854",
-    "[2606:4700:d0::a29f:c008]:894",
-    "[2606:4700:d1::a29f:c10a]:908",
-    "[2606:4700:d0::a29f:c301]:1074",
+    "[2606:4700:d0::a29f:c001]:500",
+    "[2606:4700:d1::a29f:c101]:854",
+    "[2606:4700:d0::a29f:c005]:894",
+    "[2606:4700:d0::a29f:c008]:908",
+    "[2606:4700:d1::a29f:c10a]:1074",
+    "[2606:4700:d0::a29f:c301]:1701",
 ]
 OFFICIAL_WARP_IPV6_ENDPOINTS = BUILTIN_V6_ENDPOINTS
 
@@ -112,30 +111,30 @@ OPERATOR_META: dict[str, dict[str, str]] = {
 
 OPERATOR_BUILTIN_ENDPOINTS: dict[str, list[str]] = {
     "mci": [
-        "162.159.192.1:2408",
-        "188.114.96.1:2408",
-        "162.159.192.1:4500",
-        "188.114.97.1:500",
+        "162.159.192.1:500",
+        "188.114.96.1:894",
+        "162.159.193.1:1701",
+        "188.114.97.1:4500",
     ],
     "mtn": [
         # engage anycast is throttled on MTN — 188.114.x relays lead
-        "188.114.96.1:2408",
-        "188.114.97.1:500",
+        "188.114.96.1:500",
+        "188.114.97.1:854",
         "188.114.96.1:1701",
-        "188.114.97.1:4500",
-        "162.159.192.1:500",
+        "188.114.99.1:4500",
+        "162.159.192.1:894",
     ],
     "mkh": [
-        "188.114.96.1:2408",
+        "188.114.96.1:854",
         "162.159.192.1:1701",
-        "188.114.97.1:854",
-        "162.159.192.1:4500",
+        "188.114.97.1:500",
+        "162.159.195.1:4500",
     ],
     "modem": [
         "162.159.192.1:4500",
         "188.114.96.1:4500",
-        "162.159.192.1:1701",
-        "188.114.97.1:2408",
+        "162.159.193.1:1701",
+        "188.114.98.1:500",
     ],
 }
 
@@ -174,6 +173,9 @@ WARP_AWG_I1 = "<b 0x858000010001000000000669636c6f756403636f6d0000010001c00c0001
 # settings['warp_mtu'] (0 = auto → 1280).
 DEFAULT_MTU_V4 = 1280
 DEFAULT_MTU_V6 = 1280
+# V8.0 — the ONE MTU everywhere: wireguard:// links, Xray JSON outbounds,
+# conf files. The 1312-1420 variety only ever caused fragmentation.
+WG_FIXED_MTU = 1280
 
 WARP_KEEPALIVE = 15
 
@@ -204,7 +206,10 @@ def is_valid_endpoint(ep: str) -> bool:
 
 
 def mtu_for_mode(ip_mode: str, override: int | None = None) -> int:
-    if override and 1200 <= int(override) <= 1500:
+    """V8.0 — MTU is FIXED at 1280 everywhere (directive 2026-12-02: the
+    1340/1380/1420 variety fragmented on CGNAT/GTP and PPPoE paths and never
+    helped). Overrides are clamped down to the safe value."""
+    if override and 1200 <= int(override) <= 1280:
         return int(override)
     return DEFAULT_MTU_V4
 
@@ -374,17 +379,17 @@ def _render_template_conf(reg: WarpRegistration, endpoint_hp: str, mtu: int,
 
 def _wireguard_uri(reg: WarpRegistration, endpoint_hp: str, mtu: int, label: str) -> str:
     """wireguard:// deep link — imports into v2rayNG / MahsaNG / Hiddify /
-    Karing / WireSock. Safe MTU, AWG junk params and keepalive 15.
-    V6.6: reserved carries the device's REAL client_id bytes — Cloudflare
-    checks these in every handshake initiation, so "0,0,0" gets the tunnel
-    silently dropped in clients that honour reserved (v2rayNG/Xray)."""
+    Karing / WireSock. V8.0: MTU fixed at 1280, the redundant `dns=` query
+    param is GONE (clients resolve DNS themselves through the tunnel) and
+    reserved carries the device's REAL client_id bytes — Cloudflare checks
+    these in every handshake initiation, so "0,0,0" gets the tunnel silently
+    dropped in clients that honour reserved (v2rayNG/Xray)."""
     reserved = ",".join(str(b) for b in (reg.reserved or [0, 0, 0]))
     wg_query = urlencode({
         "address": reg.ipv4,
-        "dns": WARP_DNS,
         "reserved": reserved,
         "publickey": reg.peer_public_key,
-        "mtu": str(mtu),
+        "mtu": str(mtu_for_mode("ipv4", mtu)),
         "keepalive": str(WARP_KEEPALIVE),
         "jc": str(WARP_AWG_JC),
         "jmin": str(WARP_AWG_JMIN),
@@ -415,21 +420,29 @@ def build_operator_backups(reg: WarpRegistration, endpoints: list[str], platform
 
 
 # ---------------------------------------------------------------------------
-# V6.4 — v2rayNG-NATIVE LINK FORMAT
+# V6.4 — v2rayNG-NATIVE LINK FORMAT (V8.0 revised)
 #
 # Verified against the official v2rayNG parser (2dust/v2rayNG, WireguardFmt.kt
 # + CoreOutboundBuilder.toOutboundWireguard):
 #   wireguard://<privkey percent-encoded>@<host>:<port>
-#       ?publickey=<peer>&address=<csv>&dns=<csv>&mtu=<int>&reserved=n,n,n#<label>
+#       ?publickey=<peer>&address=<csv>&mtu=1280&reserved=n,n,n
+#       &wnoise=quic&wnoisecount=12&wnoisedelay=10-16&wpayloadsize=1-8#<label>
 # * `address` is ONE comma-joined param — the builder splits localAddress on
 #   "," and drops v6 entries unless the app's IPv6 switch is on.
-# * `dns` is comma-separated WITHOUT spaces (same split+trim logic).
-# * NO Amnezia junk params (jc/jmin/jmax/keepalive) — Xray's wireguard
-#   outbound has none; extra keys are only noise.
+# * V8.0: `dns` is REMOVED (the redundant query param poisoned strict parsers;
+#   clients resolve DNS through the tunnel), `mtu` is FIXED at 1280 and the
+#   anti-DPI noise parameters (wnoise/wnoisecount/wnoisedelay/wpayloadsize)
+#   are ALWAYS present — MahsaNG / Karing / Hiddify wrap every handshake in
+#   QUIC-lookalike noise exactly like the Xray JSON file does.
 # * The private key stays standard base64 but percent-encoded in the userinfo
 #   ("/" is illegal there) — java.net.URI decodes it back automatically.
 # ---------------------------------------------------------------------------
-V2RAYNG_DNS = "1.1.1.1,9.9.9.9"
+WG_NOISE_PARAMS = {
+    "wnoise": "quic",
+    "wnoisecount": "12",
+    "wnoisedelay": "10-16",
+    "wpayloadsize": "1-8",
+}
 
 
 def build_v2rayng_uri(reg: WarpRegistration, endpoint_hp: str, label: str,
@@ -437,8 +450,8 @@ def build_v2rayng_uri(reg: WarpRegistration, endpoint_hp: str, label: str,
     """Ready-to-import wireguard:// link in the format v2rayNG's parser
     accepts (also imports into Hiddify / v2rayN / Karing). family=6 joins the
     v6 local address after the v4 one — v2rayNG keeps whichever family the
-    user's IPv6 switch allows. mtu overrides the safe default (V6.5 ships a
-    distinct MTU per link so one of them always fits the user's path)."""
+    user's IPv6 switch allows. V8.0: MTU locked to 1280, no dns=, real
+    reserved, built-in handshake-noise parameters."""
     host, port = split_endpoint(endpoint_hp)
     hp = format_endpoint_hostport(host, port)
     if family == 6 and reg.ipv6:
@@ -448,11 +461,9 @@ def build_v2rayng_uri(reg: WarpRegistration, endpoint_hp: str, label: str,
     q = urlencode({
         "publickey": reg.peer_public_key,
         "address": address,
-        "dns": V2RAYNG_DNS,
-        "mtu": str(mtu if mtu else mtu_for_mode("ipv4")),
-        # V6.6 — REAL client_id bytes: Xray's wireguard outbound puts these
-        # into the handshake reserved field; zeroed reserved = dropped tunnel.
+        "mtu": str(WG_FIXED_MTU),
         "reserved": ",".join(str(b) for b in (reg.reserved or [0, 0, 0])),
+        **WG_NOISE_PARAMS,
     })
     return f"wireguard://{quote(reg.private_key, safe='')}@{hp}?{q}#{quote(label)}"
 

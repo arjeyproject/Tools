@@ -31,6 +31,12 @@ from app.bot.ui import (
     main_menu_kb,
 )
 from app.bot.warp_builder import build_v2rayng_uri
+from app.bot.warp_endpoints import (
+    is_valid_endpoint as wg_is_valid_endpoint,
+    pick_set as wg_pick_set,
+    record_feedback as wg_record_feedback,
+)
+from app.bot import xray_autoscan
 from app.bot import warp_pool
 from app.bot.webapp import (
     ig_begin_download,
@@ -108,6 +114,7 @@ class Flow(StatesGroup):
     adm_user_search = State()
     adm_dm_text = State()
     adm_broadcast = State()
+    wg_custom_ip = State()
     adm_set_support = State()
     adm_set_tg_channel = State()
     adm_set_tg_text = State()
@@ -1742,24 +1749,23 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
     if not await _gate(cb):
         return
     lang = store.get_lang(cb.from_user.id)
-    ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
-    shortlist = bg_engine.get_warp_shortlist()
-    ping_lbl = f"⚡ {int(round(ping))}ms" if ping else "—"
     if lang == "fa":
         text = (
             f"🛡️ <b>کانفیگ‌ساز رایگان وایرگارد</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "📱 <b>دستگاه خود را انتخاب کنید:</b>\n\n"
-            f"🟢 استخر سالم: <b>{len(shortlist)}</b> اندپوینت | بهترین پینگ: {ping_lbl}\n"
-            "🔎 همه اندپوینت‌ها با تونل واقعی تست و رتبه‌بندی می‌شوند."
+            "⚡ خروجی: <b>فایل JSON خوداسکن ۱۴ مسیره</b> + ۶ لینک ضدDPI\n"
+            "🧠 خود v2rayNG با اینترنت شما بهترین مسیر را پیدا و سوییچ می‌کند\n"
+            "🔒 فقط اندپوینت‌های رسمی کلودفلر • پورت‌های غیرمتعارف • MTU ثابت ۱۲۸۰ • اکانت واقعی از استخر"
         )
     else:
         text = (
             f"🛡️ <b>Free WireGuard Config Maker</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "📱 <b>Select your device:</b>\n\n"
-            f"🟢 Healthy pool: <b>{len(shortlist)}</b> endpoints | best ping: {ping_lbl}\n"
-            "🔎 Every endpoint is verified through a real tunnel and ranked."
+            "⚡ Output: the <b>14-path self-scan Xray JSON</b> + 6 noised links\n"
+            "🧠 v2rayNG probes all paths on YOUR network and auto-switches\n"
+            "🔒 Official Cloudflare relays only • non-standard ports • fixed MTU 1280 • real pooled account"
         )
     markup = kb([
         [btn(_wg_plat_label(lang, "android"), callback_data="wg:plat:android", style="primary"),
@@ -1771,67 +1777,105 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.callback_query(F.data.startswith("wg:plat:"))
-async def cb_wg_plat(cb: CallbackQuery) -> None:
-    """Step 2/2 — final step (V6.5): the platform tap builds and delivers up
-    to FIVE configs in ONE tidy message — the best IPv4 relay plus three
-    alternative relays and the IPv6 path, each with a distinct MTU, all in
-    v2rayNG-native format. No extra taps, no mode or operator pickers."""
-    await _safe_answer(cb, "⏳...")
+async def cb_wg_plat(cb: CallbackQuery, state: FSMContext) -> None:
+    """Step 2/3 (V8.0) — platform chosen → ask the user's operator so the
+    crowdsourced per-ISP endpoint learning (warp_ep_scores + op_votes) can
+    order the delivery for that exact network."""
+    await _safe_answer(cb)
+    await state.clear()
     platform = cb.data.split(":")[2]
     if platform not in _WG_PLATFORMS:
         platform = "android"
-    await _send_wg_config(cb, platform)
+    lang = store.get_lang(cb.from_user.id)
+    if lang == "fa":
+        text = (
+            "📡 <b>اینترنت شما از کدام اپراتور است؟</b>\n\n"
+            "🧠 اندپوینت‌هایی که کاربران <b>همان اپراتور</b> با ✅ تأیید کنند، برای کاربران بعدیِ همان اپراتور در اولویت ساخت قرار می‌گیرند."
+        )
+    else:
+        text = (
+            "📡 <b>Which operator are you on?</b>\n\n"
+            "🧠 Endpoints confirmed with ✅ by users of the <b>same operator</b> are prioritized for that operator's next users."
+        )
+    ops = [
+        ("mci", "🟡 همراه اول", "🟡 MCI"),
+        ("mtn", "🟠 ایرانسل", "🟠 Irancell"),
+        ("mkh", "🔵 رایتل", "🔵 Rightel"),
+        ("modem", "🏠 مخابرات / خانگی", "🏠 Fixed / PPPoE"),
+        ("auto", "⚡ انتخاب خودکار", "⚡ Auto"),
+    ]
+    li = 1 if lang == "fa" else 2
+    rows = [
+        [btn(ops[0][li], callback_data=f"wg:isp:{platform}:mci", style="primary"),
+         btn(ops[1][li], callback_data=f"wg:isp:{platform}:mtn", style="primary")],
+        [btn(ops[2][li], callback_data=f"wg:isp:{platform}:mkh", style="primary"),
+         btn(ops[3][li], callback_data=f"wg:isp:{platform}:modem", style="primary")],
+        [btn(ops[4][li], callback_data=f"wg:isp:{platform}:auto", style="primary")],
+        [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+    ]
+    await _edit(cb, text, kb(rows))
 
 
-async def _send_wg_config(cb: CallbackQuery, platform: str,
-                          exclude: set[str] | None = None) -> None:
-    """V7.0 multi delivery — ONE registration, EIGHT ready-to-import links.
+@router.callback_query(F.data.startswith("wg:isp:"))
+async def cb_wg_isp(cb: CallbackQuery) -> None:
+    """Step 3/3 (V8.0) — build & deliver the self-scanning package:
+    the Xray JSON file (14 noisy WG outbounds, leastPing) + 6 noised links."""
+    parts = (cb.data or "").split(":")          # wg:isp:<platform>:<op>
+    platform = parts[2] if len(parts) > 2 and parts[2] in _WG_PLATFORMS else "android"
+    op = parts[3] if len(parts) > 3 else "auto"
+    await _safe_answer(cb, "⏳...")
+    await _deliver_wg_v8(cb.message, store.get_lang(cb.from_user.id), platform, op)
 
-    After the platform tap the user gets ONE tidy message with up to EIGHT
-    WireGuard configs: the four best-ranked IPv4 relays AND the four
-    best-ranked IPv6 paths (4+4, user directive 2026-12-02 — supersedes the
-    V6.9 adaptive slot), each with a DIFFERENT MTU. Endpoint AND MTU
-    diversity is the point: Iranian networks throttle relays and fragment
-    oversized packets differently, so at least one combination should
-    connect. All links use the v2rayNG-native wireguard:// format (verified
-    against the official v2rayNG parser)."""
-    uid = cb.from_user.id
-    lang = store.get_lang(uid)
-    if not cb.message:
-        return
-    wait = await cb.message.answer(
-        "⏳ <b>در حال ساخت ۸ کانفیگ متنوع (۴×IPv4 + ۴×IPv6)...</b>" if lang == "fa"
-        else "⏳ <b>Building 8 diverse configs (4×IPv4 + 4×IPv6)...</b>",
+
+async def _deliver_wg_v8(target: Message, lang: str, platform: str,
+                         op: str = "auto", exclude: set[str] | None = None,
+                         forced_endpoint: str | None = None) -> None:
+    """V8.0 delivery — the self-scanning package.
+
+    ONE REAL pooled account (leased from the headless /opt/warpbot pool via
+    warp_gate) signs everything:
+      1. `WARP_AutoScan_v2rayNG.json` — the full Xray config: 10 IPv4 + 4
+         IPv6 WireGuard outbounds on DIFFERENT official relays (subnet ×
+         non-standard port diversity, no 2408 anywhere), every handshake
+         wrapped in UDP noise via sockopt.dialerProxy, observatory probing
+         + leastPing balancer + fallbackTag so the PHONE finds the best
+         endpoint for its own ISP and switches automatically.
+      2. SIX wireguard:// links (4×IPv4 + 2×IPv6), mtu 1280, real reserved,
+         no dns=, wnoise=quic params — for MahsaNG / Karing / Hiddify.
+    Endpoints confirmed ✅ by the same operator's users lead the set
+    (crowdsourced warp_ep_scores + admin-pinned manual relays)."""
+    uid = target.from_user.id if target.from_user else 0
+    if lang not in ("fa", "en"):
+        lang = "fa"
+    wait = await target.answer(
+        "⏳ <b>در حال ساخت پکیج خوداسکن ۱۴ مسیره (Xray JSON + لینک‌ها)...</b>" if lang == "fa"
+        else "⏳ <b>Building the 14-path self-scan package (Xray JSON + links)...</b>",
         parse_mode="HTML",
     )
     reg = await warp_pool.get().acquire()
     if not reg.ok:
-        await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>", parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang))
+        await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>",
+                             parse_mode="HTML",
+                             reply_markup=back_home_kb("wg:home", lang))
         return
 
-    # V7.0 — fixed 4+4 composition: four distinct IPv4 relays (ranked pool +
-    # operator-proven builtins) and four distinct IPv6 paths. ONE registration
-    # signs every link — the WARP key is valid on every relay. The pools are
-    # small (v6 ≈ 6 live entries), so each family degrades gracefully below 4.
-    picked = await bg_engine.pick_operator_endpoint(4, "auto", exclude=exclude, want_backups=3)
-    eps_v4: list[str] = []
-    for ep in [picked.get("endpoint")] + (picked.get("backups") or []):
-        if ep and ep not in eps_v4:
-            eps_v4.append(ep)
-    while len(eps_v4) < 4:
-        extra = (await bg_engine.pick_live_endpoint(
-            4, exclude=set(eps_v4) | set(exclude or ()))).get("endpoint")
-        if not extra or extra in eps_v4:
-            break
-        eps_v4.append(extra)
-    eps_v6: list[str] = []
-    while len(eps_v6) < 4:
-        extra = (await bg_engine.pick_live_endpoint(6, exclude=set(eps_v6))).get("endpoint")
-        if not extra or extra in eps_v6:
-            break
-        eps_v6.append(extra)
-    eps = eps_v4[:4] + eps_v6[:4]
-    if not eps:
+    scores = store.data.setdefault("warp_ep_scores", {})
+    manual_v4 = [x["endpoint"] for x in bg_engine._manual_pool(4)
+                 if x.get("endpoint")][:4]
+    manual_v6 = [x["endpoint"] for x in bg_engine._manual_pool(6)
+                 if x.get("endpoint")][:2]
+    exclude = set(exclude or ())
+    if forced_endpoint:
+        exclude.discard(forced_endpoint)
+    eps = wg_pick_set(scores=scores, isp=op, n_v4=10, n_v6=4,
+                      exclude=exclude, manual_v4=manual_v4, manual_v6=manual_v6)
+    eps_v4, eps_v6 = eps["v4"], eps["v6"]
+    if forced_endpoint and wg_is_valid_endpoint(forced_endpoint):
+        if forced_endpoint.startswith("["):
+            eps_v6 = [forced_endpoint] + [e for e in eps_v6 if e != forced_endpoint]
+        else:
+            eps_v4 = [forced_endpoint] + [e for e in eps_v4 if e != forced_endpoint]
+    if not eps_v4:
         await wait.edit_text(
             "⚠️ فعلاً اندپوینت سالمی در دسترس نیست — چند لحظه بعد دوباره امتحان کنید." if lang == "fa"
             else "⚠️ No healthy endpoint right now — please retry shortly.",
@@ -1839,37 +1883,58 @@ async def _send_wg_config(cb: CallbackQuery, platform: str,
         )
         return
 
+    # ---- 1) the self-scanning Xray JSON file ------------------------------
+    autoscan = None
+    try:
+        autoscan = xray_autoscan.build_autoscan_config(reg, eps_v4, eps_v6)
+    except Exception:
+        logger.exception("autoscan JSON build failed — delivering links only")
+    # ---- 2) the 6 standard noised links -----------------------------------
     brand = _brand_label()
     plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
-    # A distinct MTU per slot: safe -> fast. IPv6 stays conservative
-    # (oversized v6 packets fragment badly on Iranian mobile networks).
-    v4_mtus = (1280, 1340, 1380, 1420)
-    v6_mtus = (1280, 1312, 1340, 1360)
+    link_eps = [(ep, 4) for ep in eps_v4[:4]] + [(ep, 6) for ep in eps_v6[:2]]
     cfgs: list[dict] = []
-    vi = 0
-    ai = 0
-    for i, ep in enumerate(eps[:8]):
-        fam = 6 if ep.startswith("[") else 4
-        if fam == 6:
-            mtu = v6_mtus[min(vi, len(v6_mtus) - 1)]
-            vi += 1
-        else:
-            mtu = v4_mtus[min(ai, len(v4_mtus) - 1)]
-            ai += 1
-        uri = build_v2rayng_uri(reg, ep, f"{brand} • WG-IPv{fam} • MTU{mtu} • {plat_tag}",
-                                family=fam, mtu=mtu)
+    for ep, fam in link_eps:
+        if not ep or not wg_is_valid_endpoint(ep):
+            continue
         cfgs.append({
-            "ep": ep, "mtu": mtu, "fam": fam, "uri": uri,
-            "ping": int(round(picked["rtt"])) if (i == 0 and picked.get("rtt")) else None,
+            "ep": ep, "fam": fam, "mtu": 1280,
+            "uri": build_v2rayng_uri(reg, ep,
+                                     f"{brand} • WG-IPv{fam} • AutoScan • {plat_tag}",
+                                     family=fam, mtu=1280),
         })
+    if not cfgs:
+        await wait.edit_text(
+            "⚠️ فعلاً اندپوینت سالمی در دسترس نیست — چند لحظه بعد دوباره امتحان کنید." if lang == "fa"
+            else "⚠️ No healthy endpoint right now — please retry shortly.",
+            parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang),
+        )
+        return
     store.increment_stat(uid, "wg_generated")
     store.increment_stat(uid, "warp_generated")
-    _wg_record_delivery(uid, {"endpoint": cfgs[0]["ep"], "ip_mode": "ipv4", "op": "auto"}, platform)
+    _wg_record_delivery(uid, {"endpoint": cfgs[0]["ep"], "ip_mode": "autoscan",
+                              "op": op}, platform)
     try:
         await wait.delete()
     except Exception:
         pass
-    await _wg_send_multi(cb.message, lang, platform, cfgs)
+    if autoscan is not None:
+        doc = BufferedInputFile(xray_autoscan.autoscan_file_bytes(autoscan),
+                                filename=xray_autoscan.FILE_NAME)
+        cap = (
+            "⚡ <b>WARP خوداسکن v2rayNG</b>\n"
+            "۱) در v2rayNG: علامت <code>+</code> ← <b>Import custom config from local file</b> و این فایل را انتخاب کنید.\n"
+            "۲) خود اپ روی اینترنتِ شما ۱۴ مسیر را می‌سنجد و خودکار به بهترین سوییچ می‌کند (نویز ضدDPI فعال است)."
+        ) if lang == "fa" else (
+            "⚡ <b>WARP AutoScan for v2rayNG</b>\n"
+            "1) In v2rayNG: tap <code>+</code> → <b>Import custom config from local file</b>.\n"
+            "2) The app probes all 14 paths on YOUR network and auto-switches to the best (anti-DPI noise on)."
+        )
+        try:
+            await target.answer_document(doc, caption=cap, parse_mode="HTML")
+        except Exception:
+            logger.exception("autoscan document delivery failed")
+    await _wg_send_v8(target, lang, platform, cfgs, op)
 
 
 def _wg_record_delivery(uid: int, b: dict, platform: str) -> None:
@@ -1886,53 +1951,37 @@ def _wg_record_delivery(uid: int, b: dict, platform: str) -> None:
     store.save()
 
 
-async def _wg_send_multi(out_msg: Message, lang: str, platform: str, cfgs: list[dict]) -> None:
-    """V7.0 — ONE tidy message, up to EIGHT quoted wireguard:// links.
-
-    Fixed 4+4 composition (V7.0): four IPv4 relays then four IPv6 paths,
-    every slot a DIFFERENT relay AND a DIFFERENT MTU, ordered safe -> fast.
-    Numbered quotes keep it scannable; the user copies links top-down into
-    the recommended client and keeps the first that connects. V6.8: after
-    the configs a per-platform client guide is rendered (recommended apps +
-    why + import steps) with tap-to-download buttons for every listed
-    client — links verified live, see WG_CLIENT_GUIDE."""
+async def _wg_send_v8(out_msg: Message, lang: str, platform: str,
+                      cfgs: list[dict], op: str = "auto") -> None:
+    """V8.0 — SIX noised wireguard:// links (4×IPv4 + 2×IPv6) as the standard
+    companion to the Xray JSON file, for MahsaNG / Karing / Hiddify. Every
+    link: real reserved, mtu 1280, no dns=, wnoise=quic handshake-noise
+    params. Below: per-platform client guide + ✅/❌ crowdsource feedback
+    (tagged with the user's operator) + the custom clean-IP injector."""
     v4n = sum(1 for c in cfgs if c["fam"] == 4)
     v6n = len(cfgs) - v4n
     if lang == "fa":
-        nums = ("۱️⃣", "۲️⃣", "۳️⃣", "۴️⃣", "۵️⃣", "۶️⃣", "۷️⃣", "۸️⃣")
-        words = ("یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت")
-        notes = {0: "🔒 ایمن‌ترین", 1: "⚖️ متعادل", 2: "⚡ سریع‌تر", 3: "🚀 حداکثر سرعت"}
-        v6_notes = ("🌀 بهترین IPv6", "🔄 IPv6 دوم", "⚡ IPv6 سوم", "🛟 IPv6 پشتیبان")
-        title = (f"✅ <b>{words[len(cfgs) - 1]} کانفیگ آماده</b> — {v4n}×IPv4 + {v6n}×IPv6؛"
-                 " حداقل یکی وصل می‌شود")
-        how = "👇 از بالا به پایین تست کنید؛ اولی که وصل شد را نگه دارید ✅"
-        fresh = "🔄 ۸ کانفیگ تازه"
+        nums = ("۱️⃣", "۲️⃣", "۳️⃣", "۴️⃣", "۵️⃣", "۶️⃣")
+        title = (f"✅ <b>{len(cfgs)} لینک استاندارد ضدDPI</b> — {v4n}×IPv4 + {v6n}×IPv6 • MTU ۱۲۸۰\n"
+                 "🧩 مکمل فایل JSON برای MahsaNG / Karing / Hiddify")
+        how = "👇 از بالا به پایین تست کنید؛ نویز QUIC روی همه فعال است."
+        fresh = "🔄 ۶ لینک تازه"
+        inject = "🎯 تزریق آی‌پی تمیز دلخواه"
     else:
-        nums = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣")
-        words = ("One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight")
-        notes = {0: "🔒 safest", 1: "⚖️ balanced", 2: "⚡ faster", 3: "🚀 max speed"}
-        v6_notes = ("🌀 best IPv6", "🔄 IPv6 alt 2", "⚡ IPv6 alt 3", "🛟 IPv6 backup")
-        title = (f"✅ <b>{words[len(cfgs) - 1]} configs ready</b> — {v4n}×IPv4 + {v6n}×IPv6;"
-                 " at least one will connect")
-        how = "👇 Test top-down; keep the first one that connects ✅"
-        fresh = "🔄 8 fresh configs"
-    fam_lbl = {4: "🟢 IPv4", 6: "🔵 IPv6"}
+        nums = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣")
+        title = (f"✅ <b>{len(cfgs)} noised standard links</b> — {v4n}×IPv4 + {v6n}×IPv6 • MTU 1280\n"
+                 "🧩 JSON-file companion for MahsaNG / Karing / Hiddify")
+        how = "👇 Test top-down; QUIC handshake noise is on everywhere."
+        fresh = "🔄 6 fresh links"
+        inject = "🎯 Inject your own clean IP"
     parts = [title, "━━━━━━━━━━━━━━━━━━━━"]
-    v6_i = 0
-    for i, c in enumerate(cfgs):
-        ping = f" — {c['ping']}ms" if c.get("ping") else ""
-        if c["fam"] == 4:
-            note = notes.get(i, "🔒")
-        else:
-            note = v6_notes[min(v6_i, len(v6_notes) - 1)]
-            v6_i += 1
+    for i, c in enumerate(cfgs[:6]):
+        fam_lbl = "🟢 IPv4" if c["fam"] == 4 else "🔵 IPv6"
         parts.append(
-            f"{nums[i]} {fam_lbl[c['fam']]} • MTU <b>{c['mtu']}</b> • {note}{ping}\n"
+            f"{nums[i]} {fam_lbl} • MTU <b>1280</b>\n"
             f"<blockquote><code>{html.escape(c['uri'])}</code></blockquote>"
         )
     parts.append(how)
-    # V6.8 — per-platform client guide right after the configs: recommended
-    # clients (why + import steps) and tap-to-download buttons for each.
     guide = WG_CLIENT_GUIDE.get(platform) or WG_CLIENT_GUIDE["android"]
     g = guide.get(lang) or guide["fa"]
     parts.append("━━━━━━━━━━━━━━━━━━━━")
@@ -1945,10 +1994,10 @@ async def _wg_send_multi(out_msg: Message, lang: str, platform: str, cfgs: list[
     cl = g["clients"]
     rows.append([btn(cl[0][0], url=cl[0][2], style="success"),
                  btn(cl[1][0], url=cl[1][2], style="primary")])
-    rows.append([btn(cl[2][0], url=cl[2][2], style="primary"),
-                 btn(fresh, callback_data=f"wg:plat:{platform}", style="primary")])
     rows.append([btn("✅ وصل شد" if lang == "fa" else "✅ Connected", callback_data="wg:fb:ok", style="primary"),
-                 btn("❌ وصل نشد" if lang == "fa" else "❌ Failed", callback_data="wg:fb:bad", style="primary")])
+                 btn("❌ وصل نشد (ساخت جدید)" if lang == "fa" else "❌ Failed (rebuild)", callback_data="wg:fb:bad", style="primary")])
+    rows.append([btn(inject, callback_data="wg:customip", style="primary"),
+                 btn(fresh, callback_data=f"wg:plat:{platform}", style="primary")])
     rows.append([btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")])
     await out_msg.answer(
         txt, parse_mode="HTML", disable_web_page_preview=True,
@@ -1968,6 +2017,11 @@ async def cb_wg_feedback(cb: CallbackQuery) -> None:
         return
     ok = cb.data == "wg:fb:ok"
     bg_engine.record_operator_feedback(ep, rec.get("op", "auto"), ok)
+    # V8.0 — crowdsourced per-ISP learning: this endpoint moves up (or down)
+    # for the NEXT user of the same operator.
+    wg_record_feedback(store.data.setdefault("warp_ep_scores", {}),
+                       rec.get("op", "auto"), ep, ok)
+    store.save()
     await _safe_answer(cb, "🇮🇷")
     if lang == "fa":
         good = "✅ <b>ممنون!</b> این اندپوینت برای همه کاربران اولویت گرفت."
@@ -2003,14 +2057,15 @@ async def cb_wg_fb_app(cb: CallbackQuery) -> None:
     platform = rec.get("platform", "android")
     if app == "wg":
         # Official WireGuard app cannot import the noised conf — that is an app
-        # mismatch, not a dead endpoint. Hand over a stock conf right away.
+        # mismatch, not a dead endpoint. Hand over a stock package right away.
         await _safe_answer(cb)
         await cb.message.answer(
-            "📲 اپ رسمی WireGuard فایل نویزدار را قبول نمی‌کند؛ فایل استاندارد برایتان ساختم:"
-            if lang == "fa" else "📲 Official WireGuard can't import the noised file — here is a stock one:",
+            "📲 اپ رسمی WireGuard فایل نویزدار را قبول نمی‌کند؛ پکیج استاندارد برایتان ساختم:"
+            if lang == "fa" else "📲 Official WireGuard can't import the noised file — here is a standard package:",
             parse_mode="HTML",
         )
-        await _send_wg_config(cb, platform)
+        await _deliver_wg_v8(cb.message, lang, platform,
+                             rec.get("op", "auto") or "auto")
         return
     # Noise-capable app + still failing -> the endpoint is genuinely bad from Iran.
     ep = rec.get("endpoint", "")
@@ -2036,13 +2091,59 @@ async def cb_wg_fb_app(cb: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "wg:fb:alt")
 async def cb_wg_fb_alt(cb: CallbackQuery) -> None:
-    """Replacement config on a DIFFERENT endpoint (exclude the failed one)."""
+    """Replacement package on DIFFERENT endpoints (exclude the failed one)."""
     uid = cb.from_user.id
     rec = (store.data.get("wg_last") or {}).get(str(uid)) or {}
     platform = rec.get("platform", "android")
     failed = rec.get("endpoint", "")
     await _safe_answer(cb, "⏳...")
-    await _send_wg_config(cb, platform, exclude={failed} if failed else None)
+    await _deliver_wg_v8(cb.message, store.get_lang(uid), platform,
+                         rec.get("op", "auto") or "auto",
+                         exclude={failed} if failed else None)
+
+
+@router.callback_query(F.data == "wg:customip")
+async def cb_wg_customip(cb: CallbackQuery, state: FSMContext) -> None:
+    """V8.0 — user-supplied clean endpoint injection (step 1: prompt)."""
+    await _safe_answer(cb)
+    await state.set_state(Flow.wg_custom_ip)
+    lang = store.get_lang(cb.from_user.id)
+    txt = (
+        "🎯 <b>تزریق آی‌پی تمیز دلخواه</b>\n\n"
+        "اندپوینت را دقیقاً مثل نمونه بفرستید:\n"
+        "<code>162.159.192.5:854</code> یا <code>[2606:4700:d0::a29f:c001]:500</code>\n\n"
+        "همان لحظه JSON نویزدار + لینک استاندارد با همان اندپوینت می‌سازم."
+    ) if lang == "fa" else (
+        "🎯 <b>Inject your own clean endpoint</b>\n\n"
+        "Send it exactly like:\n<code>162.159.192.5:854</code> or <code>[2606:4700:d0::a29f:c001]:500</code>\n\n"
+        "I will instantly build the noised JSON + standard link with it."
+    )
+    await cb.message.answer(txt, parse_mode="HTML", reply_markup=kb([
+        [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+    ]))
+
+
+@router.message(Flow.wg_custom_ip, F.text)
+async def msg_wg_custom_ip(msg: Message, state: FSMContext) -> None:
+    """V8.0 — custom clean endpoint injection (step 2: build & deliver)."""
+    uid = msg.from_user.id
+    lang = store.get_lang(uid)
+    await state.clear()
+    raw = (msg.text or "").strip()
+    raw = raw.replace("（", "(").replace("）", ")").replace("：", ":")
+    ep = raw.split()[0] if (raw and " " in raw) else raw
+    if not wg_is_valid_endpoint(ep):
+        await msg.answer(
+            "❌ فرمت نامعتبر است. دقیقاً مثل <code>162.159.192.5:854</code> یا "
+            "<code>[2606:4700:d0::1]:500</code> بفرستید." if lang == "fa"
+            else "❌ Invalid format. Send exactly like <code>162.159.192.5:854</code>.",
+            parse_mode="HTML",
+        )
+        return
+    rec = (store.data.get("wg_last") or {}).get(str(uid)) or {}
+    platform = rec.get("platform", "android")
+    op = rec.get("op", "auto") or "auto"
+    await _deliver_wg_v8(msg, lang, platform, op, forced_endpoint=ep)
 
 
 @router.callback_query(F.data.in_({"warp:scan_live", "wg:scan"}))

@@ -142,7 +142,7 @@ async def main_async(args) -> int:
         return 2
 
     endpoints = list(args.endpoint) if args.endpoint else None
-    DEFAULT_ENDPOINT = "162.159.192.1:2408"  # official engage anycast
+    DEFAULT_ENDPOINT = "162.159.192.1:500"  # official engage anycast, non-standard port (V8.0)
     results = []
     for cfg in cfgs:
         eps = endpoints or ([cfg["endpoint"]] if cfg.get("endpoint") else [DEFAULT_ENDPOINT])

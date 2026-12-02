@@ -40,10 +40,11 @@ from app.bot import warpscout
 logger = logging.getLogger(__name__)
 
 WARP_V4_PREFIXES = [
-    # warp-scout subnet matrix: Cloudflare WARP anycast ranges (README "Подбор точки входа")
+    # warp-scout subnet matrix: Cloudflare WARP anycast ranges (README "Подбор
+    # точки входа"). V8.0 — the 8.34.x / 8.39.x families are RETIRED: they
+    # answered the HK scanner but are dead for Iranian operators behind DPI.
     "162.159.192", "162.159.193", "162.159.195",
-    "8.6.112", "8.34.70", "8.34.146", "8.35.211",
-    "8.39.125", "8.39.204", "8.39.214", "8.47.69",
+    "8.6.112", "8.35.211", "8.47.69",
     "188.114.96", "188.114.97", "188.114.98", "188.114.99",
 ]
 WARP_UDP_PORTS = [
@@ -86,6 +87,16 @@ def generate_warp_v4_candidates(count: int = 120) -> list[tuple[str, int]]:
 
 
 ProgressCallback = Callable[[int, str], Awaitable[None]]
+
+
+# V8.0 — banned relay families: HK-scanner-only endpoints that never worked
+# for real Iranian users. Banned from every pool, on load and on every merge.
+_BANNED_V4_PREFIXES = ("8.34.", "8.39.")
+
+
+def _ep_banned(endpoint: Any) -> bool:
+    ep = str(endpoint or "").strip().strip("[]")
+    return ep.startswith(_BANNED_V4_PREFIXES)
 
 
 def _num_or_inf(v: Any) -> float:
@@ -225,6 +236,9 @@ class BackgroundScannerEngine:
             },
         }
         self._purge_restricted_ips()
+        # V8.0 one-time purge: retire the dead 8.34/8.39 scanner relays from
+        # every pool (the scan data behind the "8.34.x.x on 2408" bug report).
+        self._purge_banned_endpoints()
         # V6.1 one-time repair: the old pipeline probed IPv6 endpoints from
         # IPv4-only hosts, quarantining every v6 entry (ir_fails 3-4). Undo it.
         if not self.store.data["settings"].get("v61_v6_unquarantine_done"):
@@ -267,6 +281,21 @@ class BackgroundScannerEngine:
 
         asyncio.create_task(_run(), name="admin_scan_kick")
         return {"ok": True, "status": "started", "telemetry": self.get_scanner_telemetry()}
+
+    def _purge_banned_endpoints(self) -> int:
+        """V8.0 — drop every 8.34.x.x / 8.39.x.x relay from all WARP pools."""
+        removed = 0
+        for key in ("warp_v4_pool", "warp_v6_pool", "warp_wg_pool",
+                    "manual_warp_v4_pool", "manual_warp_v6_pool"):
+            pool = self.store.data.get(key, [])
+            keep = [e for e in pool if not _ep_banned(e.get("endpoint"))]
+            if len(keep) != len(pool):
+                removed += len(pool) - len(keep)
+                self.store.data[key] = keep
+        if removed:
+            self.store.save()
+            logger.info("V8.0 purge: %d banned 8.34/8.39 endpoints removed", removed)
+        return removed
 
     def _purge_restricted_ips(self) -> None:
         changed = False
@@ -769,7 +798,7 @@ class BackgroundScannerEngine:
         merged: list[dict[str, Any]] = []
         for e in entries + existing:
             ep = e.get("endpoint")
-            if not ep or ep in seen or not _valid_endpoint(ep):
+            if not ep or ep in seen or not _valid_endpoint(ep) or _ep_banned(ep):
                 continue
             seen.add(ep)
             e.setdefault("enabled", True)
@@ -864,7 +893,7 @@ class BackgroundScannerEngine:
     def get_best_warp_endpoints(self) -> tuple[str, str | None, float | None]:
         """Ranked first choice per family (Iran-verified -> pinned -> builtin)."""
         c4 = self._family_candidates(4)
-        ep4 = c4[0]["endpoint"] if c4 else "162.159.192.1:2408"
+        ep4 = c4[0]["endpoint"] if c4 else "162.159.192.1:500"
         ping = c4[0].get("latency_ms") or c4[0].get("ir_rtt") if c4 else None
         c6 = self._family_candidates(6)
         ep6 = c6[0]["endpoint"] if c6 else None
@@ -900,7 +929,7 @@ class BackgroundScannerEngine:
         # Fallback: a ALWAYS-valid builtin endpoint — never an empty endpoint.
         builtin_list = BUILTIN_V4_ENDPOINTS if family == 4 else BUILTIN_V6_ENDPOINTS
         fb = next((e for e in builtin_list if e not in exclude and _valid_endpoint(e)),
-                  (BUILTIN_V4_ENDPOINTS or ["162.159.192.1:2408"])[0])
+                  (BUILTIN_V4_ENDPOINTS or ["162.159.192.1:500"])[0])
         return {"endpoint": fb, "rtt": None, "ir_ok": False, "live": False, "via": "official"}
 
     async def pick_operator_endpoint(self, family: int, op_key: str,
@@ -973,7 +1002,7 @@ class BackgroundScannerEngine:
         ordered += [c for c in degraded if c.get("endpoint") not in seen]
         ordered += demoted
         if not ordered:
-            fb = (BUILTIN_V4_ENDPOINTS or ["162.159.192.1:2408"])[0]
+            fb = (BUILTIN_V4_ENDPOINTS or ["162.159.192.1:500"])[0]
             return {"endpoint": fb, "rtt": None, "ir_ok": False, "live": False,
                     "via": f"op:{op}", "backups": []}
         best = ordered[0]

@@ -1,4 +1,12 @@
-"""V6.7 — Pre-registered WARP account pool (SQLite WAL).
+"""V6.7 — Pre-registered WARP account pool (SQLite WAL). V8.0 gate-first.
+
+V8.0 order of precedence in acquire():
+  1. the HEADLESS account-pool service (/opt/warpbot, docker bridge API) —
+     real registered accounts handed out in ms, refilled by its own worker;
+  2. the local SQLite pool (previous behaviour, survives gate outages);
+  3. live Cloudflare registration — last-resort only, never on the hot path.
+The background refill loop STOPS registering while the headless pool is
+healthy so Cloudflare registration quota is not wasted twice.
 
 Ported from the standalone warpbot project into panelcf. Why: every config
 delivery used to run a LIVE registration against the Cloudflare API (~1-3 s
@@ -26,6 +34,7 @@ import sqlite3
 import time
 from datetime import datetime, timezone
 
+from app.bot import warp_gate
 from app.bot.warp_builder import WarpRegistration, register_real_warp_device
 
 logger = logging.getLogger(__name__)
@@ -158,7 +167,17 @@ class WarpPool:
         )
 
     async def acquire(self, fallback_live: bool = True) -> WarpRegistration:
-        """Pop the oldest ready account (atomic claim) or register live."""
+        """V8.0 — lease from the headless warpbot pool FIRST, then the local
+        pool, then (last resort) a live registration."""
+        acc = await warp_gate.take_accounts(1)
+        if acc:
+            reg = warp_gate.to_registration(acc[0])
+            if reg.ok and reg.reserved != [0, 0, 0]:
+                logger.info("warp_pool: account leased from warpbot gate "
+                            "(reserved=%s)", reg.reserved)
+                return reg
+            logger.warning("warp_pool: gate returned a zeroed/invalid account "
+                           "— falling through to the local pool")
         try:
             self.init_db()
             conn = self._connect()
@@ -198,6 +217,11 @@ class WarpPool:
     async def _refill_loop(self) -> None:
         while True:
             try:
+                if await warp_gate.healthy(min_ready=10):
+                    # V8.0 — the headless pool keeps itself stocked; local
+                    # registration would only burn Cloudflare quota twice.
+                    await asyncio.sleep(POOL_REFILL_INTERVAL)
+                    continue
                 s = self.stats()
                 if s.get("ready", 0) < self.target:
                     await self.refill()
