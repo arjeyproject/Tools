@@ -45,17 +45,12 @@ def kb(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
 
 
 def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "fa", webapp_url: str = "") -> InlineKeyboardMarkup:
-    """V7.1 — minimal menu + Mini App launcher.
-    WG maker, MTProto, downloaders, toolbox, support/lang; the Mini App opens
-    natively via a web_app button whenever the admin has set webapp_url."""
-    del has_panel  # signature kept for callers
-    _wurl = str(webapp_url or "").strip()
-    _mm_row: list[InlineKeyboardButton] = []
-    if _wurl.startswith("https://"):
-        _mm_row = [btn("🌐 مینی‌اپ (وب‌اپ)" if lang == "fa" else "🌐 Mini App",
-                       web_app=WebAppInfo(url=_wurl), style="primary")]
+    """V6.2 — minimal menu: WG maker, MTProto, downloaders, support/lang.
+    Apps / guide / clean-IPs / mini-app live inside the Mini App only
+    (the button was removed from the bot menu; the app itself is still served)."""
+    del webapp_url, has_panel  # signature kept for callers
     if lang == "en":
-        rows = ([_mm_row] if _mm_row else []) + [
+        rows = [
             [btn("🛡️ Free WireGuard Config Maker", callback_data="wg:home", style="success")],
             [btn("✈️ Telegram Proxy (MTProto)", callback_data="m:mtproto", style="danger")],
             [btn("🎬 YouTube Downloader", callback_data="yt:open", style="success"),
@@ -67,7 +62,7 @@ def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "f
             rows.append([btn("🛠️ Admin Panel", callback_data="adm:home", style="danger")])
         return kb(rows)
 
-    rows = ([_mm_row] if _mm_row else []) + [
+    rows = [
         [btn("🛡️ کانفیگ‌ساز رایگان وایرگارد", callback_data="wg:home", style="success")],
         [btn("✈️ پروکسی تلگرام (MTProto)", callback_data="m:mtproto", style="danger")],
         [btn("🎬 دانلودر یوتیوب", callback_data="yt:open", style="success"),
