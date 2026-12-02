@@ -5,7 +5,9 @@ import html
 import logging
 import os
 import shutil
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramBadRequest
@@ -17,6 +19,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, FSInputFile, InputMe
 
 from app.bot.bg_engine import BackgroundScannerEngine, _rank_pooled
 from app.bot import ig_service
+from app.bot import toolbox
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
 from app.bot.i18n import op_label, tr
 from app.bot.operator_scanner import OPERATOR_LABELS, is_restricted_1034_ip
@@ -27,7 +30,7 @@ from app.bot.ui import (
     kb,
     main_menu_kb,
 )
-from app.bot.warp_builder import build_warp_bundle, register_real_warp_device
+from app.bot.warp_builder import build_v2rayng_uri, register_real_warp_device
 from app.bot.webapp import (
     ig_begin_download,
     ig_create_job,
@@ -100,6 +103,7 @@ class Flow(StatesGroup):
     waiting_support_msg = State()
     yt_link = State()
     ig_link = State()
+    conv_file = State()
     adm_user_search = State()
     adm_dm_text = State()
     adm_broadcast = State()
@@ -128,36 +132,59 @@ def _progress_bar(pct: int) -> str:
 
 
 async def _check_access_locks(bot: Bot, tg_id: int) -> tuple[bool, str, object | None]:
+    """Force-join gate: Telegram channel lock + YouTube support lock.
+    None-safe settings, bilingual texts, 'restricted' members count as members."""
     if _is_admin(tg_id):
         return True, "", None
     cfg = store.data["settings"]
+    fa = store.get_lang(tg_id) == "fa"
     if cfg.get("tg_lock_enabled") and cfg.get("tg_lock_channel"):
         chan = str(cfg["tg_lock_channel"]).strip()
-        chat_id = int(chan) if (chan.startswith("-") and chan[1:].isdigit()) else (chan if chan.startswith("@") else f"@{chan}")
-        is_member = False
-        try:
-            mem = await bot.get_chat_member(chat_id=chat_id, user_id=tg_id)
-            is_member = mem.status in ("member", "administrator", "creator")
-        except Exception:
+        if chan:
+            chat_id = int(chan) if (chan.startswith("-") and chan[1:].isdigit()) else (chan if chan.startswith("@") else f"@{chan}")
             is_member = False
-        if not is_member:
-            join_url = f"https://t.me/{chan.lstrip('@')}" if not chan.startswith("-") else None
-            rows = []
-            if join_url:
-                rows.append([btn("📢 عضویت در کانال / Join Channel", url=join_url, style="primary")])
-            rows.append([btn("🔄 بررسی عضویت / Verify", callback_data="lock:check", style="success")])
-            return False, f"🔒 <b>Channel Lock</b>\n━━━━━━━━━━━━━━━━━━━━\n{html.escape(cfg.get('tg_lock_text', ''))}", kb(rows)
+            try:
+                mem = await bot.get_chat_member(chat_id=chat_id, user_id=tg_id)
+                is_member = mem.status in ("member", "administrator", "creator", "restricted")
+            except Exception:
+                is_member = False
+            if not is_member:
+                join_url = f"https://t.me/{chan.lstrip('@')}" if not chan.startswith("-") else None
+                rows = []
+                if join_url:
+                    rows.append([btn("📢 عضویت در کانال" if fa else "📢 Join Channel", url=join_url, style="primary")])
+                rows.append([btn("✅ بررسی عضویت" if fa else "🔄 Verify", callback_data="lock:check", style="success")])
+                txt = str(cfg.get("tg_lock_text") or "").strip() or \
+                    ("برای استفاده از ربات، ابتدا در کانال تلگرام ما عضو شوید." if fa
+                     else "Join our Telegram channel first to use the bot.")
+                return False, (f"🔒 <b>{'قفل کانال' if fa else 'Channel Lock'}</b>\n"
+                               f"━━━━━━━━━━━━━━━━━━━━\n{html.escape(txt)}"), kb(rows)
 
     if cfg.get("yt_lock_enabled") and not store.is_yt_verified(tg_id):
         yt_url = str(cfg.get("yt_lock_url") or "https://youtube.com").strip()
         if not yt_url.startswith("http"):
             yt_url = "https://" + yt_url
         rows = [
-            [btn("▶️ YouTube Channel", url=yt_url, style="danger")],
-            [btn("✅ تایید عضویت / Confirm", callback_data="lock:yt_confirm", style="success")],
+            [btn("▶️ کانال یوتیوب" if fa else "▶️ YouTube Channel", url=yt_url, style="danger")],
+            [btn("✅ سابسکرایب کردم — بررسی" if fa else "✅ Subscribed — Verify", callback_data="lock:yt_confirm", style="success")],
         ]
-        return False, f"🎬 <b>YouTube Support</b>\n━━━━━━━━━━━━━━━━━━━━\n{html.escape(cfg.get('yt_lock_text', ''))}", kb(rows)
+        txt = str(cfg.get("yt_lock_text") or "").strip() or \
+            ("برای باز شدن ربات، کانال یوتیوب ما را سابسکرایب کنید." if fa
+             else "Subscribe to our YouTube channel to unlock the bot.")
+        return False, (f"🎬 <b>{'حمایت یوتیوب' if fa else 'YouTube Support'}</b>\n"
+                       f"━━━━━━━━━━━━━━━━━━━━\n{html.escape(txt)}"), kb(rows)
     return True, "", None
+
+
+async def _gate(cb: CallbackQuery) -> bool:
+    """Re-apply the join locks on menu entries — callback paths bypass /start,
+    so every main-menu handler must pass through here."""
+    ok, txt, mk = await _check_access_locks(cb.bot, cb.from_user.id)
+    if ok:
+        return True
+    await _safe_answer(cb, "🔒")
+    await _edit(cb, txt, mk)
+    return False
 
 
 async def _safe_answer(cb: CallbackQuery, text: str | None = None, show_alert: bool = False) -> None:
@@ -203,12 +230,9 @@ def _home_text(tg_id: int) -> str:
         lines = [
             ("🛡️ <b>WireGuard Config</b> — free WARP config with a clean endpoint + anti-DPI noise"),
             ("✈️ <b>Telegram Proxy</b> — one-tap MTProto connect"),
-            ("🌐 <b>Mini App</b> — all services in a clean professional UI"),
-            ("📶 <b>Clean IPs</b> — best IPs for your operator"),
             ("🎬 <b>YouTube Downloader</b> — MP4/MP3 up to ~2 GB"),
             ("📸 <b>Instagram Downloader</b> — reels, posts & carousels"),
-            ("📱 <b>Apps</b> — the right client app for your device"),
-            ("📖 <b>Guide</b> — quick step-by-step connection help"),
+            ("🧰 <b>Toolbox</b> — convert files: 60+ formats (audio/video/image/docs)"),
             ("💬 <b>Support</b> — message us anytime"),
         ]
         pick = "👇 Choose an option:"
@@ -217,12 +241,9 @@ def _home_text(tg_id: int) -> str:
         lines = [
             ("🛡️ <b>کانفیگ وایرگارد</b> — ساخت کانفیگ رایگان WARP با اندپوینت تمیز و نویز ضد اختلال"),
             ("✈️ <b>پروکسی تلگرام</b> — اتصال فوری با یک کلیک"),
-            ("🌐 <b>مینی‌اپ</b> — همه سرویس‌ها با ظاهر حرفه‌ای"),
-            ("📶 <b>آی‌پی تمیز اپراتورها</b> — بهترین IP برای اپراتور شما"),
             ("🎬 <b>دانلودر یوتیوب</b> — ویدیو و موزیک تا حدود ۲ گیگ"),
             ("📸 <b>اینستاگرام دانلودر</b> — ریلز، پست و کروسل با کیفیت اصلی"),
-            ("📱 <b>برنامه‌ها</b> — اپ مناسب دستگاه شما"),
-            ("📖 <b>آموزش اتصال</b> — راهنمای قدم‌به‌قدم"),
+            ("🧰 <b>جعبه ابزار</b> — تبدیل فرمت فایل‌ها: بیش از ۶۰ فرمت صوتی، تصویری، ویدیویی و سند"),
             ("💬 <b>پشتیبانی</b> — هر وقت مشکل داشتی پیام بده"),
         ]
         pick = "👇 گزینه مورد نظر را انتخاب کنید:"
@@ -292,6 +313,8 @@ async def cb_lock_yt_confirm(cb: CallbackQuery) -> None:
 async def cb_home(cb: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await _safe_answer(cb)
+    if not await _gate(cb):
+        return
     uid = cb.from_user.id
     await _edit(cb, _home_text(uid), main_menu_kb(_is_admin(uid), _has_panel(uid), store.get_lang(uid), store.data["settings"].get("webapp_url", "")))
 
@@ -311,6 +334,8 @@ async def cb_lang(cb: CallbackQuery) -> None:
 @router.callback_query(F.data.in_({"m:mtproto", "m:mtproto:refresh"}))
 async def cb_mtproto_proxies(cb: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
+    if not await _gate(cb):
+        return
     uid = cb.from_user.id
     lang = store.get_lang(uid)
     force = cb.data.endswith(":refresh")
@@ -337,6 +362,697 @@ async def cb_mtproto_proxies(cb: CallbackQuery, state: FSMContext) -> None:
     await _edit(cb, text, kb(rows))
 
 
+# ==================== 2.55 TOOLBOX — REAL FILE FORMAT CONVERTER ====================
+_TB_DIR = Path("/app/data/toolbox")
+_TB_MAX_IN_MB = 20      # Telegram bot-API download limit
+_TB_MAX_OUT_MB = 49     # Telegram bot-API upload limit
+
+
+def _tb_dir(uid: int) -> Path:
+    d = _TB_DIR / str(uid)
+    d.mkdir(parents=True, exist_ok=True)
+    # housekeeping: drop files older than 1h
+    now = time.time()
+    for p in d.iterdir():
+        try:
+            if p.is_file() and now - p.stat().st_mtime > 3600:
+                p.unlink(missing_ok=True)
+        except Exception:
+            continue
+    return d
+
+
+def _fmt_btn_label(lang: str, fmt: str) -> str:
+    if lang == "en":
+        return {"m4r": "🔔 Ringtone", "gif": "🌀 GIF", "3gp": "📱 Mobile", "pdf": "📄 PDF"}.get(fmt, fmt.upper())
+    return {"m4r": "🔔 زنگ گوشی", "gif": "🌀 GIF", "3gp": "📱 موبایل", "pdf": "📄 PDF"}.get(fmt, fmt.upper())
+
+
+_TB_PROMPTS = {
+    "pick": {
+        "fa": ("فایل خود را <b>همین‌جا بفرستید</b> — سند، صوت، ویدیو، عکس یا ویس 📎\n\n"
+               "۱️⃣ فایل را بفرستید\n۲️⃣ فرمت مقصد را از دکمه‌ها انتخاب کنید\n۳️⃣ فایل تبدیل‌شده را بگیرید ✅\n\n"
+               "🎧 صوت: MP3 · M4A · WAV · FLAC · OGG · OPUS · AAC · AMR · WMA · M4R\n"
+               "🎬 ویدیو: MP4 · MKV · WEBM · AVI · MOV · GIF · 3GP\n"
+               "🖼 عکس: JPG · PNG · WEBP · BMP · TIFF · ICO · PDF\n"
+               "📄 سند: PDF · DOCX · TXT · XLSX · CSV · ODT · RTF · HTML\n\n"
+               f"⚠️ حداکثر حجم در ربات: <b>{_TB_MAX_IN_MB}MB</b> — فایل بزرگ‌تر را از مینی‌اپ بفرستید."),
+        "en": ("Send your file <b>right here</b> — document, audio, video, photo or voice 📎\n\n"
+               "1️⃣ Send the file\n2️⃣ Pick the target format\n3️⃣ Get the converted file ✅\n\n"
+               f"⚠️ Bot limit: <b>{_TB_MAX_IN_MB}MB</b> — bigger files via the Mini App."),
+    },
+    "mp3": {
+        "fa": ("ویدیوی خود را <b>همین‌جا بفرستید</b> (MP4، MKV، MOV، کلیپ…) 🎬\n\n"
+               "صدا به‌صورت خودکار استخراج و <b>MP3 با کیفیت ۱۹۲k</b> تحویل داده می‌شود ✅\n\n"
+               f"⚠️ حداکثر حجم: <b>{_TB_MAX_IN_MB}MB</b>"),
+        "en": ("Send your video here (MP4, MKV, MOV…) 🎬\n"
+               "Audio is auto-extracted as <b>192k MP3</b> ✅\n\n"
+               f"⚠️ Limit: <b>{_TB_MAX_IN_MB}MB</b>"),
+    },
+    "compress": {
+        "fa": ("عکس خود را <b>همین‌جا بفرستید</b> (عکس، JPG، PNG، WEBP…) 🖼\n\n"
+               "حجم فایل تا <b>حدود ۹۰٪</b> کاهش می‌یابد — با حفظ کیفیت (JPEG بهینه، حداکثر ۱۹۲۰px) ✅\n\n"
+               f"⚠️ حداکثر حجم: <b>{_TB_MAX_IN_MB}MB</b>"),
+        "en": ("Send your photo here 🖼\n"
+               "Size shrinks up to ~90% — quality kept (optimized JPEG, max 1920px) ✅\n\n"
+               f"⚠️ Limit: <b>{_TB_MAX_IN_MB}MB</b>"),
+    },
+    "pdf": {
+        "fa": ("عکس خود را <b>همین‌جا بفرستید</b> 📸 (عکس دوربین، اسکن مدارک، فایل تصویری)\n\n"
+               "عکس به یک <b>فایل PDF</b> مرتب تبدیل می‌شود — عالی برای ارسال مدارک ✅\n\n"
+               f"⚠️ حداکثر حجم: <b>{_TB_MAX_IN_MB}MB</b>"),
+        "en": ("Send your photo here 📸\n"
+               "It becomes a neat <b>PDF file</b> — perfect for documents ✅\n\n"
+               f"⚠️ Limit: <b>{_TB_MAX_IN_MB}MB</b>"),
+    },
+    "gif": {
+        "fa": ("ویدیوی خود را <b>همین‌جا بفرستید</b> 🎬\n\n"
+               "<b>۲۰ ثانیه اول</b> ویدیو به یک <b>GIF باکیفیت</b> تبدیل می‌شود\n"
+               "(۱۰ فریم بر ثانیه، عرض ۴۸۰ — مناسب تلگرام و شبکه‌های اجتماعی) ✅\n\n"
+               f"⚠️ حداکثر حجم: <b>{_TB_MAX_IN_MB}MB</b>"),
+        "en": ("Send your video here 🎬\n"
+               "First <b>20s</b> become a quality <b>GIF</b> (10fps, 480px) ✅\n\n"
+               f"⚠️ Limit: <b>{_TB_MAX_IN_MB}MB</b>"),
+    },
+    "trim": {
+        "fa": ("ویدیو یا صدای خود را <b>همین‌جا بفرستید</b> 🎬🎵\n\n"
+               "پس از دریافت، انتخاب می‌کنید <b>چقدر از ابتدای فایل</b> نگه داشته شود\n"
+               "(۳۰ ثانیه، ۱، ۲ یا ۵ دقیقه) — برش سریع و بدون افت کیفیت ✅\n\n"
+               f"⚠️ حداکثر حجم: <b>{_TB_MAX_IN_MB}MB</b>"),
+        "en": ("Send your video or audio here 🎬🎵\n"
+               "Then pick how much of the start to keep (30s / 1 / 2 / 5 min)\n"
+               "— fast, lossless trim ✅\n\n"
+               f"⚠️ Limit: <b>{_TB_MAX_IN_MB}MB</b>"),
+    },
+    "minfo": {
+        "fa": ("فایل خود را <b>همین‌جا بفرستید</b> 📎 (ویدیو، صوت، عکس)\n\n"
+               "فایل کامل بررسی می‌شود: <b>مدت، رزولوشن، کدک، فریم‌ریت، حجم و بیت‌ریت</b> ✅\n\n"
+               f"⚠️ حداکثر حجم: <b>{_TB_MAX_IN_MB}MB</b>"),
+        "en": ("Send any media file here 📎\n"
+               "Get full details: <b>duration, resolution, codec, fps, size, bitrate</b> ✅\n\n"
+               f"⚠️ Limit: <b>{_TB_MAX_IN_MB}MB</b>"),
+    },
+    "p2i": {
+        "fa": ("فایل <b>PDF</b> خود را <b>همین‌جا بفرستید</b> 📄\n\n"
+               "صفحه اول PDF به یک <b>عکس JPG باکیفیت</b> تبدیل می‌شود —\n"
+               "مناسب برای اشتراک‌گذاری سریع صفحات در چت‌ها ✅\n\n"
+               f"⚠️ حداکثر حجم: <b>{_TB_MAX_IN_MB}MB</b>"),
+        "en": ("Send your <b>PDF</b> here 📄\n"
+               "Its first page becomes a quality <b>JPG image</b> ✅\n\n"
+               f"⚠️ Limit: <b>{_TB_MAX_IN_MB}MB</b>"),
+    },
+}
+_TB_TITLES = {
+    "pick": {"fa": "🔄 تبدیل فرمت فایل‌ها", "en": "🔄 File Converter"},
+    "mp3": {"fa": "🎬 ویدیو به MP3", "en": "🎬 Video → MP3"},
+    "compress": {"fa": "🗜 فشرده‌سازی عکس", "en": "🗜 Image Compressor"},
+    "pdf": {"fa": "📄 عکس به PDF", "en": "📄 Photo → PDF"},
+    "gif": {"fa": "🌀 ساخت GIF از ویدیو", "en": "🌀 Video → GIF"},
+    "trim": {"fa": "✂️ برش ویدیو / صوت", "en": "✂️ Trim Video / Audio"},
+    "minfo": {"fa": "📊 اطلاعات فایل", "en": "📊 File Info"},
+    "p2i": {"fa": "🖼 PDF به عکس", "en": "🖼 PDF → Image"},
+}
+
+
+@router.callback_query(F.data == "tb:home")
+async def cb_tb_home(cb: CallbackQuery, state: FSMContext) -> None:
+    """Toolbox hub — five real tools, one menu."""
+    await state.clear()
+    await _safe_answer(cb)
+    if not await _gate(cb):
+        return
+    lang = store.get_lang(cb.from_user.id)
+    if lang == "fa":
+        text = (
+            "🧰 <b>جعبه ابزار</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "۹ ابزار حرفه‌ای — همه رایگان و فوری:\n\n"
+            "۱. 🔄 <b>تبدیل فرمت فایل‌ها</b> — بیش از ۶۰ فرمت\n"
+            "۲. 🎬 <b>ویدیو به MP3</b> — استخراج صدا در یک کلیک\n"
+            "۳. 🗜 <b>فشرده‌سازی عکس</b> — کاهش حجم تا ~۹۰٪\n"
+            "۴. 📄 <b>عکس به PDF</b> — ساخت PDF از عکس و مدارک\n"
+            "۵. 🔐 <b>تولید رمز امن</b> — رمز قوی و تصادفی\n"
+            "۶. 🌀 <b>ساخت GIF از ویدیو</b> — ۲۰ ثانیه اول، باکیفیت\n"
+            "۷. ✂️ <b>برش ویدیو / صوت</b> — کوتاه‌سازی بدون افت کیفیت\n"
+            "۸. 📊 <b>اطلاعات فایل</b> — مدت، رزولوشن، کدک، حجم\n"
+            "۹. 🖼 <b>PDF به عکس</b> — صفحات PDF به تصویر\n\n"
+            "📚 ابزار مورد نظر را انتخاب کنید 👇"
+        )
+        rows = [
+            [btn("۱. 🔄 تبدیل فرمت فایل‌ها", callback_data="tb:conv", style="success")],
+            [btn("۲. 🎬 ویدیو به MP3", callback_data="tb:v2a", style="primary"),
+             btn("۳. 🗜 فشرده‌سازی عکس", callback_data="tb:cmp", style="primary")],
+            [btn("۴. 📄 عکس به PDF", callback_data="tb:i2p", style="primary"),
+             btn("۵. 🔐 تولید رمز امن", callback_data="tb:pwd", style="primary")],
+            [btn("۶. 🌀 ساخت GIF", callback_data="tb:gif", style="primary"),
+             btn("۷. ✂️ برش ویدیو/صوت", callback_data="tb:trim", style="primary")],
+            [btn("۸. 📊 اطلاعات فایل", callback_data="tb:info", style="primary"),
+             btn("۹. 🖼 PDF به عکس", callback_data="tb:p2i", style="primary")],
+            [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+        ]
+    else:
+        text = (
+            "🧰 <b>Toolbox</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "9 professional tools — all free & instant:\n\n"
+            "1. 🔄 <b>File Converter</b> — 60+ formats\n"
+            "2. 🎬 <b>Video → MP3</b> — one-tap audio extraction\n"
+            "3. 🗜 <b>Image Compressor</b> — up to ~90% smaller\n"
+            "4. 📄 <b>Photo → PDF</b> — turn photos into documents\n"
+            "5. 🔐 <b>Password Generator</b> — strong random passwords\n"
+            "6. 🌀 <b>Video → GIF</b> — first 20s, quality GIF\n"
+            "7. ✂️ <b>Trim Video / Audio</b> — lossless cut\n"
+            "8. 📊 <b>File Info</b> — duration, resolution, codec\n"
+            "9. 🖼 <b>PDF → Image</b> — pages as JPG\n\n"
+            "📚 Pick a tool below 👇"
+        )
+        rows = [
+            [btn("1. 🔄 File Converter", callback_data="tb:conv", style="success")],
+            [btn("2. 🎬 Video → MP3", callback_data="tb:v2a", style="primary"),
+             btn("3. 🗜 Compress Image", callback_data="tb:cmp", style="primary")],
+            [btn("4. 📄 Photo → PDF", callback_data="tb:i2p", style="primary"),
+             btn("5. 🔐 Password Generator", callback_data="tb:pwd", style="primary")],
+            [btn("6. 🌀 Video → GIF", callback_data="tb:gif", style="primary"),
+             btn("7. ✂️ Trim", callback_data="tb:trim", style="primary")],
+            [btn("8. 📊 File Info", callback_data="tb:info", style="primary"),
+             btn("9. 🖼 PDF → Image", callback_data="tb:p2i", style="primary")],
+            [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+        ]
+    await _edit(cb, text, kb(rows))
+
+
+async def _tb_enter_tool(cb: CallbackQuery, state: FSMContext, mode: str) -> None:
+    """Common entry for the file tools — arms the FSM with the tool mode."""
+    if not await _gate(cb):
+        return
+    lang = store.get_lang(cb.from_user.id)
+    title = _TB_TITLES[mode]["fa" if lang == "fa" else "en"]
+    await state.set_state(Flow.conv_file)
+    await state.update_data(conv_mode=mode)
+    await _edit(cb, f"<b>{title}</b>\n━━━━━━━━━━━━━━━━━━━━\n{_TB_PROMPTS[mode][lang]}",
+                kb([[btn("❌ انصراف" if lang == "fa" else "❌ Cancel",
+                         callback_data="tb:cancel", style="danger")]]))
+
+
+@router.callback_query(F.data == "tb:conv")
+async def cb_tb_conv(cb: CallbackQuery, state: FSMContext) -> None:
+    await _safe_answer(cb)
+    await _tb_enter_tool(cb, state, "pick")
+
+
+@router.callback_query(F.data == "tb:v2a")
+async def cb_tb_v2a(cb: CallbackQuery, state: FSMContext) -> None:
+    await _safe_answer(cb)
+    await _tb_enter_tool(cb, state, "mp3")
+
+
+@router.callback_query(F.data == "tb:cmp")
+async def cb_tb_cmp(cb: CallbackQuery, state: FSMContext) -> None:
+    await _safe_answer(cb)
+    await _tb_enter_tool(cb, state, "compress")
+
+
+@router.callback_query(F.data == "tb:i2p")
+async def cb_tb_i2p(cb: CallbackQuery, state: FSMContext) -> None:
+    await _safe_answer(cb)
+    await _tb_enter_tool(cb, state, "pdf")
+
+
+@router.callback_query(F.data == "tb:gif")
+async def cb_tb_gif(cb: CallbackQuery, state: FSMContext) -> None:
+    await _safe_answer(cb)
+    await _tb_enter_tool(cb, state, "gif")
+
+
+@router.callback_query(F.data == "tb:trim")
+async def cb_tb_trim(cb: CallbackQuery, state: FSMContext) -> None:
+    await _safe_answer(cb)
+    await _tb_enter_tool(cb, state, "trim")
+
+
+@router.callback_query(F.data == "tb:info")
+async def cb_tb_info(cb: CallbackQuery, state: FSMContext) -> None:
+    await _safe_answer(cb)
+    await _tb_enter_tool(cb, state, "minfo")
+
+
+@router.callback_query(F.data == "tb:p2i")
+async def cb_tb_p2i(cb: CallbackQuery, state: FSMContext) -> None:
+    await _safe_answer(cb)
+    await _tb_enter_tool(cb, state, "p2i")
+
+
+# ---------- 5. password generator ----------
+@router.callback_query(F.data == "tb:pwd")
+async def cb_tb_pwd(cb: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await _safe_answer(cb)
+    lang = store.get_lang(cb.from_user.id)
+    if lang == "fa":
+        text = (
+            "🔐 <b>تولید رمز امن</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "طول رمز دلخواه را انتخاب کنید:\n\n"
+            "⚙️ رمزها با موتور رمزنگاری امن سیستم‌عامل (CSPRNG) ساخته می‌شوند.\n"
+            "✔️ ترکیب حروف بزرگ و کوچک، عدد و نماد — بدون حروف یکسان‌نما.\n"
+            "💡 پس از تولید، روی رمز نگه دارید تا کپی کنید."
+        )
+        rows = [
+            [btn("8", callback_data="tb:pwdg:8", style="primary"),
+             btn("12", callback_data="tb:pwdg:12", style="primary"),
+             btn("16", callback_data="tb:pwdg:16", style="success")],
+            [btn("20", callback_data="tb:pwdg:20", style="primary"),
+             btn("24", callback_data="tb:pwdg:24", style="primary"),
+             btn("32", callback_data="tb:pwdg:32", style="primary")],
+            [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+        ]
+    else:
+        text = (
+            "🔐 <b>Password Generator</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "Pick a length — generated with the OS CSPRNG,\n"
+            "mixed case + digits + symbols, no lookalike chars.\n"
+            "💡 Long-press the password to copy it."
+        )
+        rows = [
+            [btn("8", callback_data="tb:pwdg:8", style="primary"),
+             btn("12", callback_data="tb:pwdg:12", style="primary"),
+             btn("16", callback_data="tb:pwdg:16", style="success")],
+            [btn("20", callback_data="tb:pwdg:20", style="primary"),
+             btn("24", callback_data="tb:pwdg:24", style="primary"),
+             btn("32", callback_data="tb:pwdg:32", style="primary")],
+            [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+        ]
+    await _edit(cb, text, kb(rows))
+
+
+@router.callback_query(F.data.startswith("tb:pwdg:"))
+async def cb_tb_pwd_gen(cb: CallbackQuery, state: FSMContext) -> None:
+    await _safe_answer(cb)
+    lang = store.get_lang(cb.from_user.id)
+    try:
+        length = int((cb.data or "tb:pwdg:16").rsplit(":", 1)[1])
+    except Exception:
+        length = 16
+    pw = toolbox.generate_password(length)
+    strength = ("بسیار قوی 💪" if length >= 24 else "قوی ✅" if length >= 14 else "خوب") if lang == "fa" \
+        else ("Very strong 💪" if length >= 24 else "Strong ✅" if length >= 14 else "Good")
+    sec_lbl = "امنیت" if lang == "fa" else "Strength"
+    ln_lbl = "طول" if lang == "fa" else "Length"
+    hint = "💡 برای کپی، روی رمز نگه دارید." if lang == "fa" else "💡 Long-press to copy."
+    text = (f"🔐 <b>{'رمز امن شما' if lang == 'fa' else 'Your secure password'}:</b>\n\n"
+            f"<code>{html.escape(pw)}</code>\n\n"
+            f"📏 {ln_lbl}: {len(pw)} — {sec_lbl}: {strength}\n{hint}")
+    again = "🔁 رمز دیگر" if lang == "fa" else "🔁 Another"
+    await _edit(cb, text, kb([
+        [btn(again, callback_data=f"tb:pwdg:{length}", style="success")],
+        [btn("🧰 " + ("جعبه ابزار" if lang == "fa" else "Toolbox"), callback_data="tb:home", style="primary"),
+         btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+    ]))
+
+
+@router.callback_query(F.data == "tb:cancel")
+async def cb_tb_cancel(cb: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await _safe_answer(cb, "✅")
+    await cb_tb_home(cb, state)
+
+
+@router.message(Flow.conv_file,
+                F.document | F.audio | F.video | F.voice | F.photo | F.animation | F.video_note)
+async def handle_conv_file(message: Message, state: FSMContext) -> None:
+    """Receive the file, really download it — picker mode shows targets,
+    auto tools (mp3/compress/pdf) convert right away."""
+    uid = message.from_user.id if message.from_user else 0
+    lang = store.get_lang(uid)
+    fa = lang == "fa"
+    ok_lock, lock_txt, lock_kb = await _check_access_locks(message.bot, uid)
+    if not ok_lock:
+        await state.clear()
+        await message.answer(lock_txt, reply_markup=lock_kb, parse_mode="HTML")
+        return
+    data = await state.get_data()
+    mode = data.get("conv_mode") or "pick"
+    tg_file, name, mime = None, "", ""
+    if message.document:
+        tg_file, name, mime = message.document, message.document.file_name or "file", message.document.mime_type or ""
+    elif message.audio:
+        tg_file, name, mime = message.audio, message.audio.file_name or "audio.mp3", message.audio.mime_type or ""
+    elif message.video:
+        tg_file, name, mime = message.video, message.video.file_name or "video.mp4", message.video.mime_type or ""
+    elif message.voice:
+        tg_file, name, mime = message.voice, "voice.ogg", "audio/ogg"
+    elif message.video_note:
+        tg_file, name, mime = message.video_note, "video_note.mp4", "video/mp4"
+    elif message.animation:
+        tg_file, name, mime = message.animation, message.animation.file_name or "animation.mp4", "video/mp4"
+    elif message.photo:
+        tg_file, name, mime = message.photo[-1], "photo.jpg", "image/jpeg"
+    if tg_file is None:
+        return
+    size_mb = (tg_file.file_size or 0) / (1024 * 1024)
+    if size_mb > _TB_MAX_IN_MB:
+        await message.answer(
+            f"⚠️ حجم فایل <b>{size_mb:.1f}MB</b> است — حد ربات {_TB_MAX_IN_MB}MB.\n"
+            "📱 فایل بزرگ‌تر را از <b>مینی‌اپ (جعبه ابزار)</b> بفرستید." if fa else
+            f"⚠️ File is <b>{size_mb:.1f}MB</b> — bot limit is {_TB_MAX_IN_MB}MB.\n"
+            "📱 Please send bigger files via the <b>Mini App (Toolbox)</b>.",
+            parse_mode="HTML", reply_markup=back_home_kb("tb:home", lang))
+        return
+    info = toolbox.detect(name, mime)
+    if not info.get("ok"):
+        await message.answer(
+            "❓ این فرمت را نمی‌شناسم — فرمت‌های پشتیبانی‌شده: صوت، ویدیو، عکس و سند (۶۰+ فرمت)." if fa else
+            "❓ Unknown format — supported: audio, video, image and docs (60+ formats).",
+            reply_markup=back_home_kb("tb:home", lang))
+        return
+    # per-tool category check
+    if mode in ("mp3", "gif") and info["category"] != "video":
+        await message.answer(
+            "🎬 این ابزار برای <b>ویدیو</b> است — لطفاً یک فایل ویدیویی بفرستید\n"
+            "(یا از ابزار «تبدیل فرمت فایل‌ها» استفاده کنید)." if fa else
+            "🎬 This tool is for <b>videos</b> — please send a video file\n"
+            "(or use the general File Converter).",
+            reply_markup=kb([[btn("🧰 جعبه ابزار" if fa else "🧰 Toolbox", callback_data="tb:home", style="primary")]]))
+        return
+    if mode in ("compress", "pdf") and info["category"] != "image":
+        await message.answer(
+            "🖼 این ابزار برای <b>عکس</b> است — لطفاً یک عکس بفرستید\n"
+            "(یا از ابزار «تبدیل فرمت فایل‌ها» استفاده کنید)." if fa else
+            "🖼 This tool is for <b>images</b> — please send a photo\n"
+            "(or use the general File Converter).",
+            reply_markup=kb([[btn("🧰 جعبه ابزار" if fa else "🧰 Toolbox", callback_data="tb:home", style="primary")]]))
+        return
+    if mode == "trim" and info["category"] not in ("video", "audio"):
+        await message.answer(
+            "✂️ این ابزار برای <b>ویدیو یا صوت</b> است — لطفاً یک فایل رسانه‌ای بفرستید." if fa else
+            "✂️ This tool is for <b>video or audio</b> — please send a media file.",
+            reply_markup=kb([[btn("🧰 جعبه ابزار" if fa else "🧰 Toolbox", callback_data="tb:home", style="primary")]]))
+        return
+    if mode == "p2i" and not (info["category"] == "doc" and info["ext"] == "pdf"):
+        await message.answer(
+            "📄 این ابزار برای <b>PDF</b> است — لطفاً یک فایل PDF بفرستید." if fa else
+            "📄 This tool is for <b>PDF files</b> — please send a PDF.",
+            reply_markup=kb([[btn("🧰 جعبه ابزار" if fa else "🧰 Toolbox", callback_data="tb:home", style="primary")]]))
+        return
+    await _safe_answer_msg(message, "📥")
+    workdir = _tb_dir(uid)
+    stamp = int(time.time())
+    src = workdir / f"{stamp}_{Path(name).name}"
+    try:
+        await message.bot.download(tg_file, destination=src)
+    except Exception as exc:
+        await message.answer(f"❌ دانلود فایل ناموفق بود: <code>{html.escape(str(exc)[:120])}</code>",
+                             parse_mode="HTML", reply_markup=back_home_kb("tb:home", lang))
+        return
+
+    _AUTO_FMT = {"mp3": "mp3", "compress": "compress", "pdf": "pdf", "gif": "gif", "p2i": "jpg"}
+    if mode in _AUTO_FMT:
+        # auto tools — convert right away
+        fmt = _AUTO_FMT[mode]
+        again_cb = "tb:" + {"mp3": "v2a", "compress": "cmp", "pdf": "i2p", "gif": "gif", "p2i": "p2i"}[mode]
+        again_lbl = {
+            "mp3": "🎬 ویدیوی دیگر" if fa else "🎬 Another video",
+            "compress": "🖼 عکس دیگر" if fa else "🖼 Another photo",
+            "pdf": "📸 عکس دیگر" if fa else "📸 Another photo",
+            "gif": "🎬 ویدیوی دیگر" if fa else "🎬 Another video",
+            "p2i": "📄 PDF دیگر" if fa else "📄 Another PDF",
+        }[mode]
+        await state.update_data(conv_src=str(src), conv_name=Path(name).name)
+        wait = await message.answer(
+            f"🔄 <b>در حال پردازش...</b>\n{(_TB_TITLES[mode]['fa'] if fa else _TB_TITLES[mode]['en'])}" if fa
+            else f"🔄 <b>Processing...</b>\n{_TB_TITLES[mode]['en']}",
+            parse_mode="HTML")
+        await _tb_run_deliver(wait, uid, str(src), Path(name).name, fmt, lang, again_cb, again_lbl)
+        await state.clear()
+        return
+
+    if mode == "trim":
+        # keep-first-N-seconds picker
+        await state.update_data(conv_src=str(src), conv_name=Path(name).name)
+        mb = src.stat().st_size / (1024 * 1024)
+        head = (f"✅ <b>فایل دریافت شد</b> — {mb:.1f}MB\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "⏱ <b>چقدر از ابتدای فایل نگه داریم؟</b>" if fa else
+                f"✅ <b>File received</b> — {mb:.1f}MB\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "⏱ <b>How much of the start should we keep?</b>")
+        rows = [
+            [btn("⏱ ۳۰ ثانیه" if fa else "⏱ 30s", callback_data="tb:cut:30", style="primary"),
+             btn("⏱ ۱ دقیقه" if fa else "⏱ 1 min", callback_data="tb:cut:60", style="primary")],
+            [btn("⏱ ۲ دقیقه" if fa else "⏱ 2 min", callback_data="tb:cut:120", style="primary"),
+             btn("⏱ ۵ دقیقه" if fa else "⏱ 5 min", callback_data="tb:cut:300", style="primary")],
+            [btn("❌ انصراف" if fa else "❌ Cancel", callback_data="tb:cancel", style="danger")],
+        ]
+        await message.answer(head, parse_mode="HTML", reply_markup=kb(rows))
+        return
+
+    if mode == "minfo":
+        wait = await message.answer("📊 <b>در حال استخراج اطلاعات فایل...</b>" if fa
+                                    else "📊 <b>Extracting file info...</b>", parse_mode="HTML")
+        res = await toolbox.media_info(str(src))
+        await state.clear()
+        if not res.get("ok"):
+            await wait.edit_text(
+                f"❌ <code>{html.escape(str(res.get('error', ''))[:140])}</code>" if fa else
+                f"❌ <code>{html.escape(str(res.get('error', ''))[:140])}</code>",
+                reply_markup=kb([[btn("🧰 جعبه ابزار" if fa else "🧰 Toolbox",
+                                      callback_data="tb:home", style="primary")]]))
+            return
+        i = res["info"]
+        mbv = (i.get("size") or 0) / (1024 * 1024)
+        lines = ["📊 <b>اطلاعات فایل</b>" if fa else "📊 <b>File Info</b>",
+                 "━━━━━━━━━━━━━━━━━━━━",
+                 f"📎 <code>{html.escape(str(i.get('name') or ''))}</code> — {mbv:.2f}MB"]
+        if i.get("duration_label"):
+            lines.append(f"⏱ {'مدت' if fa else 'Duration'}: <b>{i['duration_label']}</b>")
+        v = i.get("video")
+        if v:
+            vl = f"🎬 {'ویدیو' if fa else 'Video'}: <b>{str(v.get('codec') or '').upper()}</b> — {v.get('w')}×{v.get('h')}"
+            if v.get("fps"):
+                vl += f" — {v['fps']}fps"
+            lines.append(vl)
+        a = i.get("audio")
+        if a:
+            lines.append(f"🎵 {'صدا' if fa else 'Audio'}: <b>{str(a.get('codec') or '').upper()}</b>"
+                         f" — {a.get('rate') or '?'}Hz" + (f" — {a['ch']}ch" if a.get("ch") else ""))
+        if i.get("bitrate_kbps"):
+            lines.append(f"📡 {'بیت‌ریت' if fa else 'Bitrate'}: ~{i['bitrate_kbps']} kbps")
+        if fa:
+            lines.append("💡 برای تبدیل یا فشرده‌سازی، از «جعبه ابزار» استفاده کنید.")
+        await wait.edit_text("\n".join(lines), parse_mode="HTML",
+                             reply_markup=kb([[btn("🧰 جعبه ابزار" if fa else "🧰 Toolbox",
+                                                   callback_data="tb:home", style="primary"),
+                                               btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")]]))
+        return
+
+    # picker mode — offer real target formats
+    targets = [f for f, _ in toolbox.targets_for(info["category"], info["ext"])]
+    if not targets:
+        await message.answer(
+            "❓ برای این فایل فرمت مقصدی تعریف نشده." if fa else
+            "❓ No target format defined for this file.", reply_markup=back_home_kb("tb:home", lang))
+        return
+    await state.update_data(conv_src=str(src), conv_name=Path(name).name,
+                            conv_cat=info["category"], conv_ext=info["ext"],
+                            conv_targets=targets)
+    mb = src.stat().st_size / (1024 * 1024)
+    rows: list[list] = []
+    row: list = []
+    for fmt in targets:
+        row.append(btn(_fmt_btn_label(lang, fmt), callback_data=f"tb:f:{fmt}", style="primary"))
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([btn("❌ انصراف" if lang == "fa" else "❌ Cancel", callback_data="tb:cancel", style="danger")])
+    cat_lbl = info.get("cat_label") if lang == "fa" else info.get("cat_label_en", "")
+    if lang == "fa":
+        head = (f"✅ <b>فایل دریافت شد</b> — {cat_lbl}\n"
+                f"📎 <code>{html.escape(Path(name).name)}</code> — {mb:.1f}MB\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "🎯 <b>فرمت مقصد را انتخاب کنید:</b>")
+    else:
+        head = (f"✅ <b>File received</b> — {cat_lbl}\n"
+                f"📎 <code>{html.escape(Path(name).name)}</code> — {mb:.1f}MB\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "🎯 <b>Pick the target format:</b>")
+    await message.answer(head, parse_mode="HTML", reply_markup=kb(rows))
+
+
+async def _safe_answer_msg(message: Message, txt: str) -> None:
+    try:
+        await message.answer(txt)
+    except Exception:
+        pass
+
+
+async def _tb_run_deliver(wait: Message, uid: int, src: str, name: str,
+                          fmt: str, lang: str, again_cb: str, again_lbl: str) -> None:
+    """Really process `src` → `fmt` (convert / compress) and deliver the document.
+    `wait` is the 'working…' message that gets replaced by the result."""
+    fa = lang == "fa"
+    stem = Path(name).stem or "file"
+    out_name = f"{stem}_compressed.jpg" if fmt == "compress" else f"{stem}.{fmt}"
+    try:
+        if fmt == "compress":
+            res = await toolbox.compress_image(src)
+        elif fmt.startswith("cut") and fmt[3:].isdigit():
+            res = await toolbox.trim_media(src, int(fmt[3:]))
+        else:
+            res = await toolbox.convert(src, fmt)
+    except Exception as exc:
+        res = {"ok": False, "error": str(exc)[:200]}
+    if not res.get("ok"):
+        if wait:
+            await wait.edit_text(
+                f"❌ <b>پردازش ناموفق بود</b>\n<code>{html.escape(str(res.get('error', ''))[:160])}</code>\n\n"
+                "💡 فایل یا فرمت مقصد دیگری را امتحان کنید." if fa else
+                f"❌ <b>Processing failed</b>\n<code>{html.escape(str(res.get('error', ''))[:160])}</code>\n\n"
+                "💡 Try another file or target format.",
+                parse_mode="HTML",
+                reply_markup=kb([[btn("🧰 جعبه ابزار" if fa else "🧰 Toolbox",
+                                      callback_data="tb:home", style="primary")]]))
+        return
+    out = Path(res["out_path"])
+    out_name = res.get("out_name") or out_name
+    mb = res["size"] / (1024 * 1024)
+    if mb > _TB_MAX_OUT_MB:
+        if wait:
+            await wait.edit_text(
+                f"⚠️ خروجی <b>{mb:.1f}MB</b> است و از حد ارسال تلگرام (۵۰MB) بزرگ‌تر.\n"
+                "📱 از <b>مینی‌اپ → جعبه ابزار</b> استفاده کنید تا با لینک دانلود بگیرید." if fa else
+                f"⚠️ Output is <b>{mb:.1f}MB</b> — over the 50MB Telegram send limit.\n"
+                "📱 Use the <b>Mini App → Toolbox</b> to get it as a download link.",
+                parse_mode="HTML", reply_markup=back_home_kb("tb:home", lang))
+        return
+    if wait:
+        try:
+            await wait.delete()
+        except Exception:
+            pass
+    if fmt == "compress":
+        try:
+            src_size = Path(src).stat().st_size
+            old_mb = src_size / (1024 * 1024)
+            pct = max(0, round((1 - res["size"] / max(1, src_size)) * 100))
+        except Exception:
+            old_mb, pct = mb, 0
+        cap = (f"🗜 <b>عکس فشرده شد!</b> — {pct}٪ کوچکتر\n"
+               f"📎 <code>{html.escape(out_name)}</code> — {old_mb:.2f}MB ← {mb:.2f}MB — ⏱ {res.get('elapsed', 0)}s"
+               if fa else
+               f"🗜 <b>Compressed!</b> — {pct}% smaller\n"
+               f"📎 <code>{html.escape(out_name)}</code> — {old_mb:.2f}MB ← {mb:.2f}MB — ⏱ {res.get('elapsed', 0)}s")
+    elif fmt.startswith("cut"):
+        keep = fmt[3:]
+        cap = (f"✂️ <b>فایل برش خورد!</b> — {keep} ثانیه اول\n"
+               f"📎 <code>{html.escape(out_name)}</code> — {mb:.2f}MB — ⏱ {res.get('elapsed', 0)}s"
+               if fa else
+               f"✂️ <b>Trimmed!</b> — first {keep}s\n"
+               f"📎 <code>{html.escape(out_name)}</code> — {mb:.2f}MB — ⏱ {res.get('elapsed', 0)}s")
+    else:
+        cap = (f"✅ <b>تبدیل انجام شد!</b>\n"
+               f"📎 <code>{html.escape(out_name)}</code> — {mb:.2f}MB — ⏱ {res.get('elapsed', 0)}s"
+               if fa else
+               f"✅ <b>Converted!</b>\n"
+               f"📎 <code>{html.escape(out_name)}</code> — {mb:.2f}MB — ⏱ {res.get('elapsed', 0)}s")
+    try:
+        await wait.answer_document(
+            FSInputFile(out, filename=out_name),
+            caption=cap, parse_mode="HTML",
+            reply_markup=kb([[btn(again_lbl, callback_data=again_cb, style="success"),
+                              btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")]]))
+    except Exception as exc:
+        await wait.answer(
+            f"❌ ارسال فایل ناموفق بود: <code>{html.escape(str(exc)[:120])}</code>" if fa else
+            f"❌ Send failed: <code>{html.escape(str(exc)[:120])}</code>",
+            parse_mode="HTML", reply_markup=kb([[btn("🧰 جعبه ابزار" if fa else "🧰 Toolbox",
+                                                      callback_data="tb:home", style="primary")]]))
+
+
+@router.callback_query(F.data.in_({"tb:back"}), Flow.conv_file)
+async def cb_tb_back(cb: CallbackQuery, state: FSMContext) -> None:
+    """Show the target-format list again for the same file."""
+    data = await state.get_data()
+    src, targets = data.get("conv_src"), data.get("conv_targets") or []
+    lang = store.get_lang(cb.from_user.id)
+    if not src or not Path(src).exists():
+        await state.clear()
+        await _safe_answer(cb, "⚠️")
+        await _edit(cb, "⌛ فایل قبلی منقضی شد — دوباره بفرستید." if lang == "fa"
+                    else "⌛ Previous file expired — please send it again.",
+                    kb([[btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")]]))
+        return
+    await _safe_answer(cb)
+    rows, row = [], []
+    for fmt in targets:
+        row.append(btn(_fmt_btn_label(lang, fmt), callback_data=f"tb:f:{fmt}", style="primary"))
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([btn("❌ انصراف" if lang == "fa" else "❌ Cancel", callback_data="tb:cancel", style="danger")])
+    await _edit(cb, "🎯 <b>فرمت مقصد:</b>" if lang == "fa" else "🎯 <b>Target format:</b>",
+                parse_mode="HTML", reply_markup=kb(rows))
+
+
+@router.callback_query(F.data.startswith("tb:f:"))
+async def cb_tb_convert(cb: CallbackQuery, state: FSMContext) -> None:
+    """Really convert the stored file to the picked format and deliver it."""
+    uid = cb.from_user.id
+    lang = store.get_lang(uid)
+    data = await state.get_data()
+    src, name = data.get("conv_src"), data.get("conv_name") or "file"
+    fmt = cb.data.split(":", 2)[2] if cb.data and ":" in cb.data else ""
+    fmt = "".join(c for c in fmt if c.isalnum())[:8].lower()
+    if not src or not Path(src).exists() or not fmt or fmt not in (data.get("conv_targets") or []):
+        await state.clear()
+        await _safe_answer(cb, "⚠️")
+        await _edit(cb, "⌛ فایل قبلی منقضی شد — از «جعبه ابزار» دوباره شروع کنید." if lang == "fa"
+                    else "⌛ File expired — start again from the Toolbox.",
+                    kb([[btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")]]))
+        return
+    await _safe_answer(cb, "🔄...")
+    if not cb.message:
+        return
+    wait = await cb.message.edit_text(
+        f"🔄 <b>در حال تبدیل به {fmt.upper()}...</b>\n⏳ بسته به حجم فایل ممکن است چند ثانیه طول بکشد." if lang == "fa"
+        else f"🔄 <b>Converting to {fmt.upper()}...</b>\n⏳ May take a few seconds depending on file size.",
+        parse_mode="HTML", reply_markup=None)
+    again_lbl = "🔄 فرمت دیگر" if lang == "fa" else "🔄 Another format"
+    await _tb_run_deliver(wait, uid, src, name, fmt, lang, "tb:back", again_lbl)
+
+
+@router.callback_query(F.data.startswith("tb:cut:"))
+async def cb_tb_cut(cb: CallbackQuery, state: FSMContext) -> None:
+    """Trim tool — keep the first N seconds of the stored file."""
+    uid = cb.from_user.id
+    lang = store.get_lang(uid)
+    fa = lang == "fa"
+    data = await state.get_data()
+    src, name = data.get("conv_src"), data.get("conv_name") or "file"
+    sec = (cb.data or "").rsplit(":", 1)[1]
+    if not src or not Path(src).exists() or not sec.isdigit():
+        await state.clear()
+        await _safe_answer(cb, "⚠️")
+        await _edit(cb, "⌛ فایل قبلی منقضی شد — از «جعبه ابزار» دوباره شروع کنید." if fa
+                    else "⌛ File expired — start again from the Toolbox.",
+                    kb([[btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")]]))
+        return
+    await _safe_answer(cb, "✂️...")
+    if not cb.message:
+        return
+    wait = await cb.message.edit_text(
+        "✂️ <b>در حال برش فایل...</b>\n⏳ برش سریع و بدون افت کیفیت است." if fa
+        else "✂️ <b>Trimming...</b>\n⏳ Fast lossless trim in progress.",
+        parse_mode="HTML", reply_markup=None)
+    again_lbl = "✂️ فایل دیگر" if fa else "✂️ Trim another"
+    await _tb_run_deliver(wait, uid, src, name, f"cut{sec}", lang, "tb:trim", again_lbl)
+    await state.clear()
+
+
 # ==================== 2.6 YOUTUBE DOWNLOADER (MP4 / MP3) ====================
 _YT_JOBS: dict[int, dict] = {}   # uid -> pending job {url, title, choices}
 _YT_BUSY: set[int] = set()
@@ -347,6 +1063,8 @@ async def cb_yt_open(cb: CallbackQuery, state: FSMContext) -> None:
     """YouTube downloader entry — wait for a link."""
     await state.clear()
     await _safe_answer(cb)
+    if not await _gate(cb):
+        return
     lang = store.get_lang(cb.from_user.id)
     if lang == "fa":
         text = (
@@ -673,6 +1391,8 @@ async def cb_ig_open(cb: CallbackQuery, state: FSMContext) -> None:
     """Instagram downloader entry — wait for a link."""
     await state.clear()
     await _safe_answer(cb)
+    if not await _gate(cb):
+        return
     lang = store.get_lang(cb.from_user.id)
     if lang == "fa":
         text = (
@@ -927,19 +1647,13 @@ def _wg_plat_apps(lang: str, platform: str) -> str:
     return (fa if lang == "fa" else en).get(platform, fa["android"])
 
 
-def _wg_mode_title(lang: str, ip_mode: str) -> str:
-    return {
-        "ipv4": "🌐 IPv4",
-        "ipv6": "🌐 IPv6",
-        "dual": "🌐 IPv4 + IPv6",
-    }.get(ip_mode, ip_mode)
-
-
 @router.callback_query(F.data.in_({"wg:home", "m:warp"}))
 async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
     """Step 1/3 — device picker. Minimal flow: device -> IP mode -> config."""
     await state.clear()
     await _safe_answer(cb)
+    if not await _gate(cb):
+        return
     lang = store.get_lang(cb.from_user.id)
     ep4, ep6, ping = bg_engine.get_best_warp_endpoints()
     shortlist = bg_engine.get_warp_shortlist()
@@ -961,8 +1675,8 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
             "🔎 Every endpoint is verified through a real tunnel and ranked."
         )
     markup = kb([
-        [btn(_wg_plat_label(lang, "android"), callback_data="wg:plat:android", style="primary")],
-        [btn(_wg_plat_label(lang, "ios"), callback_data="wg:plat:ios", style="primary")],
+        [btn(_wg_plat_label(lang, "android"), callback_data="wg:plat:android", style="primary"),
+         btn(_wg_plat_label(lang, "ios"), callback_data="wg:plat:ios", style="primary")],
         [btn(_wg_plat_label(lang, "windows"), callback_data="wg:plat:windows", style="primary")],
         [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
     ])
@@ -971,60 +1685,36 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith("wg:plat:"))
 async def cb_wg_plat(cb: CallbackQuery) -> None:
-    """Step 2/3 — IP mode picker (IPv4 / IPv6 only, clean & simple)."""
-    await _safe_answer(cb)
-    lang = store.get_lang(cb.from_user.id)
+    """Step 2/2 — final step (V6.5): the platform tap builds and delivers up
+    to FIVE configs in ONE tidy message — the best IPv4 relay plus three
+    alternative relays and the IPv6 path, each with a distinct MTU, all in
+    v2rayNG-native format. No extra taps, no mode or operator pickers."""
+    await _safe_answer(cb, "⏳...")
     platform = cb.data.split(":")[2]
     if platform not in _WG_PLATFORMS:
         platform = "android"
-    if lang == "fa":
-        text = (
-            f"📱 <b>{_wg_plat_label(lang, platform)}</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "🌐 <b>یکی از دو مدل آی‌پی را انتخاب کنید:</b>\n\n"
-            "• <b>IPv4</b> — مسیر اصلی، سازگار با اکثر اپراتورها\n"
-            "• <b>IPv6</b> — مسیر جایگزین؛ وقتی IPv4 کند یا قطع است امتحانش کنید\n\n"
-            "🎯 انتخاب اندپوینت سالم خودکار است؛ کانفیگ با <b>نویز ضد اختلال AmneziaWG</b>\n"
-            "(بسته‌های فریب DPI) تحویل داده می‌شود و DNS هم داخل کانفیگ ساخته می‌شود."
-        )
-    else:
-        text = (
-            f"📱 <b>{_wg_plat_label(lang, platform)}</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "🌐 <b>Pick one of the two IP modes:</b>\n\n"
-            "• <b>IPv4</b> — main path, works on most carriers\n"
-            "• <b>IPv6</b> — alternative path; try it when IPv4 is slow or blocked\n\n"
-            "🎯 Endpoint selection is automatic; the config ships with <b>AmneziaWG anti-DPI noise</b>\n"
-            "(junk packets that fool DPI) and DNS is built in."
-        )
-    markup = kb([
-        [btn("🌐 IPv4", callback_data=f"wg:mode:ipv4:{platform}", style="primary"),
-         btn("🌐 IPv6", callback_data=f"wg:mode:ipv6:{platform}", style="primary")],
-        [btn("🔄 تغییر دستگاه" if lang == "fa" else "🔄 Change device", callback_data="wg:home", style="success")],
-        [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
-    ])
-    await _edit(cb, text, markup)
+    await _send_wg_config(cb, platform)
 
 
-@router.callback_query(F.data.startswith("wg:mode:"))
-async def cb_wg_mode(cb: CallbackQuery) -> None:
-    """Step 3/3 — one tap = fresh key + clean IP + ONE link + noise conf + stock conf."""
-    parts = cb.data.split(":")
-    if len(parts) != 4 or parts[2] not in ("ipv4", "ipv6") or parts[3] not in _WG_PLATFORMS:
-        await _safe_answer(cb, "⚠️")
-        return
-    await _send_wg_config(cb, parts[2], parts[3], _WG_AUTO_PROFILE)
+async def _send_wg_config(cb: CallbackQuery, platform: str,
+                          exclude: set[str] | None = None) -> None:
+    """V6.5 multi delivery — ONE registration, FIVE ready-to-import links.
 
-
-async def _send_wg_config(cb: CallbackQuery, ip_mode: str, platform: str, profile_id: str, exclude: set[str] | None = None) -> None:
+    After the platform tap the user gets ONE tidy message with up to FIVE
+    WireGuard configs: the best-ranked IPv4 relay plus three alternative
+    relays (ranked pool + operator-proven builtins like 188.114.x) and the
+    IPv6 path — each with a DIFFERENT MTU (1280 / 1340 / 1380 / 1420 / 1312).
+    Endpoint AND MTU diversity is the point: Iranian networks throttle
+    relays and fragment oversized packets differently, so at least one
+    combination should connect. All links use the v2rayNG-native
+    wireguard:// format (verified against the official v2rayNG parser)."""
     uid = cb.from_user.id
     lang = store.get_lang(uid)
-    await _safe_answer(cb, "⏳...")
     if not cb.message:
         return
     wait = await cb.message.answer(
-        "⏳ <b>در حال ساخت کانفیگ و انتخاب اندپوینت سالم...</b>" if lang == "fa"
-        else "⏳ <b>Building config & picking a healthy endpoint...</b>",
+        "⏳ <b>در حال ساخت ۵ کانفیگ متنوع (اندپوینت + MTU)...</b>" if lang == "fa"
+        else "⏳ <b>Building 5 diverse configs (endpoint + MTU)...</b>",
         parse_mode="HTML",
     )
     reg = await register_real_warp_device()
@@ -1032,25 +1722,48 @@ async def _send_wg_config(cb: CallbackQuery, ip_mode: str, platform: str, profil
         await wait.edit_text(f"❌ <code>{html.escape(reg.error or '')}</code>", parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang))
         return
 
-    # V4.6 pre-delivery gate: the chosen endpoint must answer a REAL handshake NOW.
-    fam = 6 if ip_mode == "ipv6" else 4
-    picked = await bg_engine.pick_live_endpoint(fam, exclude=exclude)
-    picked4 = picked if fam == 4 else await bg_engine.pick_live_endpoint(4, exclude=exclude)
-    picked6 = picked if fam == 6 else await bg_engine.pick_live_endpoint(6, exclude=exclude)
-    ep4, ep6, ping = picked4["endpoint"], picked6["endpoint"], (picked.get("rtt") if fam in (4, 6) else None)
-    mtu_override = store.data["settings"].get("warp_mtu") or None
-    b = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping, brand=_brand_label(), profile_id=profile_id,  # type: ignore[arg-type]
-                          mtu_override=int(mtu_override) if mtu_override else None)
-    b["ping_ms"] = ping
-    b["ir_ok"] = bool(picked.get("ir_ok"))
-    b["ip_mode"] = ip_mode
+    # ONE ranked pick returns the best IPv4 relay + up to 3 diverse backups;
+    # dedup keeps every delivered link distinct.
+    picked = await bg_engine.pick_operator_endpoint(4, "auto", exclude=exclude, want_backups=3)
+    eps: list[str] = []
+    for ep in [picked.get("endpoint")] + (picked.get("backups") or []):
+        if ep and ep not in eps:
+            eps.append(ep)
+    if not eps:
+        await wait.edit_text(
+            "⚠️ فعلاً اندپوینت سالمی در دسترس نیست — چند لحظه بعد دوباره امتحان کنید." if lang == "fa"
+            else "⚠️ No healthy endpoint right now — please retry shortly.",
+            parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang),
+        )
+        return
+    # IPv6 — alternative path slot #5 (the phone is the only vantage point
+    # that can judge carrier IPv6; feedback demotes dead candidates).
+    ep6 = (await bg_engine.pick_live_endpoint(6)).get("endpoint") or ""
+    if ep6 and ep6 not in eps:
+        eps.append(ep6)
+
+    brand = _brand_label()
+    plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
+    # A distinct MTU per slot: safe -> fast, IPv6 keeps a conservative one.
+    mtus = (1280, 1340, 1380, 1420, 1312)
+    cfgs: list[dict] = []
+    for i, ep in enumerate(eps[:5]):
+        fam = 6 if ep.startswith("[") else 4
+        mtu = mtus[i]
+        uri = build_v2rayng_uri(reg, ep, f"{brand} • WG-IPv{fam} • MTU{mtu} • {plat_tag}",
+                                family=fam, mtu=mtu)
+        cfgs.append({
+            "ep": ep, "mtu": mtu, "fam": fam, "uri": uri,
+            "ping": int(round(picked["rtt"])) if (i == 0 and picked.get("rtt")) else None,
+        })
     store.increment_stat(uid, "wg_generated")
     store.increment_stat(uid, "warp_generated")
+    _wg_record_delivery(uid, {"endpoint": cfgs[0]["ep"], "ip_mode": "ipv4", "op": "auto"}, platform)
     try:
         await wait.delete()
     except Exception:
         pass
-    await _wg_send_bundle(cb.message, lang, b, ip_mode, platform, retry_cb=f"wg:mode:{ip_mode}:{platform}")
+    await _wg_send_multi(cb.message, lang, platform, cfgs)
 
 
 def _wg_record_delivery(uid: int, b: dict, platform: str) -> None:
@@ -1058,7 +1771,8 @@ def _wg_record_delivery(uid: int, b: dict, platform: str) -> None:
     wl = store.data.setdefault("wg_last", {})
     wl[str(uid)] = {
         "endpoint": b.get("endpoint", ""), "ip_mode": b.get("ip_mode", "ipv4"),
-        "platform": platform, "at": datetime.now(timezone.utc).isoformat(),
+        "platform": platform, "op": b.get("op", "auto"),
+        "at": datetime.now(timezone.utc).isoformat(),
     }
     if len(wl) > 400:
         for k in sorted(wl.keys(), key=lambda x: wl[x].get("at", ""))[:len(wl) - 300]:
@@ -1066,80 +1780,56 @@ def _wg_record_delivery(uid: int, b: dict, platform: str) -> None:
     store.save()
 
 
-async def _wg_send_bundle(out_msg: Message, lang: str, b: dict, ip_mode: str, platform: str, retry_cb: str) -> None:
-    """V5.0 delivery — the reference template in BOTH families for every user:
+async def _wg_send_multi(out_msg: Message, lang: str, platform: str, cfgs: list[dict]) -> None:
+    """V6.5 — ONE tidy message, up to FIVE quoted wireguard:// links.
 
-    One text message (both deep links + import guidance) and ONE album with
-    four conf files: stock+AWG x IPv4+IPv6. AmneziaVPN 5.x rejects confs
-    without AWG params (ErrorCode 1000, "Parameter jc is undefined") — hence
-    the dedicated awg_ file per family; official WireGuard rejects confs WITH
-    them — hence the stock file per family. Apps pick their own file."""
-    _wg_record_delivery(out_msg.chat.id, b, platform)
-    ping = b.get("ping_ms")
-    ping_lbl = f"🟢 {int(round(ping))}ms" if ping else ("🟢 سالم" if lang == "fa" else "🟢 healthy")
-    ep4, ep6 = b.get("endpoint_v4", ""), b.get("endpoint_v6", "")
-    mtu4, mtu6 = b.get("mtu_v4", "?"), b.get("mtu_v6", "?")
-    uri4, uri6 = b.get("wireguard_uri_v4", ""), b.get("wireguard_uri_v6", "")
+    Every slot = a DIFFERENT relay AND a DIFFERENT MTU, ordered safe -> fast,
+    with the IPv6 alternative last. Numbered quotes keep it scannable; the
+    user copies links top-down into v2rayNG and keeps the first that connects."""
+    vng_url = "https://github.com/2dust/v2rayNG/releases/latest"
     if lang == "fa":
-        txt = (
-            f"✅ <b>کانفیگ وایرگارد آماده است — IPv4 + IPv6 (الگوی تست‌شده)</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🎯 IPv4: <code>{html.escape(ep4)}</code> — MTU {mtu4} — {ping_lbl}\n"
-            f"🎯 IPv6: <code>{html.escape(ep6)}</code> — MTU {mtu6}\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🔗 <b>لینک IPv4</b> (v2rayNG/MahsaNG/Hiddify):\n<code>{html.escape(uri4)}</code>\n"
-            f"🔗 <b>لینک IPv6</b>:\n<code>{html.escape(uri6)}</code>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "📄 <b>۴ فایل کانفیگ در پیام بعدی:</b>\n"
-            "① <code>warp_wg_ipv4</code> — وایرگارد رسمی / WireSock\n"
-            "② <code>warp_awg_ipv4</code> — Amnezia\n"
-            "③ <code>warp_wg_ipv6</code> — وایرگارد رسمی / WireSock\n"
-            "④ <code>warp_awg_ipv6</code> — Amnezia\n"
-            "💡 اپ Amnezia فقط فایل <code>awg_</code> را ایمپورت کند — نسخه 5.x بدون پارامترهای AWG با خطای 1000 مواجه می‌شود.\n"
-            "💡 اگر یک خانواده وصل نشد، خانواده دیگر را تست کنید؛ بعد «اندپوینت تازه»."
-        )
-        cap = "📄 باندل ۴ کانفیگ — هر خانواده: استوک (WireGuard/WireSock) + AWG (Amnezia)"
-        fb_ok, fb_bad = "✅ وصل شد", "❌ وصل نشد"
-        fresh = "🔄 اندپوینت تازه"
+        nums = ("۱️⃣", "۲️⃣", "۳️⃣", "۴️⃣", "۵️⃣")
+        words = ("یک", "دو", "سه", "چهار", "پنج")
+        notes = {0: "🔒 ایمن‌ترین", 1: "⚖️ متعادل", 2: "⚡ سریع‌تر",
+                 3: "🚀 حداکثر سرعت", 4: "🔄 مسیر جایگزین"}
+        title = (f"✅ <b>{words[len(cfgs) - 1]} کانفیگ آماده</b> — اندپوینت‌ها و MTUهای متفاوت؛"
+                 " حداقل یکی وصل می‌شود")
+        how = ("━━━━━━━━━━━━━━━━━━━━\n"
+               "📲 <b>v2rayNG</b> را نصب کنید → لینک را کپی کنید → ➕ ← <b>افزودن از کلیپ‌بورد</b>\n"
+               "👇 از بالا به پایین تست کنید؛ اولی که وصل شد را نگه دارید ✅")
+        dl_lbl, fresh = "📲 دانلود v2rayNG", "🔄 ۵ کانفیگ تازه"
     else:
-        txt = (
-            f"✅ <b>WireGuard config ready — IPv4 + IPv6 (proven template)</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🎯 IPv4: <code>{html.escape(ep4)}</code> — MTU {mtu4} — {ping_lbl}\n"
-            f"🎯 IPv6: <code>{html.escape(ep6)}</code> — MTU {mtu6}\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🔗 <b>IPv4 link</b> (v2rayNG/MahsaNG/Hiddify):\n<code>{html.escape(uri4)}</code>\n"
-            f"🔗 <b>IPv6 link</b>:\n<code>{html.escape(uri6)}</code>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            "📄 <b>4 config files in the next message:</b>\n"
-            "① <code>warp_wg_ipv4</code> — official WireGuard / WireSock\n"
-            "② <code>warp_awg_ipv4</code> — Amnezia\n"
-            "③ <code>warp_wg_ipv6</code> — official WireGuard / WireSock\n"
-            "④ <code>warp_awg_ipv6</code> — Amnezia\n"
-            "💡 In Amnezia import ONLY the <code>awg_</code> file — 5.x builds fail without AWG params (error 1000).\n"
-            "💡 If one family fails, try the other; then “Fresh endpoint”."
+        nums = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣")
+        words = ("One", "Two", "Three", "Four", "Five")
+        notes = {0: "🔒 safest", 1: "⚖️ balanced", 2: "⚡ faster",
+                 3: "🚀 max speed", 4: "🔄 alternative path"}
+        title = (f"✅ <b>{words[len(cfgs) - 1]} configs ready</b> — different relays & MTUs;"
+                 " at least one will connect")
+        how = ("━━━━━━━━━━━━━━━━━━━━\n"
+               "📲 Install <b>v2rayNG</b> → copy a link → ➕ ← <b>Add from clipboard</b>\n"
+               "👇 Test top-down; keep the first one that connects ✅")
+        dl_lbl, fresh = "📲 Download v2rayNG", "🔄 5 fresh configs"
+    fam_lbl = {4: "🟢 IPv4", 6: "🔵 IPv6"}
+    parts = [title, "━━━━━━━━━━━━━━━━━━━━"]
+    for i, c in enumerate(cfgs):
+        ping = f" — {c['ping']}ms" if c.get("ping") else ""
+        parts.append(
+            f"{nums[i]} {fam_lbl[c['fam']]} • MTU <b>{c['mtu']}</b> • {notes[i]}{ping}\n"
+            f"<blockquote><code>{html.escape(c['uri'])}</code></blockquote>"
         )
-        cap = "📄 4-config bundle — per family: stock (WireGuard/WireSock) + AWG (Amnezia)"
-        fb_ok, fb_bad = "✅ Connected", "❌ Not working"
-        fresh = "🔄 Fresh endpoint"
+    parts.append(how)
+    txt = "\n".join(parts)
+    rows = [
+        [btn(dl_lbl, url=vng_url, style="success"),
+         btn(fresh, callback_data=f"wg:plat:{platform}", style="primary")],
+        [btn("✅ وصل شد" if lang == "fa" else "✅ Connected", callback_data="wg:fb:ok", style="primary"),
+         btn("❌ وصل نشد" if lang == "fa" else "❌ Failed", callback_data="wg:fb:bad", style="primary")],
+        [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+    ]
     await out_msg.answer(
         txt, parse_mode="HTML", disable_web_page_preview=True,
-        reply_markup=kb([
-            [btn(fb_ok, callback_data="wg:fb:ok", style="success"),
-             btn(fb_bad, callback_data="wg:fb:bad", style="danger")],
-            [btn(fresh, callback_data=retry_cb, style="success")],
-            [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
-        ]),
+        reply_markup=kb(rows),
     )
-    album = [
-        InputMediaDocument(
-            media=BufferedInputFile(f["content"].encode("utf-8"), filename=f["filename"]),
-            caption=cap if i == 0 else None,
-        )
-        for i, f in enumerate(b.get("files") or [])
-    ]
-    if album:
-        await out_msg.answer_media_group(album)
 
 
 @router.callback_query(F.data.in_({"wg:fb:ok", "wg:fb:bad"}))
@@ -1153,7 +1843,7 @@ async def cb_wg_feedback(cb: CallbackQuery) -> None:
         await _safe_answer(cb, "⚠️")
         return
     ok = cb.data == "wg:fb:ok"
-    bg_engine.record_user_feedback(ep, ok)
+    bg_engine.record_operator_feedback(ep, rec.get("op", "auto"), ok)
     await _safe_answer(cb, "🇮🇷")
     if lang == "fa":
         good = "✅ <b>ممنون!</b> این اندپوینت برای همه کاربران اولویت گرفت."
@@ -1187,7 +1877,6 @@ async def cb_wg_fb_app(cb: CallbackQuery) -> None:
     app = cb.data.split(":")[2]
     rec = (store.data.get("wg_last") or {}).get(str(uid)) or {}
     platform = rec.get("platform", "android")
-    ip_mode = rec.get("ip_mode", "ipv4")
     if app == "wg":
         # Official WireGuard app cannot import the noised conf — that is an app
         # mismatch, not a dead endpoint. Hand over a stock conf right away.
@@ -1197,12 +1886,12 @@ async def cb_wg_fb_app(cb: CallbackQuery) -> None:
             if lang == "fa" else "📲 Official WireGuard can't import the noised file — here is a stock one:",
             parse_mode="HTML",
         )
-        await _send_wg_config(cb, ip_mode, platform, "stock")
+        await _send_wg_config(cb, platform)
         return
     # Noise-capable app + still failing -> the endpoint is genuinely bad from Iran.
     ep = rec.get("endpoint", "")
     if ep:
-        bg_engine.record_user_feedback(ep, False)
+        bg_engine.record_operator_feedback(ep, rec.get("op", "auto"), False)
     await _safe_answer(cb, "🇮🇷")
     if lang == "fa":
         txt = (
@@ -1226,11 +1915,10 @@ async def cb_wg_fb_alt(cb: CallbackQuery) -> None:
     """Replacement config on a DIFFERENT endpoint (exclude the failed one)."""
     uid = cb.from_user.id
     rec = (store.data.get("wg_last") or {}).get(str(uid)) or {}
-    ip_mode = rec.get("ip_mode", "ipv4")
     platform = rec.get("platform", "android")
     failed = rec.get("endpoint", "")
     await _safe_answer(cb, "⏳...")
-    await _send_wg_config(cb, ip_mode, platform, _WG_AUTO_PROFILE, exclude={failed} if failed else None)
+    await _send_wg_config(cb, platform, exclude={failed} if failed else None)
 
 
 @router.callback_query(F.data.in_({"warp:scan_live", "wg:scan"}))
@@ -1588,6 +2276,8 @@ def _render_warp_view() -> tuple[str, object]:
         "آرشیتکتور کانفیگ (MTU 1380/1360 + نویز AWG) از تست‌های ایران ثابت شده و پوینت‌های دستی شما اولویت اول تحویل هستند."
     )
     rows = [
+        [btn("🛰 اسکن جدید IPv4", callback_data="adm:scannow:4", style="success"),
+         btn("🛰 اسکن جدید IPv6", callback_data="adm:scannow:6", style="primary")],
         [btn("➕ جایگذاری IP تمیز", callback_data="adm:addep:4", style="success"),
          btn("🏆 برترین‌ها + حذف", callback_data="adm:top", style="primary")],
         [btn("🔎 بررسی پینگ‌ها", callback_data="adm:pingcheck", style="primary"),
@@ -1595,6 +2285,111 @@ def _render_warp_view() -> tuple[str, object]:
         [btn("🔙 پنل مدیریت", callback_data="adm:home", style="primary")],
     ]
     return text, kb(rows)
+
+
+@router.callback_query(F.data.startswith("adm:scannow:"))
+async def cb_adm_scan_now(cb: CallbackQuery) -> None:
+    """V6.2 — live family-specific endpoint scan with an animated progress card
+    (spinner + progress bar + live stage label, throttled for Telegram limits)."""
+    if not _is_admin(cb.from_user.id):
+        return
+    fam_s = cb.data.split(":")[2]
+    if fam_s not in ("4", "6"):
+        return
+    if bg_engine.is_scanning or bg_engine._scan_lock.locked():
+        tel = bg_engine.get_scanner_telemetry()
+        await _safe_answer(cb, "⏳")
+        await _edit(cb,
+                    f"⏳ <b>یک اسکن دیگر در حال اجراست</b> ({int(tel.get('progress_pct') or 0)}٪)\n"
+                    "تا تمام شدن آن صبر کنید، بعد اسکن جدید را بزنید.",
+                    kb([[btn("🔙 وارپ و اندپوینت‌ها", callback_data="adm:warp", style="primary")]]))
+        return
+    await _safe_answer(cb, "🛰...")
+    fam_i = int(fam_s)
+    lang = store.get_lang(cb.from_user.id)
+    t0 = time.monotonic()
+    st = {"pct": 0, "stage": "", "i": 0, "last": 0.0}
+    frames = ["🕛", "🕐", "🕑", "🕒", "🕓", "🕔", "🕕", "🕖", "🕗", "🕘", "🕙", "🕚"]
+    back = kb([[btn("🔙 وارپ و اندپوینت‌ها", callback_data="adm:warp", style="primary")]])
+
+    def _bar(pct: int, width: int = 16) -> str:
+        w = max(0, min(width, int(round(pct / 100 * width))))
+        return "█" * w + "░" * (width - w)
+
+    async def _render() -> None:
+        el = int(time.monotonic() - t0)
+        fr = frames[st["i"] % len(frames)]
+        if lang == "fa":
+            txt = (
+                f"{fr} <b>اسکن زنده اندپوینت‌های IPv{fam_i}</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                f"<code>[{_bar(st['pct'])}] {int(st['pct'])}٪</code>\n"
+                f"⚡ {html.escape(st['stage'] or 'آماده‌سازی موتور اسکن...')}\n"
+                f"⏱ زمان سپری‌شده: <b>{el}s</b>"
+            )
+        else:
+            txt = (
+                f"{fr} <b>Live IPv{fam_i} endpoint scan</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                f"<code>[{_bar(st['pct'])}] {int(st['pct'])}%</code>\n"
+                f"⚡ {html.escape(st['stage'] or 'Preparing scan engine...')}\n"
+                f"⏱ Elapsed: <b>{el}s</b>"
+            )
+        try:
+            await cb.message.edit_text(txt, parse_mode="HTML", reply_markup=back)
+        except Exception:
+            pass
+
+    async def _progress(pct: int, msg: str) -> None:
+        st["pct"], st["stage"] = int(pct), msg
+        st["i"] += 1
+        now = time.monotonic()
+        if now - st["last"] >= 1.2:  # respect Telegram edit rate limits
+            st["last"] = now
+            await _render()
+
+    task = asyncio.create_task(bg_engine.run_warpscout_scan_cycle(
+        trigger="admin_btn", do_v4=(fam_i == 4), do_v6=(fam_i == 6), do_wg=False,
+        on_progress=_progress,
+    ))
+    await _render()
+    res = await task
+    el = int(time.monotonic() - t0)
+    if isinstance(res, dict) and res.get("ok"):
+        best = res.get("best_v4") if fam_i == 4 else res.get("best_v6")
+        n4 = len(store.data.get("warp_v4_pool", []))
+        n6 = len(store.data.get("warp_v6_pool", []))
+        best_line = f"<code>{html.escape(str(best))}</code>" if best else "—"
+        if lang == "fa":
+            txt = (
+                f"✅ <b>اسکن IPv{fam_i} تمام شد</b> — ⏱ {el}s\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                f"🏆 بهترین اندپوینت: {best_line}\n"
+                f"🛰 استخر: <b>{n4}</b> IPv4 | <b>{n6}</b> IPv6\n"
+                "🇮🇷 نتایج روی کانفیگ همه کاربران اعمال شد."
+            )
+        else:
+            txt = (
+                f"✅ <b>IPv{fam_i} scan finished</b> — ⏱ {el}s\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                f"🏆 Best endpoint: {best_line}\n"
+                f"🛰 Pool: <b>{n4}</b> IPv4 | <b>{n6}</b> IPv6\n"
+                "🇮🇷 Results applied to every user's config."
+            )
+        rows = kb([
+            [btn("🏆 برترین‌ها + حذف", callback_data="adm:top", style="success")],
+            [btn("🔙 وارپ و اندپوینت‌ها", callback_data="adm:warp", style="primary")],
+        ])
+        try:
+            await cb.message.edit_text(txt, parse_mode="HTML", reply_markup=rows)
+        except Exception:
+            pass
+    else:
+        err = str((res or {}).get("error") or (res or {}).get("status") or "error")
+        await _edit(cb,
+                    f"⚠️ <b>اسکن کامل نشد:</b> <code>{html.escape(err)}</code>\n"
+                    "موتور WarpScout در دسترس نیست یا اسکن دیگری در جریان است.",
+                    back)
 
 
 @router.callback_query(F.data == "adm:warp")

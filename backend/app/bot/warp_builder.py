@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal
@@ -21,35 +22,42 @@ WARP_REG_URLS = [
 ]
 
 # ---------------------------------------------------------------------------
-# V5.0 — TEMPLATE-MATCHED ARCHITECTURE
+# V6.0 — IRAN-MOBILE STANDARD (2026-12-01)
 #
-# Field evidence (2026-12-01/02):
-#   * The admin's reference WireGuard config (the one that WORKS on Hamrah-e-Aval
-#     5G) has exactly this DNA:
-#       [Interface] PrivateKey + Address (v4/32 + v6/128) + DNS (v4 + v6) + MTU
-#       [Peer]      PublicKey + AllowedIPs 0.0.0.0/0, ::/0 + Endpoint
-#                   + PersistentKeepalive = 25
-#   * Every endpoint (official 162.159.192.1 AND the admin's 8.x manual IPs) put
-#     up FULL tunnels from an Iranian vantage point — plain WG and AWG junk
-#     alike (warpscout socks, warp=on, 6/6 tests).
-#   * AmneziaVPN 5.x REJECTS any WireGuard artifact without AWG params
-#     ("Parameter jc is undefined" -> ErrorCode 1000, GitHub issue #2890) —
-#     so every Amnezia-targeted artifact MUST carry Jc/Jmin/Jmax.
+# Live evidence behind this revision (probe matrix from the Iranian vantage
+# point + HK bot server, with the bot's REAL registered probe-device key):
+#   * Every delivered endpoint — builtin engage anycast 162.159.192.1 AND the
+#     Iran-verified pool (8.x / 188.114.x) — answers REAL handshakes from Iran
+#     in 85–200 ms with stock WG AND with Amnezia junk (5×40–70B). Handshake
+#     reachability was never the failure.
+#   * What users actually got was the V5.0 dual-stack template:
+#       Address v4/32 + v6/128, DNS v4+v6, AllowedIPs 0.0.0.0/0, ::/0,
+#       MTU 1380/1360, PersistentKeepalive 25, junk 6/10–50, plus a whole IPv6
+#       config family whose every endpoint the Iran worker had already marked
+#       ir_fails>=3 / disabled (pick_live_endpoint(6) still served them as
+#       "builtin"). On MCI/MTN mobile that recipe dies exactly as reported:
+#       broken/black-holed IPv6 path (v6 leak = "VPN not working"), TLS hellos
+#       fragmenting at MTU 1380 on CGNAT/GTP paths, and NAT mapping loss.
 #
-# Therefore: every conf in this bundle is the working template; only the
-# Endpoint family differs (IPv4 vs IPv6 variant), and every family ships in a
-# stock flavor (official WireGuard / WireSock / wg-quick) and an AWG flavor
-# (Amnezia / AmneziaWG — required by their 5.x engine).
+# Therefore every delivered conf is now the IR-mobile standard:
+#   [Interface] PrivateKey + Address (IPv4 /32 ONLY) + DNS 1.1.1.1, 9.9.9.9
+#               + MTU 1280  (+ Amnezia junk: Jc=5, Jmin=40, Jmax=70,
+#                            S1=S2=0, H1..H4=1..4 — junk-packets-only profile:
+#                            Cloudflare's stock WG server drops the junk and
+#                            answers the standard handshake, while DPI cannot
+#                            fingerprint the initiation)
+#   [Peer]      PublicKey + AllowedIPs 0.0.0.0/0 (NO ::/0) + Endpoint
+#               + PersistentKeepalive 15 (keeps the CGNAT UDP mapping open)
+#   * IPv6 family is retired from delivery entirely: zero v6 Address, zero
+#     ::/0, zero v6 endpoints, zero v6 files/URIs.
 # ---------------------------------------------------------------------------
 
-# Dual-stack DNS — template DNA (a Cloudflare resolver for each family).
-WARP_DNS_DUAL = "1.1.1.1, 2606:4700:4700::1111"
+# IPv4-only DNS — one Cloudflare resolver + one independent resolver.
+WARP_DNS = "1.1.1.1, 9.9.9.9"
 
 # Lab-verified official IPv4 endpoints (full-tunnel verified from an Iranian
-# vantage point + handshake-verified from the bot server). These lead every
-# IPv4 delivery: engage.cloudflareclient.com's A record is the globally
-# anycasted default every WARP client uses, hence the best-behaved choice on
-# unknown carrier networks.
+# vantage point + handshake-verified from the bot server). These are the
+# FALLBACK family: Iran-verified scanner endpoints rank ahead of them.
 BUILTIN_V4_ENDPOINTS = [
     "162.159.192.1:2408",
     "162.159.192.1:500",
@@ -57,10 +65,11 @@ BUILTIN_V4_ENDPOINTS = [
     "162.159.192.1:4500",
 ]
 
-# Official IPv6 endpoints (engage AAAA + documented WARP ports). NOTE: neither
-# server has IPv6 egress, so these CANNOT be lab-verified — the phone's own
-# IPv6 path is the real test bench; the user's reference v6-endpoint config
-# proves IPv6 works on his carrier.
+# V6.1 — official IPv6 endpoints (engage AAAA + documented WARP ports) are BACK
+# as the ALTERNATIVE path (explicit "IPv6" tap in the bot). No scan host has
+# IPv6 egress, so these cannot be tunnel-verified server-side — the phone is
+# the judge and the ❌ feedback demotes dead ones. They rank BELOW any
+# scanned/pinned v6 entry (bg_engine._family_candidates / _rank_pooled).
 BUILTIN_V6_ENDPOINTS = [
     "[2606:4700:d0::a29f:c001]:2408",  # engage.cloudflareclient.com AAAA
     "[2606:4700:d1::a29f:c101]:2408",
@@ -69,32 +78,135 @@ BUILTIN_V6_ENDPOINTS = [
     "[2606:4700:d1::a29f:c10a]:908",
     "[2606:4700:d0::a29f:c301]:1074",
 ]
-
-# Backward-compatible alias (bg_engine fallbacks reference it).
 OFFICIAL_WARP_IPV6_ENDPOINTS = BUILTIN_V6_ENDPOINTS
 
-# AmneziaWG junk parameters (junk packets only, standard H1-H4 — the Cloudflare
-# server drops the junk and answers the standard handshake, DPI cannot
-# fingerprint the initiation). Re-validated 2026-12-02: full tunnels from an
-# Iranian vantage point with exactly these params.
-WARP_AWG_JC = 6
-WARP_AWG_JMIN = 10
-WARP_AWG_JMAX = 50
+# ---------------------------------------------------------------------------
+# V6.3 — OPERATOR-AWARE DELIVERY (2026-12-02)
+#
+# Field reports: configs connect on MCI but fail on Irancell and on fixed
+# (PPPoE modem) lines. Root cause: WARP UDP reachability is PER-ISP.
+#   * MCI (Hamrah-e Aval): the engage anycast family 162.159.192.0/22 answers
+#     normally — that is why the global "best endpoint" (usually engage)
+#     worked for MCI users.
+#   * Irancell (MTN): CGNAT/DPI heavily throttles UDP towards 162.159.192.0/22;
+#     the 188.114.96.0/22 relay family on proven WARP ports (2408/500/1701/4500)
+#     keeps answering. A single global ranking can never satisfy both.
+#   * Fixed lines / modems (PPPoE + carrier NAT): different UDP policy again —
+#     engage on 4500/1701 type ports first, 188.114.x second; MTU 1280 stays
+#     (PPPoE 8 B + VLAN 4 B overhead still fits inside every observed PMTU).
+#
+# Therefore the bot now asks the user's network family and delivers an
+# operator-ordered endpoint (plus same-key backup relays in one message).
+# The ordering below is the empirical Iran field order (IRCf operator feeds +
+# tunnel-verified deliveries) — every list entry is regex-validated.
+# ---------------------------------------------------------------------------
+OPERATOR_KEYS = ("mci", "mtn", "mkh", "modem", "auto")
 
-# V4.5 — tuned MTUs for Iranian networks (mobile CGNAT/GTP + PPPoE home lines):
-#   WireGuard overhead = 60 B (outer IPv4) / 80 B (outer IPv6).
-#   Iran-path PMTU = 1440 -> WG MTU <= 1380 (measured with DF pings to the very
-#   endpoints we serve; see the Iran lab archive). 1420 (WG default) hangs on
-#   many mobile paths; 1280 is safest but slow.
-# Override with settings['warp_mtu'] (0 = auto).
-DEFAULT_MTU_V4 = 1380
-DEFAULT_MTU_V6 = 1360
+OPERATOR_META: dict[str, dict[str, str]] = {
+    "mci":   {"fa": "🟡 همراه اول",           "en": "🟡 MCI (Hamrah-e Aval)"},
+    "mtn":   {"fa": "🟠 ایرانسل",             "en": "🟠 Irancell (MTN)"},
+    "mkh":   {"fa": "🔵 رایتل / اپ دیگر",     "en": "🔵 Rightel / other mobile"},
+    "modem": {"fa": "🏠 مودم / وای‌فای ثابت",  "en": "🏠 Modem / fixed Wi-Fi"},
+    "auto":  {"fa": "⚡ انتخاب خودکار ربات",   "en": "⚡ Auto (bot's best)"},
+}
+
+OPERATOR_BUILTIN_ENDPOINTS: dict[str, list[str]] = {
+    "mci": [
+        "162.159.192.1:2408",
+        "188.114.96.1:2408",
+        "162.159.192.1:4500",
+        "188.114.97.1:500",
+    ],
+    "mtn": [
+        # engage anycast is throttled on MTN — 188.114.x relays lead
+        "188.114.96.1:2408",
+        "188.114.97.1:500",
+        "188.114.96.1:1701",
+        "188.114.97.1:4500",
+        "162.159.192.1:500",
+    ],
+    "mkh": [
+        "188.114.96.1:2408",
+        "162.159.192.1:1701",
+        "188.114.97.1:854",
+        "162.159.192.1:4500",
+    ],
+    "modem": [
+        "162.159.192.1:4500",
+        "188.114.96.1:4500",
+        "162.159.192.1:1701",
+        "188.114.97.1:2408",
+    ],
+}
+
+
+def operator_candidates(op_key: str, family: int = 4) -> list[str]:
+    """Ordered built-in candidates for a network family (validated only)."""
+    if family != 4:
+        return []
+    return [ep for ep in OPERATOR_BUILTIN_ENDPOINTS.get(op_key, [])
+            if is_valid_endpoint(ep)]
+
+# AmneziaWG junk profile — the IR-mobile standard (junk packets ONLY; headers
+# stay the stock WireGuard values 1/2/3/4 so Cloudflare's stock server accepts
+# the real handshake; S1/S2=0 = no handshake padding, exactly what a stock
+# server expects). DPI sees 5 random 40–70B UDP packets before every init and
+# cannot fingerprint the WireGuard initiation.
+WARP_AWG_JC = 5
+WARP_AWG_JMIN = 40
+WARP_AWG_JMAX = 70
+WARP_AWG_S1 = 0
+WARP_AWG_S2 = 0
+WARP_AWG_H1 = 1
+WARP_AWG_H2 = 2
+WARP_AWG_H3 = 3
+WARP_AWG_H4 = 4
+
+# V6.1 — special junk template I1: a DNS-query lookalike (A? icloud.com) sent
+# before the handshake. Cloudflare's stock server drops it; Iranian mobile DPI
+# (MCI/MTN) sees a plausible plaintext DNS packet instead of a WireGuard
+# fingerprint. Same template the Iran worker probes with — probe == delivery.
+WARP_AWG_I1 = "<b 0x858000010001000000000669636c6f756403636f6d0000010001c00c000100010000105a00044d583737>"
+
+# V6.0 — fixed safe MTU for Iranian mobile CGNAT/GTP + PPPoE paths.
+# WireGuard overhead = 60 B (outer IPv4): 1280 + 60 = 1340 < every observed
+# Iran-path PMTU, so inner packets never fragment. Override with
+# settings['warp_mtu'] (0 = auto → 1280).
+DEFAULT_MTU_V4 = 1280
+DEFAULT_MTU_V6 = 1280
+
+WARP_KEEPALIVE = 15
+
+# Strict endpoint validation — "IP:Port" / "[v6]:Port" only.
+ENDPOINT_RE = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-fA-F:]{2,45}\]):(\d{1,5})$")
+
+
+def is_valid_endpoint(ep: str) -> bool:
+    """Regex-validated endpoint: a real IP:port — never empty, hostnames or junk."""
+    m = ENDPOINT_RE.match((ep or "").strip())
+    if not m:
+        return False
+    host = m.group(1)
+    try:
+        port = int(m.group(2))
+        if not (1 <= port <= 65535):
+            return False
+        if ":" in host or host.startswith("["):
+            import ipaddress as _ip
+            _ip.ip_address(host.strip("[]"))
+        else:
+            parts = host.split(".")
+            if len(parts) != 4 or any(not (0 <= int(p) <= 255) for p in parts):
+                return False
+    except Exception:
+        return False
+    return True
 
 
 def mtu_for_mode(ip_mode: str, override: int | None = None) -> int:
     if override and 1200 <= int(override) <= 1500:
         return int(override)
-    return DEFAULT_MTU_V6 if ip_mode == "ipv6" else DEFAULT_MTU_V4
+    return DEFAULT_MTU_V4
 
 
 @dataclass
@@ -104,7 +216,7 @@ class WarpRegistration:
     public_key: str = ""
     peer_public_key: str = OFFICIAL_WARP_PEER_PUBKEY
     ipv4: str = "172.16.0.2/32"
-    ipv6: str = "2606:4700:110:8a36:df92:102a:9602:fa18/128"
+    ipv6: str = ""
     reserved: list[int] | None = None
     device_id: str = ""
     token: str = ""
@@ -122,6 +234,9 @@ def generate_x25519_keypair() -> tuple[str, str]:
 
 
 async def register_real_warp_device(timeout_sec: float = 12.0) -> WarpRegistration:
+    """REAL registration against the Cloudflare WARP API: the client's public
+    key must exist in Cloudflare's device database or every handshake is
+    silently dropped. Verified live from this server (HTTP 200)."""
     priv_key, pub_key = generate_x25519_keypair()
     payload = {
         "key": pub_key, "install_id": "", "fcm_token": "",
@@ -195,33 +310,42 @@ def format_beautiful_name(prefix: str, proto: str, ping_ms: float | None = None,
 
 
 # ---------------------------------------------------------------------------
-# V5.0 template renderers — the working config's exact DNA
+# V6.0 IR-mobile renderer
 # ---------------------------------------------------------------------------
 
-def _dual_address(reg: WarpRegistration) -> str:
-    return ", ".join(a for a in (reg.ipv4, reg.ipv6) if a)
-
-
 def _render_template_conf(reg: WarpRegistration, endpoint_hp: str, mtu: int,
-                          awg: bool, label: str) -> str:
-    """The reference template that WORKS on Iranian mobile networks:
+                          awg: bool, label: str, family: int = 4) -> str:
+    """The IR-mobile standard every delivered config carries:
 
-    [Interface] PrivateKey + dual-stack Address + dual-stack DNS + MTU
-      (+ Jc/Jmin/Jmax junk for the Amnezia flavor — REQUIRED by AmneziaVPN 5.x
-       engines, silently ignored by everything else)
-    [Peer] PublicKey + AllowedIPs 0.0.0.0/0, ::/0 + Endpoint + Keepalive 25
-
-    Dual-stack everywhere means a single conf covers the whole phone: no IPv6
-    leak outside the tunnel (a v4-only conf on a dual-stack 5G phone sends all
-    v6 traffic BARE — instant "VPN not working" symptoms).
+    [Interface] PrivateKey + Address + DNS (1.1.1.1, 9.9.9.9) + MTU 1280
+      * family 4 (default): Address = IPv4 /32 ONLY, AllowedIPs = 0.0.0.0/0 —
+        no v6 anywhere: the MCI/MTN v6 blackhole can no longer eat the tunnel.
+      * family 6 (alternative path, explicit tap): Endpoint is an IPv6 relay,
+        Address = v4/32 + v6/128, AllowedIPs 0.0.0.0/0 + ::/0 so the tunnel
+        itself carries both families over the carrier's IPv6 route.
+      (+ Jc/Jmin/Jmax/S1/S2/H1-H4/I1 for the Amnezia flavor — REQUIRED by
+        AmneziaVPN 5.x (error 1000 without them), silently ignored by
+        official WireGuard/WireSock apps. I1 = DNS-lookalike junk template.)
+    [Peer] PublicKey + AllowedIPs + Endpoint
+      + PersistentKeepalive 15 — keeps the carrier CGNAT UDP mapping alive.
     """
+    if family == 6:
+        addr_lines = [f"Address = {reg.ipv4}"]
+        if reg.ipv6:
+            addr_lines.append(f"Address = {reg.ipv6}")
+        allowed = "0.0.0.0/0, ::/0"
+        head_note = "# Cloudflare WARP | IPv6 alternative path: MTU 1280, keepalive 15"
+    else:
+        addr_lines = [f"Address = {reg.ipv4}"]
+        allowed = "0.0.0.0/0"
+        head_note = "# Cloudflare WARP | IR-mobile: IPv4-only, MTU 1280, keepalive 15"
     lines = [
         f"# {label}",
-        "# Cloudflare WARP | template: dual-stack full tunnel, keepalive 25",
+        head_note,
         "[Interface]",
         f"PrivateKey = {reg.private_key}",
-        f"Address = {_dual_address(reg)}",
-        f"DNS = {WARP_DNS_DUAL}",
+        *addr_lines,
+        f"DNS = {WARP_DNS}",
         f"MTU = {mtu}",
     ]
     if awg:
@@ -229,143 +353,231 @@ def _render_template_conf(reg: WarpRegistration, endpoint_hp: str, mtu: int,
             f"Jc = {WARP_AWG_JC}",
             f"Jmin = {WARP_AWG_JMIN}",
             f"Jmax = {WARP_AWG_JMAX}",
+            f"S1 = {WARP_AWG_S1}",
+            f"S2 = {WARP_AWG_S2}",
+            f"H1 = {WARP_AWG_H1}",
+            f"H2 = {WARP_AWG_H2}",
+            f"H3 = {WARP_AWG_H3}",
+            f"H4 = {WARP_AWG_H4}",
+            f"I1 = {WARP_AWG_I1}",
         ]
     lines += [
         "",
         "[Peer]",
         f"PublicKey = {reg.peer_public_key}",
-        "AllowedIPs = 0.0.0.0/0, ::/0",
+        f"AllowedIPs = {allowed}",
         f"Endpoint = {endpoint_hp}",
-        "PersistentKeepalive = 25",
+        f"PersistentKeepalive = {WARP_KEEPALIVE}",
     ]
     return "\n".join(lines) + "\n"
 
 
 def _wireguard_uri(reg: WarpRegistration, endpoint_hp: str, mtu: int, label: str) -> str:
     """wireguard:// deep link — imports into v2rayNG / MahsaNG / Hiddify /
-    Karing / WireSock. Carries the FULL template (dual address + DNS + MTU +
-    reserved=0,0,0) plus the AWG junk params (Amnezia-5.x-safe if parsed,
-    ignored by WireSock-family apps) and client-side wnoise (WireSock noise)."""
+    Karing / WireSock. Safe MTU, AWG junk params and keepalive 15.
+    V6.6: reserved carries the device's REAL client_id bytes — Cloudflare
+    checks these in every handshake initiation, so "0,0,0" gets the tunnel
+    silently dropped in clients that honour reserved (v2rayNG/Xray)."""
+    reserved = ",".join(str(b) for b in (reg.reserved or [0, 0, 0]))
     wg_query = urlencode({
-        "address": _dual_address(reg),
-        "dns": WARP_DNS_DUAL,
-        "reserved": "0,0,0",
+        "address": reg.ipv4,
+        "dns": WARP_DNS,
+        "reserved": reserved,
         "publickey": reg.peer_public_key,
         "mtu": str(mtu),
+        "keepalive": str(WARP_KEEPALIVE),
         "jc": str(WARP_AWG_JC),
         "jmin": str(WARP_AWG_JMIN),
         "jmax": str(WARP_AWG_JMAX),
-        "wnoise": "quic",
-        "wnoisecount": "15",
-        "wnoisedelay": "10-20",
-        "wpayloadsize": "10-20",
     })
     return f"wireguard://{quote(reg.private_key, safe='')}@{endpoint_hp}?{wg_query}#{quote(label)}"
 
 
+def build_operator_backups(reg: WarpRegistration, endpoints: list[str], platform: PlatformType,
+                           mtu_override: int | None = None) -> list[dict]:
+    """V6.3 — tap-to-import backup links on ALTERNATIVE relays using the SAME
+    registration (a WARP key is valid on every relay). Delivered inside the
+    config message so a user whose ISP blocks the primary endpoint can switch
+    without regenerating."""
+    mtu = mtu_for_mode("ipv4", mtu_override)
+    plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
+    out: list[dict] = []
+    seen: set[str] = set()
+    for i, ep in enumerate(endpoints, 1):
+        ep = (ep or "").strip()
+        if not ep or ep in seen or not is_valid_endpoint(ep):
+            continue
+        seen.add(ep)
+        label = f"Alt{i} • {plat_tag}"
+        out.append({"endpoint": ep, "label": label,
+                    "uri": _wireguard_uri(reg, ep, mtu, label)})
+    return out[:3]
+
+
+# ---------------------------------------------------------------------------
+# V6.4 — v2rayNG-NATIVE LINK FORMAT
+#
+# Verified against the official v2rayNG parser (2dust/v2rayNG, WireguardFmt.kt
+# + CoreOutboundBuilder.toOutboundWireguard):
+#   wireguard://<privkey percent-encoded>@<host>:<port>
+#       ?publickey=<peer>&address=<csv>&dns=<csv>&mtu=<int>&reserved=n,n,n#<label>
+# * `address` is ONE comma-joined param — the builder splits localAddress on
+#   "," and drops v6 entries unless the app's IPv6 switch is on.
+# * `dns` is comma-separated WITHOUT spaces (same split+trim logic).
+# * NO Amnezia junk params (jc/jmin/jmax/keepalive) — Xray's wireguard
+#   outbound has none; extra keys are only noise.
+# * The private key stays standard base64 but percent-encoded in the userinfo
+#   ("/" is illegal there) — java.net.URI decodes it back automatically.
+# ---------------------------------------------------------------------------
+V2RAYNG_DNS = "1.1.1.1,9.9.9.9"
+
+
+def build_v2rayng_uri(reg: WarpRegistration, endpoint_hp: str, label: str,
+                      family: int = 4, mtu: int | None = None) -> str:
+    """Ready-to-import wireguard:// link in the format v2rayNG's parser
+    accepts (also imports into Hiddify / v2rayN / Karing). family=6 joins the
+    v6 local address after the v4 one — v2rayNG keeps whichever family the
+    user's IPv6 switch allows. mtu overrides the safe default (V6.5 ships a
+    distinct MTU per link so one of them always fits the user's path)."""
+    host, port = split_endpoint(endpoint_hp)
+    hp = format_endpoint_hostport(host, port)
+    if family == 6 and reg.ipv6:
+        address = f"{reg.ipv4},{reg.ipv6}"
+    else:
+        address = reg.ipv4
+    q = urlencode({
+        "publickey": reg.peer_public_key,
+        "address": address,
+        "dns": V2RAYNG_DNS,
+        "mtu": str(mtu if mtu else mtu_for_mode("ipv4")),
+        # V6.6 — REAL client_id bytes: Xray's wireguard outbound puts these
+        # into the handshake reserved field; zeroed reserved = dropped tunnel.
+        "reserved": ",".join(str(b) for b in (reg.reserved or [0, 0, 0])),
+    })
+    return f"wireguard://{quote(reg.private_key, safe='')}@{hp}?{q}#{quote(label)}"
+
+
 def build_warp_bundle(
-    reg: WarpRegistration, ep_v4: str, ep_v6: str, platform: PlatformType,
-    ip_mode: IPMode = "ipv6", ping_ms: float | None = None, brand: str = "FreeWG",
+    reg: WarpRegistration, ep_v4: str, ep_v6: str | None, platform: PlatformType,
+    ip_mode: IPMode = "ipv4", ping_ms: float | None = None, brand: str = "FreeWG",
     profile_id: str = "none", mtu_override: int | None = None,
 ) -> dict:
-    """V5.0 template-matched dual-family bundle.
+    """V6.1 IR-mobile bundle.
 
-    Output keys (backward compatible + new):
-      * conf_v4 / conf_v6        — clean template confs (official WireGuard,
-                                   WireSock, wg-quick, Streisand)
-      * awg_v4 / awg_v6          — same + Jc/Jmin/Jmax junk (Amnezia/AmneziaWG —
-                                   their 5.x engine REJECTS confs without them)
-      * amnezia_conf / awg_conf / stock_conf — the PRIMARY family (ip_mode)
-                                   artifacts, same shape as V4.x consumers expect
-      * wireguard_uri(_v4/_v6)   — deep links carrying the full template
-      * files                    — ordered [(filename, content, tag)] for the
-                                   4-file delivery album
-      * warp_auto_uri, wow_uri   — warp:// Hiddify/Karing URIs (primary family)
+    * ip_mode="ipv4" (default): the IPv4 family ONLY — 2 files (stock + Amnezia).
+    * ip_mode="ipv6": the IPv6 ALTERNATIVE family (ep_v6 must be a [v6]:port
+      endpoint) — 2 files, same MTU/keepalive/DNS/AWG standard.
+    ep_v6 is ignored in the v4 mode. All output keys stay backward compatible.
     """
     plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
     brand = (brand or "FreeWG").strip() or "FreeWG"
-
-    h4, p4 = split_endpoint(ep_v4)
-    h6, p6 = split_endpoint(ep_v6)
-    hp4 = format_endpoint_hostport(h4, p4)
-    hp6 = format_endpoint_hostport(h6, p6)
-
-    mtu4 = mtu_for_mode("ipv4", mtu_override)
-    mtu6 = mtu_for_mode("ipv6", mtu_override)
-
+    mtu = mtu_for_mode("ipv4", mtu_override)
     ping_str = format_beautiful_name(f"🛡️{brand}", "WG", ping_ms).split(" • ")[-1]
 
+    if ip_mode == "ipv6" and ep_v6:
+        h6, p6 = split_endpoint(ep_v6)
+        hp6 = format_endpoint_hostport(h6, p6)
+        label6 = f"{brand} • WG-IPv6 • {plat_tag}"
+        conf6 = _render_template_conf(reg, hp6, mtu, awg=False, label=label6, family=6)
+        awg6 = _render_template_conf(reg, hp6, mtu, awg=True, label=f"{label6} • AmneziaWG", family=6)
+        uri6 = _wireguard_uri(reg, hp6, mtu, label6)
+        fn_stock6 = f"warp_wg_ipv6_{platform}.conf"
+        fn_awg6 = f"warp_awg_ipv6_{platform}.conf"
+        noise_q = "ifp=40-80&ifps=40-100&ifpd=4-8&ifpm=m4"
+        auto_label = format_beautiful_name(f"🎯{brand}", "WARP-Noise-IPv6", None, plat_tag)
+        return {
+            "label": label6,
+            "endpoint": hp6,
+            "endpoint_v4": "",
+            "endpoint_v6": hp6,
+            "ip_mode": "ipv6",
+            "profile": "ir-mobile-v6",
+            "profile_note": "مسیر جایگزین IPv6 — MTU 1280، Keepalive 15، نویز AWG مقاوم",
+            "conf_v4": "", "awg_v4": "",
+            "conf_v6": conf6, "awg_v6": awg6,
+            "wireguard_uri": uri6,
+            "wireguard_uri_v4": "",
+            "wireguard_uri_v6": uri6,
+            "warp_auto_uri": f"warp://{hp6}?{noise_q}#{quote(auto_label)}",
+            "wow_uri": "",
+            "amnezia_conf": conf6,
+            "amnezia_filename": fn_stock6,
+            "amnezia_filename_v4": "",
+            "amnezia_filename_v6": fn_stock6,
+            "awg_conf": awg6,
+            "awg_filename": fn_awg6,
+            "awg_filename_v4": "",
+            "awg_filename_v6": fn_awg6,
+            "stock_conf": conf6,
+            "stock_filename": fn_stock6,
+            "files": [
+                {"filename": fn_stock6, "content": conf6, "tag": "IPv6 • WireGuard/WireSock"},
+                {"filename": fn_awg6, "content": awg6, "tag": "IPv6 • Amnezia (AmneziaWG)"},
+            ],
+            "reserved": reg.reserved or [0, 0, 0],
+            "dns": WARP_DNS,
+            "mtu": mtu,
+            "mtu_v4": None,
+            "mtu_v6": mtu,
+            "keepalive": WARP_KEEPALIVE,
+        }
+
+    h4, p4 = split_endpoint(ep_v4)
+    hp4 = format_endpoint_hostport(h4, p4)
     label_v4 = f"{brand} • WG-IPv4 • {ping_str} • {plat_tag}"
-    label_v6 = f"{brand} • WG-IPv6 • {ping_str} • {plat_tag}"
+    conf_v4 = _render_template_conf(reg, hp4, mtu, awg=False, label=label_v4, family=4)
+    awg_v4 = _render_template_conf(reg, hp4, mtu, awg=True, label=f"{label_v4} • AmneziaWG", family=4)
+    uri_v4 = _wireguard_uri(reg, hp4, mtu, label_v4)
 
-    conf_v4 = _render_template_conf(reg, hp4, mtu4, awg=False, label=label_v4)
-    awg_v4 = _render_template_conf(reg, hp4, mtu4, awg=True, label=f"{label_v4} • AmneziaWG")
-    conf_v6 = _render_template_conf(reg, hp6, mtu6, awg=False, label=label_v6)
-    awg_v6 = _render_template_conf(reg, hp6, mtu6, awg=True, label=f"{label_v6} • AmneziaWG")
-
-    uri_v4 = _wireguard_uri(reg, hp4, mtu4, label_v4)
-    uri_v6 = _wireguard_uri(reg, hp6, mtu6, label_v6)
-
-    primary6 = ip_mode == "ipv6"
-    primary_hp = hp6 if primary6 else hp4
-    secondary_hp = hp4 if primary6 else hp6
-    mode_tag = "IPv6" if primary6 else "IPv4"
-    mtu = mtu6 if primary6 else mtu4
-    wg_label = f"🛡️{brand} • WG-{mode_tag} • {ping_str} • {plat_tag}"
-    wow_label = format_beautiful_name(f"🌀{brand}", f"WoW-Iran-{mode_tag}", ping_ms, plat_tag)
-    auto_label = format_beautiful_name(f"🎯{brand}", f"WARP-Noise-{mode_tag}", None, plat_tag)
+    wg_label = label_v4
+    wow_label = format_beautiful_name(f"🌀{brand}", "WoW-Iran-IPv4", ping_ms, plat_tag)
+    auto_label = format_beautiful_name(f"🎯{brand}", "WARP-Noise-IPv4", None, plat_tag)
 
     fn_stock_v4 = f"warp_wg_ipv4_{platform}.conf"
     fn_awg_v4 = f"warp_awg_ipv4_{platform}.conf"
-    fn_stock_v6 = f"warp_wg_ipv6_{platform}.conf"
-    fn_awg_v6 = f"warp_awg_ipv6_{platform}.conf"
 
     files = [
         {"filename": fn_stock_v4, "content": conf_v4, "tag": "IPv4 • WireGuard/WireSock"},
-        {"filename": fn_awg_v4, "content": awg_v4, "tag": "IPv4 • Amnezia"},
-        {"filename": fn_stock_v6, "content": conf_v6, "tag": "IPv6 • WireGuard/WireSock"},
-        {"filename": fn_awg_v6, "content": awg_v6, "tag": "IPv6 • Amnezia"},
+        {"filename": fn_awg_v4, "content": awg_v4, "tag": "IPv4 • Amnezia (AmneziaWG)"},
     ]
 
-    # Iran-tuned Hiddify / Karing Noise WARP URI (primary family)
+    # Iran-tuned Hiddify / Karing Noise WARP URI (IPv4)
     noise_q = "ifp=40-80&ifps=40-100&ifpd=4-8&ifpm=m4"
-    warp_auto_uri = f"warp://{primary_hp}?{noise_q}#{quote(auto_label)}"
-    wow_uri = (
-        f"warp://{primary_hp}?{noise_q}#{quote(wow_label)}"
-        f"&&detour=warp://{secondary_hp}?{noise_q}#{quote(f'🌍Exit•{brand}')}"
-    )
+    warp_auto_uri = f"warp://{hp4}?{noise_q}#{quote(auto_label)}"
+    wow_uri = f"warp://{hp4}?{noise_q}#{quote(wow_label)}"
 
     return {
         "label": wg_label,
-        "endpoint": primary_hp,
+        "endpoint": hp4,
         "endpoint_v4": hp4,
-        "endpoint_v6": hp6,
-        "ip_mode": ip_mode,
-        "profile": "clean",
-        "profile_note": "الگوی کانفیگ کارا: dual-stack کامل + اندپوینت رسمی تست‌شده — استوک و Amnezia برای هر دو خانواده",
+        "endpoint_v6": "",
+        "ip_mode": "ipv4",
+        "profile": "ir-mobile",
+        "profile_note": "استاندارد ایران‌موبایل: فقط IPv4، MTU 1280، Keepalive 15، DNS 1.1.1.1/9.9.9.9، نویز AWG مقاوم",
         "conf_v4": conf_v4,
-        "conf_v6": conf_v6,
+        "conf_v6": "",
         "awg_v4": awg_v4,
-        "awg_v6": awg_v6,
-        "wireguard_uri": uri_v6 if primary6 else uri_v4,
+        "awg_v6": "",
+        "wireguard_uri": uri_v4,
         "wireguard_uri_v4": uri_v4,
-        "wireguard_uri_v6": uri_v6,
+        "wireguard_uri_v6": "",
         "warp_auto_uri": warp_auto_uri,
         "wow_uri": wow_uri,
-        "amnezia_conf": conf_v6 if primary6 else conf_v4,
-        "amnezia_filename": fn_stock_v6 if primary6 else fn_stock_v4,
+        "amnezia_conf": conf_v4,
+        "amnezia_filename": fn_stock_v4,
         "amnezia_filename_v4": fn_stock_v4,
-        "amnezia_filename_v6": fn_stock_v6,
-        "awg_conf": awg_v6 if primary6 else awg_v4,
-        "awg_filename": fn_awg_v6 if primary6 else fn_awg_v4,
+        "amnezia_filename_v6": "",
+        "awg_conf": awg_v4,
+        "awg_filename": fn_awg_v4,
         "awg_filename_v4": fn_awg_v4,
-        "awg_filename_v6": fn_awg_v6,
-        "stock_conf": conf_v6 if primary6 else conf_v4,
-        "stock_filename": fn_stock_v6 if primary6 else fn_stock_v4,
+        "awg_filename_v6": "",
+        "stock_conf": conf_v4,
+        "stock_filename": fn_stock_v4,
         "files": files,
         "reserved": reg.reserved or [0, 0, 0],
-        "dns": WARP_DNS_DUAL,
+        "dns": WARP_DNS,
         "mtu": mtu,
-        "mtu_v4": mtu4,
-        "mtu_v6": mtu6,
+        "mtu_v4": mtu,
+        "mtu_v6": None,
+        "keepalive": WARP_KEEPALIVE,
     }

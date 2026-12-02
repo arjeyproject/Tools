@@ -1,7 +1,18 @@
 FROM python:3.12-slim AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+# V6.3 toolbox: ffmpeg (audio/video/image) + poppler-utils (pdf->txt/jpg/png)
+# + LibreOffice headless (real docx/pdf/xlsx/pptx/odt/rtf/csv/html conversion)
+# + Persian font so converted documents render properly.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg poppler-utils \
+    && (apt-get install -y --no-install-recommends \
+          libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \
+        || apt-get install -y --no-install-recommends \
+          libreoffice-writer libreoffice-calc libreoffice-impress) \
+    && (apt-get install -y --no-install-recommends fonts-vazirmatn \
+        || apt-get install -y --no-install-recommends fonts-dejavu-core || true) \
+    && rm -rf /var/lib/apt/lists/*
 RUN addgroup --system cfhub && adduser --system --ingroup cfhub cfhub
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

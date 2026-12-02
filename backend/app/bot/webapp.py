@@ -20,7 +20,9 @@ from app.bot import ig_service
 from app.bot.bg_engine import _rank_pooled as _rank_pooled_w
 from app.bot.ir_probe_agent import render_agent_script
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
-from app.bot.warp_builder import build_warp_bundle, register_real_warp_device
+from app.bot.warp_builder import (OPERATOR_KEYS, build_operator_backups, build_warp_bundle,
+                                  register_real_warp_device)
+from app.bot import toolbox
 from app.bot.webapp_ui import MINI_APP_HTML
 from app.bot.yt_service import (
     WEB_MAX_MB,
@@ -52,11 +54,15 @@ logger = logging.getLogger(__name__)
 
 _WEB_YT_JOBS: dict[str, dict] = {}   # jid -> job (kind=yt)
 _WEB_IG_JOBS: dict[str, dict] = {}   # jid -> job (kind=ig)
+_WEB_CONV_JOBS: dict[str, dict] = {}  # jid -> job (kind=conv — toolbox converter)
 _JOBS_TTL_SEC = 45 * 60
 _YT_SEM = asyncio.Semaphore(2)
 _IG_SEM = asyncio.Semaphore(2)
 _YT_CACHE_DIR = Path("/app/data/ytcache")
 _IG_CACHE_DIR = Path("/app/data/igcache")
+_CONV_CACHE_DIR = Path("/app/data/toolboxweb")
+_CONV_MAX_MB = 95
+_CONV_SEM = asyncio.Semaphore(3)
 
 _THUMB_CACHE: dict[str, tuple[float, str, bytes]] = {}
 _THUMB_TTL_SEC = 3600
@@ -143,13 +149,13 @@ def _new_job(kind: str, uid: int, url: str, title: str, thumbnail: str,
 
 def _jobs_cleanup() -> None:
     now = time.time()
-    for store_ in (_WEB_YT_JOBS, _WEB_IG_JOBS):
+    for store_ in (_WEB_YT_JOBS, _WEB_IG_JOBS, _WEB_CONV_JOBS):
         stale = [jid for jid, j in store_.items() if now - j.get("created_ts", now) > _JOBS_TTL_SEC]
         for jid in stale:
             job = store_.pop(jid, None)
             if job:
                 shutil.rmtree(job.get("dir") or "", ignore_errors=True)
-    for cache in (_YT_CACHE_DIR, _IG_CACHE_DIR):
+    for cache in (_YT_CACHE_DIR, _IG_CACHE_DIR, _CONV_CACHE_DIR):
         try:
             if cache.exists():
                 for p in cache.iterdir():
@@ -355,22 +361,32 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         cfg = store.data["settings"]
         if cfg.get("tg_lock_enabled") and cfg.get("tg_lock_channel") and bot is not None:
             chan = str(cfg["tg_lock_channel"]).strip()
-            chat_id = int(chan) if (chan.startswith("-") and chan[1:].isdigit()) else (chan if chan.startswith("@") else f"@{chan}")
-            is_member = False
-            try:
-                mem = await bot.get_chat_member(chat_id=chat_id, user_id=uid)
-                is_member = mem.status in ("member", "administrator", "creator")
-            except Exception:
+            if chan:
+                chat_id = int(chan) if (chan.startswith("-") and chan[1:].isdigit()) else (chan if chan.startswith("@") else f"@{chan}")
                 is_member = False
-            if not is_member:
-                join_url = f"https://t.me/{chan.lstrip('@')}" if not chan.startswith("-") else ""
-                return {"locked": True, "lock_type": "tg", "lock_text": cfg.get("tg_lock_text", ""), "lock_url": join_url}
+                try:
+                    mem = await bot.get_chat_member(chat_id=chat_id, user_id=uid)
+                    is_member = mem.status in ("member", "administrator", "creator", "restricted")
+                except Exception:
+                    is_member = False
+                if not is_member:
+                    join_url = f"https://t.me/{chan.lstrip('@')}" if not chan.startswith("-") else ""
+                    txt = str(cfg.get("tg_lock_text") or "").strip() or "برای استفاده از ربات، ابتدا در کانال تلگرام ما عضو شوید."
+                    return {"locked": True, "lock_type": "tg", "lock_text": txt, "lock_url": join_url}
         if cfg.get("yt_lock_enabled") and not store.is_yt_verified(uid):
             yt_url = str(cfg.get("yt_lock_url") or "https://youtube.com").strip()
             if not yt_url.startswith("http"):
                 yt_url = "https://" + yt_url
-            return {"locked": True, "lock_type": "yt", "lock_text": cfg.get("yt_lock_text", ""), "lock_url": yt_url}
+            txt = str(cfg.get("yt_lock_text") or "").strip() or "برای باز شدن ربات، کانال یوتیوب ما را سابسکرایب کنید."
+            return {"locked": True, "lock_type": "yt", "lock_text": txt, "lock_url": yt_url}
         return None
+
+    async def _api_locked(u: dict) -> dict | None:
+        """HTTP gate for the action endpoints — join locks must be enforceable
+        server-side, not only cosmetic in the UI."""
+        if u.get("is_admin"):
+            return None
+        return await _check_locks_for(u["id"], u.get("is_admin", False))
 
     async def handle_index(request: web.Request) -> web.Response:
         return web.Response(text=MINI_APP_HTML, content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"})
@@ -453,31 +469,60 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         u = _auth_user(request)
         if not u:
             return web.json_response({"ok": False, "error": "Open inside Telegram"}, status=401)
+        lock = await _api_locked(u)
+        if lock:
+            return web.json_response(lock, status=423)
         body = await _safe_json(request)
+        # V6.2: honor the user's explicit IPv4/IPv6 choice (same as the bot flow).
         ip_mode = str(body.get("ip_mode", "ipv4")).lower()
-        platform = str(body.get("platform", "android")).lower()
         if ip_mode not in ("ipv4", "ipv6"):
             ip_mode = "ipv4"
+        platform = str(body.get("platform", "android")).lower()
         if platform not in ("ios", "android", "windows"):
             platform = "android"
+        # V6.3: optional network-family hint (mci/mtn/mkh/modem) — same
+        # operator-aware endpoint ranking as the bot flow; "auto" keeps the
+        # plain global ranking. The WARP key is valid on every relay, so the
+        # backup links below work with the same registration.
+        op_key = str(body.get("op", "auto")).lower()
+        if op_key not in OPERATOR_KEYS:
+            op_key = "auto"
         reg = await register_real_warp_device()
         if not reg.ok:
             return web.json_response({"ok": False, "error": reg.error or "WARP registration failed"}, status=502)
-        # V4.6 pre-delivery gate: only endpoints answering a REAL handshake right now.
-        fam = 6 if ip_mode == "ipv6" else 4
-        picked = await bg_engine.pick_live_endpoint(fam)
-        other = await bg_engine.pick_live_endpoint(4 if fam == 6 else 6)
-        ep4 = picked["endpoint"] if fam == 4 else other["endpoint"]
-        ep6 = picked["endpoint"] if fam == 6 else other["endpoint"]
-        ping = picked.get("rtt")
         cfg = store.data["settings"]
         brand = str(cfg.get("brand_name") or "").strip()
         mtu_override = cfg.get("warp_mtu") or None
-        bundle = build_warp_bundle(reg, ep4, ep6, platform, ip_mode=ip_mode, ping_ms=ping,
-                                   brand=brand or "FreeWG", profile_id="none",
-                                   mtu_override=int(mtu_override) if mtu_override else None)
-        bundle["ping_ms"] = ping
-        bundle["ir_ok"] = bool(picked.get("ir_ok"))
+        mtu_override = int(mtu_override) if mtu_override else None
+        if ip_mode == "ipv6":
+            # Alternative path: serve the top-ranked v6 candidate straight from
+            # the pool (same semantics as the bot's wg:mode:ipv6 handler).
+            picked6 = await bg_engine.pick_live_endpoint(6)
+            ep6 = picked6.get("endpoint")
+            if not ep6:
+                return web.json_response(
+                    {"ok": False, "no_v6": True,
+                     "error": "IPv6 path unavailable — please generate an IPv4 config."},
+                    status=503)
+            bundle = build_warp_bundle(reg, ep6, ep6, platform, ip_mode="ipv6", ping_ms=None,
+                                       brand=brand or "FreeWG", profile_id="none",
+                                       mtu_override=mtu_override)
+            bundle["ping_ms"] = None
+            bundle["ir_ok"] = False
+        else:
+            # V6.3 operator-aware ranked pool: per-network votes over the
+            # global ranking, plus same-key backup relays for blocked ISPs.
+            picked = await bg_engine.pick_operator_endpoint(4, op_key)
+            ep4 = picked["endpoint"]
+            ping = picked.get("rtt")
+            bundle = build_warp_bundle(reg, ep4, None, platform, ip_mode="ipv4", ping_ms=ping,
+                                       brand=brand or "FreeWG", profile_id="none",
+                                       mtu_override=mtu_override)
+            bundle["ping_ms"] = ping
+            bundle["ir_ok"] = bool(picked.get("ir_ok"))
+            bundle["op"] = op_key
+            bundle["backups"] = build_operator_backups(reg, picked.get("backups") or [],
+                                                       platform, mtu_override=mtu_override)
         store.increment_stat(u["id"], "wg_generated")
         store.increment_stat(u["id"], "warp_generated")
         return web.json_response({"ok": True, **bundle})
@@ -607,6 +652,41 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
                 "ping": e.get("tun_ping_ms") if e.get("source") == "warpscout" else e.get("latency_ms"),
             })
         return out
+
+    async def handle_admin_warp_scan(request: web.Request) -> web.Response:
+        """V6.2 admin auto-scan button: POST kicks a real WarpScout cycle in the
+        background — family-specific ({"family": "4"|"6"}) or full ({"family":"all"});
+        GET polls progress."""
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        if request.method == "POST":
+            body = await _safe_json(request)
+            fam = str(body.get("family", "all")).lower()
+            if fam not in ("4", "6", "all"):
+                fam = "all"
+            if bg_engine.is_scanning or bg_engine._scan_lock.locked():
+                return web.json_response({"ok": False, "status": "already_running",
+                                          "telemetry": bg_engine.get_scanner_telemetry()})
+            async def _run() -> None:
+                try:
+                    await bg_engine.run_warpscout_scan_cycle(
+                        trigger="panel_btn",
+                        do_v4=(fam in ("4", "all")), do_v6=(fam in ("6", "all")),
+                        do_wg=(fam == "all"),
+                    )
+                except Exception:
+                    logger.exception("panel-kick scan error")
+            asyncio.create_task(_run(), name="panel_scan_kick")
+            return web.json_response({"ok": True, "status": "started", "family": fam,
+                                      "telemetry": bg_engine.get_scanner_telemetry()})
+        tel = bg_engine.get_scanner_telemetry()
+        return web.json_response({
+            "ok": True, "telemetry": tel,
+            "v4_count": len(store.data.get("warp_v4_pool", [])),
+            "v6_count": len(store.data.get("warp_v6_pool", [])),
+            "wg_count": len(store.data.get("warp_wg_pool", [])),
+            "last_warp_scan_at": store.data.get("last_warp_scan_at"),
+        })
 
     async def handle_admin_endpoints(request: web.Request) -> web.Response:
         if not _admin_guard(request):
@@ -804,6 +884,9 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         u = _auth_user(request)
         if not u:
             return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        lock = await _api_locked(u)
+        if lock:
+            return web.json_response(lock, status=423)
         _jobs_cleanup()
         body = await _safe_json(request)
         url = yt_parse_url(str(body.get("url", "")))
@@ -895,6 +978,9 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         u = _auth_user(request)
         if not u:
             return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        lock = await _api_locked(u)
+        if lock:
+            return web.json_response(lock, status=423)
         _jobs_cleanup()
         body = await _safe_json(request)
         url = ig_service.parse_url(str(body.get("url", "")))
@@ -958,6 +1044,175 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
             return web.json_response({"ok": False, "error": "Job expired — fetch info again"}, status=404)
         return _serve_media_file(request, job, fid)
 
+    # ---------- V6.3 Toolbox — real file format converter ----------
+    async def handle_conv_upload(request: web.Request) -> web.Response:
+        """Multipart upload -> detect category -> return real target formats."""
+        u = _auth_user(request)
+        if not u:
+            return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        lock = await _api_locked(u)
+        if lock:
+            return web.json_response(lock, status=423)
+        if request.content_length and request.content_length > (_CONV_MAX_MB + 5) * 1024 * 1024:
+            return web.json_response({"ok": False, "error": f"فایل بزرگ‌تر از {_CONV_MAX_MB}MB است"}, status=413)
+        if not _disk_ok(request.content_length or 0):
+            return web.json_response({"ok": False, "error": "Server busy — try later"}, status=503)
+        try:
+            reader = await request.multipart()
+        except Exception:
+            return web.json_response({"ok": False, "error": "multipart required"}, status=400)
+        fname, mime, part = "", "", None
+        while True:
+            p = await reader.next()
+            if p is None:
+                break
+            if p.name == "file":
+                part = p
+                break
+        if part is None:
+            return web.json_response({"ok": False, "error": "no file field"}, status=400)
+        fname = part.filename or "file"
+        mime = (part.headers.get("Content-Type") or "").split(";")[0].strip()
+        _jobs_cleanup()
+        jid = secrets.token_urlsafe(9)
+        job_dir = _CONV_CACHE_DIR / jid
+        job_dir.mkdir(parents=True, exist_ok=True)
+        src = job_dir / f"src_{Path(fname).name}"[:150]
+        total, cap = 0, _CONV_MAX_MB * 1024 * 1024
+        try:
+            with src.open("wb") as fh:
+                while True:
+                    chunk = await part.read_chunk(256 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > cap:
+                        raise ValueError(f"oversize >{_CONV_MAX_MB}MB")
+                    fh.write(chunk)
+        except Exception as exc:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            return web.json_response({"ok": False, "error": str(exc)[:120]}, status=413)
+        info = toolbox.detect(fname, mime)
+        if not info.get("ok") or total == 0:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            return web.json_response({"ok": False, "error": "فرمت پشتیبانی نمی‌شود"}, status=415)
+        targets = [{"f": f, "l": l} for f, l in toolbox.targets_for(info["category"], info["ext"])]
+        _WEB_CONV_JOBS[jid] = {
+            "kind": "conv", "uid": u["id"], "name": fname, "dir": str(job_dir),
+            "src": str(src), "size": total, "category": info["category"],
+            "cat_label": info.get("cat_label", ""), "targets": targets,
+            "created_ts": time.time(),
+            "conv": {"status": "idle"},
+        }
+        return web.json_response({
+            "ok": True, "jid": jid, "name": fname, "size": total,
+            "category": info["category"], "cat_label": info.get("cat_label", ""),
+            "cat_label_en": info.get("cat_label_en", ""), "targets": targets,
+        })
+
+    async def _conv_job_guard(request: web.Request) -> dict | None:
+        u = _auth_user(request)
+        jid = request.query.get("jid", "").strip()
+        job = _WEB_CONV_JOBS.get(jid)
+        if u is None and not job:
+            return None
+        if not job or (u and job["uid"] != u["id"] and not u.get("is_admin")):
+            return None
+        return job
+
+    async def handle_conv_start(request: web.Request) -> web.Response:
+        u = _auth_user(request)
+        if not u:
+            return web.json_response({"ok": False, "error": "Unauthorized"}, status=401)
+        lock = await _api_locked(u)
+        if lock:
+            return web.json_response(lock, status=423)
+        body = await _safe_json(request)
+        jid = str(body.get("jid", "")).strip()
+        fmt = "".join(c for c in str(body.get("fmt", "")).lower() if c.isalnum())[:8]
+        job = _WEB_CONV_JOBS.get(jid)
+        if job is None:
+            return web.json_response({"ok": False, "error": "Job expired — upload again"}, status=404)
+        if job["uid"] != u["id"] and not u.get("is_admin"):
+            return web.json_response({"ok": False, "error": "Not your job"}, status=403)
+        # "compress"/"minfo" are toolbox presets, "cut<N>" the trim preset;
+        # everything else must be a real target of the uploaded file
+        _cut_ok = fmt.startswith("cut") and fmt[3:].isdigit()
+        if fmt not in {t["f"] for t in job.get("targets", [])} and fmt not in ("compress", "minfo") and not _cut_ok:
+            return web.json_response({"ok": False, "error": "فرمت مقصد مجاز نیست"}, status=400)
+        if fmt == "compress" and job.get("category") != "image":
+            return web.json_response({"ok": False, "error": "فشرده‌سازی فقط برای عکس"}, status=400)
+        if _cut_ok and job.get("category") not in ("video", "audio"):
+            return web.json_response({"ok": False, "error": "برش فقط برای ویدیو یا صوت"}, status=400)
+        if job["conv"].get("status") == "working":
+            return web.json_response({"ok": False, "error": "در حال تبدیل…"}, status=409)
+
+        if fmt == "minfo":
+            # ffprobe is quick — run inline and answer with the info card
+            res = await toolbox.media_info(job["src"])
+            if res.get("ok"):
+                job["conv"] = {"status": "done_info", "fmt": fmt, "info": res["info"]}
+                return web.json_response({"ok": True, "status": "done_info"})
+            job["conv"] = {"status": "error", "fmt": fmt, "error": res.get("error", "failed")}
+            return web.json_response({"ok": False, "error": res.get("error", "failed")}, status=500)
+
+        job["conv"] = {"status": "working", "fmt": fmt, "started": time.time()}
+
+        async def _runner() -> None:
+            async with _CONV_SEM:
+                try:
+                    if fmt == "compress":
+                        res = await toolbox.compress_image(job["src"])
+                    elif fmt.startswith("cut") and fmt[3:].isdigit():
+                        res = await toolbox.trim_media(job["src"], int(fmt[3:]))
+                    else:
+                        res = await toolbox.convert(job["src"], fmt)
+                except Exception as exc:
+                    res = {"ok": False, "error": str(exc)[:200]}
+                if res.get("ok"):
+                    job["conv"] = {"status": "done", "fmt": fmt, "out_name": res["out_name"],
+                                   "out_path": res["out_path"], "size": res["size"],
+                                   "elapsed": res.get("elapsed", 0)}
+                else:
+                    job["conv"] = {"status": "error", "fmt": fmt, "error": res.get("error", "failed")}
+
+        asyncio.create_task(_runner(), name=f"conv_{jid}")
+        return web.json_response({"ok": True, "status": "working", "fmt": fmt})
+
+    async def handle_conv_status(request: web.Request) -> web.Response:
+        job = await _conv_job_guard(request)
+        if job is None:
+            return web.json_response({"ok": False, "error": "Job expired"}, status=404)
+        c = dict(job.get("conv") or {})
+        c.pop("out_path", None)  # never leak server paths
+        return web.json_response({"ok": True, "conv": c})
+
+    async def handle_conv_file(request: web.Request) -> web.Response:
+        """Serve the converted file — jid is an unguessable capability token."""
+        job = await _conv_job_guard(request)
+        if job is None:
+            return web.json_response({"ok": False, "error": "Job expired"}, status=404)
+        c = job.get("conv") or {}
+        if c.get("status") != "done" or not c.get("out_path"):
+            return web.json_response({"ok": False, "error": "not ready"}, status=409)
+        out = Path(c["out_path"])
+        if not out.exists():
+            return web.json_response({"ok": False, "error": "file gone"}, status=410)
+        ctype = {
+            "pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg",
+            "webp": "image/webp", "gif": "image/gif", "svg": "image/svg+xml",
+            "compress": "image/jpeg",
+            "mp3": "audio/mpeg", "m4a": "audio/mp4", "wav": "audio/wav",
+            "ogg": "audio/ogg", "opus": "audio/ogg", "flac": "audio/flac",
+            "mp4": "video/mp4", "webm": "video/webm", "mkv": "video/x-matroska",
+            "txt": "text/plain", "csv": "text/csv", "html": "text/html",
+        }.get(job.get("conv", {}).get("fmt", ""), "application/octet-stream")
+        return web.FileResponse(out, headers={
+            "Content-Disposition": _content_disposition(str(c.get("out_name") or out.name)),
+            "Content-Type": ctype,
+            "Accept-Ranges": "bytes",
+        })
+
     # ---------- legacy subscription links (old worker deployments) ----------
     async def handle_sub(request: web.Request) -> web.Response:
         return web.Response(
@@ -990,13 +1245,20 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         app.router.add_get(f"{pref}/ig/status", handle_ig_status)
         app.router.add_get(f"{pref}/ig/file", handle_ig_file)
         app.router.add_post(f"{pref}/warp/feedback", handle_warp_feedback)
+        # V6.3 toolbox converter
+        app.router.add_post(f"{pref}/tools/convert/upload", handle_conv_upload)
+        app.router.add_post(f"{pref}/tools/convert/start", handle_conv_start)
+        app.router.add_get(f"{pref}/tools/convert/status", handle_conv_status)
+        app.router.add_get(f"{pref}/tools/convert/file", handle_conv_file)
         # V4.4 admin API
         app.router.add_get(f"{pref}/admin/overview", handle_admin_overview)
         app.router.add_get(f"{pref}/admin/users", handle_admin_users)
         app.router.add_post(f"{pref}/admin/user", handle_admin_user_action)
         # V4.7 endpoint manager + Iran gate
+        app.router.add_get(f"{pref}/admin/warp/scan", handle_admin_warp_scan)
         app.router.add_get(f"{pref}/admin/endpoints", handle_admin_endpoints)
         app.router.add_post(f"{pref}/admin/endpoint", handle_admin_endpoint_action)
+        app.router.add_post(f"{pref}/admin/warp/scan", handle_admin_warp_scan)
         app.router.add_get(f"{pref}/admin/probe/file", handle_admin_probe_file)
     # V4.6 Iran probe agent (external, token-guarded, no initData)
     app.router.add_get("/api/probe/queue", handle_probe_queue)

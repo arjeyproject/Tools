@@ -345,6 +345,11 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
         <div class="tt" data-t="tile_ip_t">آی‌پی تمیز اپراتورها</div>
         <div class="ss" data-t="tile_ip_s">همراه اول، ایرانسل، مخابرات</div>
       </button>
+      <button class="tile" onclick="go('tools')">
+        <div class="ico g-indigo">🧰</div>
+        <div class="tt">جعبه ابزار</div>
+        <div class="ss">تبدیل فرمت فایل‌ها — ۶۰+ فرمت</div>
+      </button>
     </div>
 
     <div class="sec" data-t="sec_status">وضعیت زنده سرویس</div>
@@ -414,7 +419,61 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
 
   <!-- ================= TOOLS ================= -->
   <div class="view" id="v-tools">
-    <div class="sec" style="margin-top:2px">✈️ <span data-t="t_mt">پروکسی تلگرام (MTProto)</span></div>
+    <div class="sec" style="margin-top:2px">🧰 <span>جعبه ابزار</span></div>
+    <div class="card" id="cvCard">
+      <div class="rows" id="tbTools">
+        <div class="row tappable" onclick="tbTool('pick')"><div class="ric g-indigo">🔄</div><div class="rt"><b>تبدیل فرمت فایل‌ها</b><span>۶۰+ فرمت — صوت 🎵 ویدیو 🎬 عکس 🖼 سند 📄</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="tbTool('mp3')"><div class="ric g-red">🎬</div><div class="rt"><b>ویدیو به MP3</b><span>استخراج صدا در یک کلیک</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="tbTool('compress')"><div class="ric g-teal">🗜</div><div class="rt"><b>فشرده‌سازی عکس</b><span>کاهش حجم تا ~۹۰٪ با حفظ کیفیت</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="tbTool('pdf')"><div class="ric g-orange">📄</div><div class="rt"><b>عکس به PDF</b><span>ساخت فایل PDF مرتب از عکس</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="pwdOpen()"><div class="ric g-green">🔐</div><div class="rt"><b>تولید رمز امن</b><span>رمز قوی و تصادفی در لحظه</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="tbTool('gif')"><div class="ric g-red">🌀</div><div class="rt"><b>ساخت GIF از ویدیو</b><span>۲۰ ثانیه اول، باکیفیت و سبک</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="tbTool('trim')"><div class="ric g-red">✂️</div><div class="rt"><b>برش ویدیو / صوت</b><span>کوتاه‌سازی سریع بدون افت کیفیت</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="tbTool('minfo')"><div class="ric g-blue">📊</div><div class="rt"><b>اطلاعات فایل</b><span>مدت، رزولوشن، کدک و حجم</span></div><div class="rend">›</div></div>
+        <div class="row tappable" onclick="tbTool('p2i')"><div class="ric g-indigo">🖼</div><div class="rt"><b>PDF به عکس</b><span>صفحات PDF به تصویر JPG</span></div><div class="rend">›</div></div>
+      </div>
+      <div id="cvWork" style="display:none">
+        <div id="cvPick" style="text-align:center;padding:6px 0 2px">
+          <div style="font-size:32px" id="cvIcon">🔄</div>
+          <div style="font-weight:800;margin:6px 0 2px;font-size:15px" id="cvTitle">تبدیل فرمت فایل‌ها</div>
+          <div style="color:var(--sub);font-size:12px;font-weight:600" id="cvSub"></div>
+          <button class="btn primary" style="margin-top:10px;width:100%" onclick="cvPickFile()">📎 انتخاب فایل</button>
+          <input type="file" id="cvFile" style="display:none" onchange="cvFileChosen(this)">
+          <button class="btn subtle" style="margin-top:8px;width:100%" onclick="tbHome()">🔙 بازگشت به ابزارها</button>
+        </div>
+        <div id="cvFileInfo" style="display:none"></div>
+        <div id="cvFormats" style="display:none"></div>
+        <div id="cvProgress" style="display:none"></div>
+        <div id="cvResult" style="display:none"></div>
+      </div>
+      <div id="pwdBox" style="display:none">
+        <div style="text-align:center;padding:4px 0">
+          <div style="font-size:32px">🔐</div>
+          <div style="font-weight:800;margin:6px 0 2px;font-size:15px">تولید رمز امن</div>
+          <div style="color:var(--sub);font-size:12px;font-weight:600">با موتور رمزنگاری مرورگر (CSPRNG)</div>
+        </div>
+        <div style="font-size:12px;font-weight:700;color:var(--sub);margin-top:10px">طول رمز</div>
+        <div class="seg small" id="segPwdLen" style="margin-top:4px">
+          <button onclick="pwdSetLen(8)">۸</button><button onclick="pwdSetLen(12)">۱۲</button><button class="on" onclick="pwdSetLen(16)">۱۶</button><button onclick="pwdSetLen(24)">۲۴</button>
+        </div>
+        <div style="font-size:12px;font-weight:700;color:var(--sub);margin-top:8px">نمادها (!@#…)</div>
+        <div class="seg small" id="segPwdSym" style="margin-top:4px">
+          <button class="on" onclick="pwdSetSym(true)">با نماد</button><button onclick="pwdSetSym(false)">بدون نماد</button>
+        </div>
+        <button class="btn primary" style="margin-top:10px;width:100%" onclick="pwdGen()">⚡ تولید رمز</button>
+        <div id="pwdOut" style="display:none;margin-top:10px">
+          <div style="background:rgba(127,127,127,.12);border-radius:12px;padding:12px;text-align:center;direction:ltr;word-break:break-all"><b id="pwdVal" style="font-size:15px;letter-spacing:1px"></b></div>
+          <div class="btnrow" style="margin-top:8px">
+            <button class="btn ghost" onclick="pwdCopy()">📋 کپی</button>
+            <button class="btn ghost" onclick="pwdGen()">🔁 دوباره</button>
+          </div>
+        </div>
+        <button class="btn subtle" style="margin-top:8px;width:100%" onclick="tbHome()">🔙 بازگشت به ابزارها</button>
+      </div>
+      <div class="note" style="margin-top:10px">📚 <b>آموزش:</b> ابزار را انتخاب کنید ← فایل را بفرستید ← نتیجه را دانلود کنید ✅<br>🔒 فایل‌ها خصوصی‌اند و پس از ۴۵ دقیقه از سرور پاک می‌شوند.</div>
+    </div>
+
+    <div class="sec">✈️ <span data-t="t_mt">پروکسی تلگرام (MTProto)</span></div>
     <div class="card tight" id="mtCard"><div class="skel"></div><div class="skel" style="height:26px"></div></div>
 
     <div class="sec">📶 <span data-t="t_ips">آی‌پی تمیز اپراتورها</span></div>
@@ -427,11 +486,12 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
       <div class="rows" id="ipRows"><div class="empty"><div class="e">…</div></div></div>
     </div>
 
-    <div class="sec">📱 <span data-t="t_apps">برنامه‌های پیشنهادی</span></div>
-    <div class="card tight" id="appsCard"></div>
-
-    <div class="sec">📖 <span data-t="t_guide">آموزش اتصال</span></div>
-    <div class="card tight" id="guideCard"></div>
+    <div class="sec">📚 <span data-t="t_help">راهنما و برنامه‌ها</span></div>
+    <div class="card tight">
+      <div id="appsCard"></div>
+      <div style="height:1px;background:rgba(127,127,127,.15);margin:4px 0"></div>
+      <div id="guideCard"></div>
+    </div>
 
     <div class="sec">⚙️ <span data-t="t_set">تنظیمات و پشتیبانی</span></div>
     <div class="card tight">
@@ -454,9 +514,15 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
     <div class="sec">🛰 <span data-t="ad_warp">وارپ و اندپوینت‌ها</span></div>
     <div class="card" id="adWarpCard">
       <div id="adWarpStatus" style="margin-bottom:8px"><div class="skel"></div></div>
+      <div id="adScanStatus" style="display:none"></div>
       <div class="btnrow">
         <button class="btn primary" onclick="adEpsToggleAdd()">➕ <span data-t="ep_add">افزودن پوینت</span></button>
         <button class="btn ghost" onclick="adPingCheck()">🔎 <span data-t="ep_check">بررسی پینگ‌ها</span></button>
+      </div>
+      <div class="btnrow" style="margin-top:8px">
+        <button class="btn primary" onclick="adWarpScan(4)">🛰 <span>اسکن IPv4</span></button>
+        <button class="btn primary" onclick="adWarpScan(6)">🛰 <span>اسکن IPv6</span></button>
+        <button class="btn dark" onclick="adWarpScan(0)">🚀 <span data-t="ep_scan">اسکن کامل</span></button>
       </div>
       <div id="adEpsAdd" style="display:none;margin-top:10px">
         <textarea class="inp" id="adEpsAddTxt" rows="4" style="width:100%;font-size:12px;direction:ltr" placeholder="162.159.192.1:2408\n[2606:4700:d0::a29f:c001]:2408"></textarea>
@@ -494,6 +560,18 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
 </div></div>
 
 <div class="toast" id="toast"></div>
+
+<!-- ==================== join-lock overlay (V6.3) ==================== -->
+<div id="lockOverlay" style="display:none;position:fixed;inset:0;z-index:9999;background:var(--bg,#F2F2F7);backdrop-filter:blur(10px);display:none;align-items:center;justify-content:center;padding:20px">
+  <div class="card" style="max-width:340px;width:100%;text-align:center;padding:24px 18px">
+    <div style="font-size:44px" id="lockIcon">🔒</div>
+    <div style="font-weight:800;font-size:16px;margin:10px 0 6px" id="lockTitle">قفل عضویت</div>
+    <div style="color:var(--sub);font-size:13px;line-height:1.9" id="lockText"></div>
+    <a id="lockJoin" href="#" target="_blank" rel="noopener" class="btn primary" style="display:none;margin-top:14px;width:100%;text-align:center;text-decoration:none">🔓 عضویت / سابسکرایب</a>
+    <button class="btn dark" style="margin-top:8px;width:100%" onclick="lockVerify()">✅ بررسی و باز کردن</button>
+    <div style="color:var(--sub);font-size:11px;margin-top:10px">پس از عضویت، دکمه «بررسی» را بزنید.</div>
+  </div>
+</div>
 
 <script>
 "use strict";
@@ -542,6 +620,7 @@ const T = {
     fb_thanks:'ممنون! این اندپوینت برای همه کاربران اولویت گرفت 🇮🇷',
     fb_retry:'ثبت شد — اندپوینت تازه با اندپوینت دیگر ساخته می‌شود…',
     ep_add:'افزودن پوینت', ep_clear:'پاک کردن همه', ep_check:'بررسی پینگ‌ها',
+    ep_scan:'اسکن خودکار اندپوینت', ep_scan_busy:'اسکن در حال اجراست…', ep_scan_started:'اسکن تونل واقعی شروع شد — چند دقیقه طول می‌کشد', ep_scan_done:'اسکن کامل شد', ep_scan_none:'اسکنی در جریان نیست',
     ep_add_note:'هر پوینت با Handshake واقعی از سرور خود ربات بررسی می‌شود؛ پوینت‌های دستی شما همیشه اولویت اول تحویل هستند. بدون هیچ وابستگی به سرور ایران.',
     ep_gate:'حالت تحویل', ep_gate_ok:'مستقل (بدون سرور ایران)', ep_rank_note:'اولویت تحویل: ✋ دستی ادمین > ⚡ پینگ سرور — برای حذف روی 🗑 بزنید.',
     ep_ping_ok:'بررسی کامل شد — سالم:',
@@ -563,7 +642,7 @@ const T = {
     ig_hint:'<b>💡 واقعی و بدون لاگین:</b> پست‌های عمومی، ریلز، IGTV و کروسل — ویدیو و عکس با کیفیت اصلی.',
     ig_pick:'رسانه را انتخاب کنید', ig_dl:'⬇️ شروع دانلود', ig_ready:'✅ آماده — ذخیره فایل',
     ig_video:'ویدیو', ig_photo:'عکس', ig_owner:'دسته',
-    t_mt:'پروکسی تلگرام (MTProto)', t_ips:'آی‌پی تمیز اپراتورها', t_apps:'برنامه‌های پیشنهادی', t_guide:'آموزش اتصال', t_set:'تنظیمات و پشتیبانی',
+    t_mt:'پروکسی تلگرام (MTProto)', t_ips:'آی‌پی تمیز اپراتورها', t_help:'راهنما و برنامه‌ها', t_apps:'برنامه‌های پیشنهادی', t_guide:'آموزش اتصال', t_set:'تنظیمات و پشتیبانی',
     mt_connect:'🔌 اتصال', mt_hint:'روی دکمه «اتصال» بزنید تا مستقیم در تلگرام وصل شود؛ یا لینک را کپی کنید.',
     set_theme:'ظاهر برنامه', set_theme_s:'روشن، تیره یا خودکار', set_sup:'تماس با پشتیبانی', set_sup_s:'تلگرام',
     set_ticket:'ارسال پیام به مدیر', set_ticket_s:'مشکل یا پیشنهاد',
@@ -611,6 +690,7 @@ const T = {
     fb_thanks:'Thanks! This endpoint is now prioritized for everyone',
     fb_retry:'Noted — building a fresh config on a different endpoint…',
     ep_add:'Add endpoints', ep_clear:'Clear all', ep_check:'Check pings',
+    ep_scan:'Auto-scan endpoints', ep_scan_busy:'A scan is already running…', ep_scan_started:'Real-tunnel scan started — takes a few minutes', ep_scan_done:'Scan finished', ep_scan_none:'No scan running',
     ep_add_note:'Every endpoint is checked with a REAL handshake from the bot server itself; your manual IPs are always served first. Zero dependency on any Iran server.',
     ep_gate:'Delivery mode', ep_gate_ok:'Standalone (no Iran server)', ep_rank_note:'Delivery order: ✋ manual > ⚡ server ping — tap 🗑 to delete.',
     ep_ping_ok:'Check done — alive:',
@@ -632,7 +712,7 @@ const T = {
     ig_hint:'<b>💡 Real & login-free:</b> public posts, reels, IGTV and carousels — original-quality video and photos.',
     ig_pick:'Pick a media', ig_dl:'⬇️ Start download', ig_ready:'✅ Ready — save file',
     ig_video:'Video', ig_photo:'Photo', ig_owner:'Owner',
-    t_mt:'Telegram Proxy (MTProto)', t_ips:'Clean IPs by operator', t_apps:'Recommended apps', t_guide:'Connection guide', t_set:'Settings & support',
+    t_mt:'Telegram Proxy (MTProto)', t_ips:'Clean IPs by operator', t_help:'Guide & apps', t_apps:'Recommended apps', t_guide:'Connection guide', t_set:'Settings & support',
     mt_connect:'🔌 Connect', mt_hint:'Tap Connect to connect right inside Telegram, or copy the link.',
     set_theme:'Appearance', set_theme_s:'Light, dark or auto', set_sup:'Contact support', set_sup_s:'Telegram',
     set_ticket:'Message the admin', set_ticket_s:'Issue or suggestion',
@@ -720,6 +800,7 @@ async function api(path, opts = {}) {
   });
   let data = {};
   try { data = await res.json(); } catch (e) {}
+  if (res.status === 423 && data.locked) showLock(data);
   if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
   return data;
 }
@@ -780,12 +861,8 @@ async function boot() {
   try {
     S.bs = await api('/bootstrap');
     if (S.bs.lang) { S.lang = S.bs.lang; LS.setItem('av_lang', S.lang); applyLang(); }
-    if (S.bs.locked) {
-      $('heroTitle').textContent = S.bs.lock_type === 'tg' ? '🔒' : '🎬';
-      $('heroText').textContent = S.bs.lock_text || '';
-      $('heroStats').innerHTML = '<a class="pill" href="' + esc(S.bs.lock_url || '#') + '" style="text-decoration:none">🔓 Open / Unlock</a>';
-      return;
-    }
+    if (S.bs.locked) { showLock(S.bs); return; }
+    hideLock();
     const w = S.bs.warp || {};
     if (S.bs.brand) { S.brand = S.bs.brand; LS.setItem('av_brand', S.brand); $('brandTitle').textContent = S.brand; }
     $('heroStats').innerHTML =
@@ -853,49 +930,24 @@ async function generateWG() {
 }
 
 function renderWGResult(res) {
+  // V6.2 — link-first, synced with the bot delivery: ONE wireguard:// deep
+  // link + Hiddify download. No .conf files, no ✅/❌ feedback buttons.
   const box = $('wgResult');
   const ping = res.ping_ms ? Math.round(res.ping_ms) + ' ms' : '—';
   const link = res.wireguard_uri || '';
-  const awgConf = res.awg_conf || '';
-  const awgName = res.awg_filename || 'warp_awg.conf';
-  const conf = res.amnezia_conf || res.conf || '';
-  const fname = res.amnezia_filename || 'config.conf';
-  const dns = res.dns || '1.1.1.1';
-  // V5.0 dual-family: the other family (IPv4 <-> IPv6) stock + AWG confs
-  const isV4 = (res.ip_mode || 'ipv4') !== 'ipv6';
-  const fam = isV4 ? 'IPv6' : 'IPv4';
-  const otherStock = isV4 ? (res.conf_v6 || '') : (res.conf_v4 || '');
-  const otherAwg = isV4 ? (res.awg_v6 || '') : (res.awg_v4 || '');
-  const otherStockName = isV4 ? (res.amnezia_filename_v6 || 'warp_wg_ipv6.conf') : (res.amnezia_filename_v4 || 'warp_wg_ipv4.conf');
-  const otherAwgName = isV4 ? (res.awg_filename_v6 || 'warp_awg_ipv6.conf') : (res.awg_filename_v4 || 'warp_awg_ipv4.conf');
+  const isV6 = (res.ip_mode || 'ipv4') === 'ipv6';
   box.innerHTML = '<div class="card">'
-    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="badge b-ok"><span class="dot"></span>' + esc(tr('r_ready')) + '</span><span class="badge b-acc">WARP 🌐</span><span class="badge b-warn">⚡ ' + esc(ping) + '</span><span class="badge b-ok">🛡 AWG</span>' + (res.ir_ok ? '<span class="badge b-ok">🇮🇷</span>' : '') + '</div>'
-    + '<div class="epbox"><div class="e">' + esc(res.endpoint || '') + '</div><button class="iconbtn" onclick="copyText(\'' + esc(res.endpoint || '').replace(/'/g, '') + '\')">📋</button></div>'
-    + (res.endpoint_v4 && res.endpoint_v6 ? '<div class="kv" style="margin-top:6px"><span class="k">IPv4 / IPv6</span><span class="v"><code class="k">' + esc(res.endpoint_v4 + '  |  ' + res.endpoint_v6) + '</code></span></div>' : '')
-    + '<div class="kv"><span class="k">' + esc(tr('r_dns')) + '</span><span class="v"><code class="k">' + esc(dns) + '</code></span></div>'
-    + (link ? '<div style="height:10px"></div><button class="btn primary" onclick="copyText(window.__wglb, undefined)">' + esc(tr('r_copy')) + '</button>' : '')
-    + (awgConf ? '<div style="height:10px"></div><button class="btn dark" onclick="dlBlob(window.__wgaf, window.__wgac) || toast(tr(\'copy_fail\'))">' + esc(tr('r_awgconf')) + '</button>' : '')
-    + (conf ? '<div style="height:10px"></div><div class="btnrow"><button class="btn ghost" onclick="dlBlob(window.__wgf, window.__wgc) || toast(tr(\'copy_fail\'))">' + esc(tr('r_conf')) + '</button><button class="btn subtle" onclick="copyText(window.__wgc, undefined)">' + esc(tr('r_copyconf')) + '</button></div>' : '')
-    + (otherStock ? '<div style="height:10px"></div><div class="btnrow"><button class="btn ghost" onclick="dlBlob(window.__wgOS, window.__wgOSN) || toast(tr(\'copy_fail\'))">⬇️ WG ' + fam + '</button><button class="btn ghost" onclick="dlBlob(window.__wgOA, window.__wgOAN) || toast(tr(\'copy_fail\'))">⬇️ AWG ' + fam + ' (Amnezia)</button></div>' : '')
-    + '<div style="height:10px"></div><div class="btnrow"><button class="btn ghost" onclick="wgFeedback(1)">✅ ' + esc(tr('fb_ok')) + '</button><button class="btn ghost" onclick="wgFeedback(0)">❌ ' + esc(tr('fb_bad')) + '</button></div>'
+    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><span class="badge b-ok"><span class="dot"></span>' + esc(tr('r_ready')) + '</span><span class="badge b-acc">' + (isV6 ? '🌀 IPv6' : '✅ IPv4') + '</span><span class="badge b-warn">⚡ ' + esc(ping) + '</span><span class="badge b-ok">🛡 AWG</span>' + (res.ir_ok ? '<span class="badge b-ok">🇮🇷</span>' : '') + '</div>'
+    + '<div class="epbox"><div class="e">' + esc(res.endpoint || '') + '</div><button class="iconbtn" onclick="copyText(window.__wg_ep, undefined)">📋</button></div>'
+    + '<div class="kv"><span class="k">' + esc(tr('r_dns')) + '</span><span class="v"><code class="k">' + esc(res.dns || '1.1.1.1') + '</code></span></div>'
+    + (link ? '<div style="height:12px"></div><button class="btn primary" onclick="copyText(window.__wglb, undefined)">' + esc(tr('r_copy')) + '</button>'
+             + '<div style="height:8px"></div><button class="btn dark" onclick="saveFile(\'https://github.com/hiddify/hiddify-app/releases/latest\')">📲 Hiddify — دانلود / Download</button>' : '')
     + '<div class="divider"></div>'
     + '<div class="note blue">📱 ' + esc(appsText(S.wg.platform)) + '</div>'
     + '<div class="note">📚 ' + esc(tr('guide_import')) + '</div>'
     + '</div>';
-  window.__wglb = link; window.__wgc = conf; window.__wgf = fname;
-  window.__wgac = awgConf; window.__wgaf = awgName; window.__wg_ep = res.endpoint || '';
-  window.__wgOS = otherStock; window.__wgOSN = otherStockName;
-  window.__wgOA = otherAwg; window.__wgOAN = otherAwgName;
+  window.__wglb = link; window.__wg_ep = res.endpoint || '';
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-}
-
-async function wgFeedback(ok) {
-  const ep = window.__wg_ep || '';
-  if (!ep) return;
-  haptic();
-  try { await api('/warp/feedback', { method: 'POST', body: { endpoint: ep, ok: !!ok } }); } catch (e) {}
-  if (ok) { toast(tr('fb_thanks')); }
-  else { toast(tr('fb_retry')); wgGen(); }
 }
 
 function saveFile(u) {
@@ -1169,7 +1221,7 @@ async function loadIps() {
   c.innerHTML = '<div class="skel"></div><div class="skel" style="height:26px"></div>';
   try {
     const d = await api('/ips?op=' + S.op);
-    const ips = (d.ips || []).slice(0, 8);
+    const ips = (d.ips || []).slice(0, 5);
     if (!ips.length) { c.innerHTML = '<div class="empty"><div class="e">📶</div>' + esc(tr('no_ips')) + '</div>'; return; }
     let rows = '';
     ips.forEach((x) => {
@@ -1366,6 +1418,43 @@ async function adPingCheck() {
   } catch (e) { toast(e.message || tr('generic_err')); }
 }
 
+let _adScanPoll = null;
+
+async function adWarpScan(fam) {
+  if (!S.isAdmin) return;
+  haptic();
+  const family = (fam === 4 || fam === 6) ? String(fam) : 'all';
+  try {
+    const r = await api('/admin/warp/scan', { method: 'POST', body: { family } });
+    if (!r.ok) { toast(r.error || tr('generic_err')); return; }
+    if (r.status === 'already_running') { toast('⏳ ' + tr('ep_scan_busy')); }
+    else toast('🚀 ' + tr('ep_scan_started'));
+    if (_adScanPoll) clearInterval(_adScanPoll);
+    _adScanPoll = setInterval(adScanPoll, 2500);
+    adScanPoll();
+  } catch (e) { toast(e.message || tr('generic_err')); }
+}
+
+async function adScanPoll() {
+  if (!S.isAdmin) return;
+  const el = $('adScanStatus');
+  try {
+    const d = await api('/admin/warp/scan');
+    const t = (d.telemetry || {});
+    const pct = Math.max(0, Math.min(100, Math.round(t.progress_pct || 0)));
+    if (el && t.is_scanning) {
+      el.style.display = 'block';
+      el.innerHTML = '<div class="card tight" style="margin-bottom:10px">'
+        + '<div style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:13px">🛰 <span>' + esc(t.stage_label || '…') + '</span><span style="margin-inline-start:auto;color:var(--acc)">' + pct + '%</span></div>'
+        + '<div class="prog" style="margin-top:8px"><i style="width:' + pct + '%"></i></div>'
+        + '</div>';
+    } else {
+      if (el) { el.style.display = 'none'; el.innerHTML = ''; }
+      if (_adScanPoll) { clearInterval(_adScanPoll); _adScanPoll = null; adLoadEps(); adminOverview(); }
+    }
+  } catch (e) {}
+}
+
 async function adLoadUsers(page) {
   if (!S.isAdmin) return;
   const q = ($('adUserQ') && $('adUserQ').value || '').trim();
@@ -1413,6 +1502,259 @@ async function adUserAction(uid, action) {
       adminOverview();
     } else toast(r.error || tr('generic_err'));
   } catch (e) { toast(e.message || tr('generic_err')); }
+}
+
+/* ============================ toolbox hub ============================ */
+const TB_TOOLS = {
+  pick:     { icon: '🔄', t: 'تبدیل فرمت فایل‌ها', s: '۶۰+ فرمت — صوت 🎵 ویدیو 🎬 عکس 🖼 سند 📄', accept: '' },
+  mp3:      { icon: '🎬', t: 'ویدیو به MP3', s: 'صدا به‌صورت خودکار استخراج می‌شود — MP3 با کیفیت ۱۹۲k', accept: 'video/*' },
+  compress: { icon: '🗜', t: 'فشرده‌سازی عکس', s: 'حجم تا ~۹۰٪ کم می‌شود — با حفظ کیفیت', accept: 'image/*' },
+  pdf:      { icon: '📄', t: 'عکس به PDF', s: 'عکس به یک فایل PDF مرتب تبدیل می‌شود', accept: 'image/*' },
+  gif:      { icon: '🌀', t: 'ساخت GIF از ویدیو', s: '۲۰ ثانیه اول ویدیو به GIF باکیفیت تبدیل می‌شود', accept: 'video/*' },
+  trim:     { icon: '✂️', t: 'برش ویدیو / صوت', s: 'بخش ابتدایی فایل را کوتاه کن — بدون افت کیفیت', accept: 'video/*,audio/*' },
+  minfo:    { icon: '📊', t: 'اطلاعات فایل', s: 'مدت، رزولوشن، کدک و حجم فایل', accept: '' },
+  p2i:      { icon: '🖼', t: 'PDF به عکس', s: 'صفحه اول PDF به عکس JPG باکیفیت تبدیل می‌شود', accept: 'application/pdf' },
+};
+let CV = { jid: null, name: '', size: 0, fmt: null, mode: 'pick', poll: null, elT: null };
+
+function tbTool(mode) {
+  const t = TB_TOOLS[mode] || TB_TOOLS.pick;
+  CV.mode = mode;
+  haptic();
+  $('tbTools').style.display = 'none';
+  $('pwdBox').style.display = 'none';
+  $('cvWork').style.display = 'block';
+  $('cvIcon').textContent = t.icon;
+  $('cvTitle').textContent = t.t;
+  $('cvSub').textContent = t.s;
+  $('cvFile').accept = t.accept || '';
+  cvReset(true);
+}
+
+function tbHome() {
+  haptic();
+  $('tbTools').style.display = '';
+  $('cvWork').style.display = 'none';
+  $('pwdBox').style.display = 'none';
+  CV.mode = 'pick';
+  cvReset(true);
+}
+
+function cvPickFile() { haptic(); $('cvFile').click(); }
+
+/* ============================ password generator ============================ */
+let PWD = { len: 16, sym: true, val: '' };
+
+function pwdOpen() {
+  haptic();
+  $('tbTools').style.display = 'none';
+  $('cvWork').style.display = 'none';
+  $('pwdBox').style.display = 'block';
+}
+function pwdSegOn(box, idx) {
+  const el = $(box);
+  if (!el) return;
+  el.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i === idx));
+}
+function pwdSetLen(n) { PWD.len = n; pwdSegOn('segPwdLen', [8, 12, 16, 24].indexOf(n)); haptic(); }
+function pwdSetSym(v) { PWD.sym = v; pwdSegOn('segPwdSym', v ? 0 : 1); haptic(); }
+function pwdRand(max) {
+  const a = new Uint32Array(1);
+  if (window.crypto && crypto.getRandomValues) { crypto.getRandomValues(a); return a[0] % max; }
+  return Math.floor(Math.random() * max);
+}
+function pwdGen() {
+  const base = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const syms = '!@#$%^&*()-_=+?';
+  const pool = PWD.sym ? base + syms : base;
+  let pw = '';
+  for (let i = 0; i < PWD.len; i++) pw += pool[pwdRand(pool.length)];
+  PWD.val = pw;
+  $('pwdVal').textContent = pw;
+  $('pwdOut').style.display = 'block';
+  haptic();
+}
+function pwdCopy() {
+  if (!PWD.val) return;
+  copyText(PWD.val, '📋 رمز کپی شد');
+}
+
+/* ============================ join-lock screen ============================ */
+let LOCK = null;
+function showLock(bs) {
+  LOCK = bs || {};
+  const fa = S.lang === 'fa';
+  const tg = LOCK.lock_type === 'tg';
+  $('lockIcon').textContent = tg ? '🔒' : '🎬';
+  $('lockTitle').textContent = tg ? (fa ? 'قفل کانال تلگرام' : 'Telegram Channel Lock') : (fa ? 'حمایت یوتیوب' : 'YouTube Support');
+  $('lockText').textContent = LOCK.lock_text || (fa ? 'برای استفاده از ربات ابتدا عضو شوید.' : 'Join first to use the bot.');
+  const j = $('lockJoin');
+  if (LOCK.lock_url) { j.href = LOCK.lock_url; j.style.display = 'block'; } else { j.style.display = 'none'; }
+  $('lockOverlay').style.display = 'flex';
+}
+function hideLock() { const o = $('lockOverlay'); if (o) o.style.display = 'none'; LOCK = null; }
+async function lockVerify() {
+  haptic();
+  try {
+    if (LOCK && LOCK.lock_type === 'yt') await api('/lock/verify', { method: 'POST', body: {} });
+    S.bs = await api('/bootstrap');
+    if (S.bs.locked) {
+      showLock(S.bs);
+      toast(S.lang === 'fa' ? '⚠️ هنوز باز نشده — ابتدا عضو شوید' : '⚠️ Still locked — join first');
+    } else { hideLock(); boot(); }
+  } catch (e) { toast(e.message || 'خطا'); }
+}
+
+
+function cvFileChosen(inp) {
+  const f = inp.files && inp.files[0];
+  if (!f) return;
+  if (f.size > 95 * 1024 * 1024) { toast('⚠️ حداکثر حجم ۹۵MB است'); return; }
+  haptic();
+  CV = { jid: null, name: f.name, size: f.size, fmt: null, mode: CV.mode, poll: null, elT: null };
+  const fi = $('cvFileInfo');
+  fi.style.display = 'block';
+  fi.innerHTML = '<div class="kv"><span class="k">📎 فایل</span><span class="v"><b>' + esc(f.name) + '</b> — ' + (f.size / 1048576).toFixed(2) + 'MB</span></div>'
+    + '<div class="prog" style="margin-top:8px"><i id="cvUpBar" style="width:0%"></i></div>'
+    + '<div class="prostats"><span id="cvUpMsg">⏳ در حال آپلود…</span><span id="cvUpPct">0%</span></div>';
+  ['cvFormats', 'cvProgress', 'cvResult'].forEach((id) => { const el = $(id); if (el) el.style.display = 'none'; });
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', API + '/tools/convert/upload');
+  try { if (TG && TG.initData) xhr.setRequestHeader('X-Telegram-Init-Data', TG.initData); } catch (e) {}
+  xhr.upload.onprogress = (ev) => {
+    if (!ev.lengthComputable) return;
+    const p = Math.round(ev.loaded / ev.total * 100);
+    const b = $('cvUpBar'), t = $('cvUpPct');
+    if (b) b.style.width = p + '%';
+    if (t) t.textContent = p + '%';
+  };
+  xhr.onload = () => {
+    let d = {};
+    try { d = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status === 200 && d.ok) {
+      CV.jid = d.jid;
+      if (CV.mode === 'pick') cvShowTargets(d);
+      else if (CV.mode === 'trim') cvShowTrim();
+      else cvStart(CV.mode);
+    }
+    else {
+      const m = $('cvUpMsg');
+      if (m) m.textContent = '❌ ' + (d.error || 'آپلود ناموفق');
+      toast(d.error || 'آپلود ناموفق');
+    }
+  };
+  xhr.onerror = () => { const m = $('cvUpMsg'); if (m) m.textContent = '❌ خطای شبکه'; };
+  const fd = new FormData();
+  fd.append('file', f);
+  xhr.send(fd);
+}
+
+function cvShowTargets(d) {
+  const box = $('cvFormats');
+  const label = (S.lang === 'en' && d.cat_label_en) ? d.cat_label_en : (d.cat_label || '');
+  let rows = '<div style="font-weight:800;margin:12px 0 8px">✅ ' + esc(label) + ' دریافت شد — <b>🎯 فرمت مقصد:</b></div>'
+    + '<div style="display:flex;flex-wrap:wrap;gap:7px">';
+  (d.targets || []).forEach((t) => {
+    rows += '<button class="btn ghost" style="width:auto;padding:9px 12px;font-size:12.5px;margin:0" onclick="cvStart(\'' + t.f + '\')">' + esc(t.l) + '</button>';
+  });
+  rows += '</div>';
+  box.innerHTML = rows;
+  box.style.display = 'block';
+}
+
+function cvShowTrim() {
+  const box = $('cvFormats');
+  const btn = (fmt, lbl) => '<button class="btn ghost" style="width:auto;padding:9px 12px;font-size:12.5px;margin:0" onclick="cvStart(\'' + fmt + '\')">' + lbl + '</button>';
+  box.innerHTML = '<div style="font-weight:800;margin:12px 0 8px">✅ فایل دریافت شد — <b>⏱ چقدر از ابتدا نگه داریم؟</b></div>'
+    + '<div style="display:flex;flex-wrap:wrap;gap:7px">'
+    + btn('cut30', '۳۰ ثانیه') + btn('cut60', '۱ دقیقه') + btn('cut120', '۲ دقیقه') + btn('cut300', '۵ دقیقه')
+    + '</div>';
+  box.style.display = 'block';
+}
+
+function cvShowInfo(info) {
+  const box = $('cvResult');
+  const i = info || {};
+  const mb = ((i.size || 0) / 1048576).toFixed(2);
+  const rows = [
+    ['📎 فایل', esc(i.name || '')],
+    ['📦 حجم', mb + 'MB'],
+    ['⏱ مدت', esc(i.duration_label || '—')],
+    ['🎞 فرمت', esc(String(i.format || '').split(',')[0] || '—')],
+  ];
+  if (i.video) rows.push(['🎬 ویدیو', esc(String(i.video.codec || '').toUpperCase()) + ' — ' + (i.video.w || '?') + '×' + (i.video.h || '?') + (i.video.fps ? ' — ' + i.video.fps + 'fps' : '')]);
+  if (i.audio) rows.push(['🎵 صدا', esc(String(i.audio.codec || '').toUpperCase()) + ' — ' + esc(String(i.audio.rate || '?')) + 'Hz']);
+  if (i.bitrate_kbps) rows.push(['📡 بیت‌ریت', '~' + i.bitrate_kbps + ' kbps']);
+  const kv = rows.map((r) => '<div class="kv"><span class="k">' + r[0] + '</span><span class="v">' + r[1] + '</span></div>').join('');
+  box.innerHTML = '<div class="card tight" style="box-shadow:none;margin-bottom:8px"><div style="font-weight:800;margin-bottom:6px">📊 اطلاعات فایل</div>' + kv + '</div>'
+    + '<button class="btn ghost" style="width:100%" onclick="cvReset(true)">🔄 فایل دیگر</button>';
+  box.style.display = 'block';
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
+}
+
+function cvStart(fmt) {
+  if (!CV.jid) return;
+  haptic();
+  CV.fmt = fmt;
+  const lbl = (CV.mode !== 'pick' && TB_TOOLS[CV.mode]) ? TB_TOOLS[CV.mode].t : fmt.toUpperCase();
+  const pr = $('cvProgress');
+  pr.style.display = 'block';
+  pr.innerHTML = '<div style="font-weight:800;font-size:13px">🔄 در حال اجرا: <b>' + esc(lbl) + '</b>…</div>'
+    + '<div class="prog" style="margin-top:8px"><i id="cvBar" style="width:8%"></i></div>'
+    + '<div class="prostats"><span id="cvStage">⏳ آماده‌سازی موتور تبدیل…</span><span id="cvEl">0s</span></div>';
+  $('cvResult').style.display = 'none';
+  api('/tools/convert/start', { method: 'POST', body: { jid: CV.jid, fmt } }).catch((e) => toast(e.message || tr('generic_err')));
+  let sec = 0;
+  if (CV.elT) clearInterval(CV.elT);
+  CV.elT = setInterval(() => { sec++; const x = $('cvEl'); if (x) x.textContent = sec + 's'; }, 1000);
+  if (CV.poll) clearInterval(CV.poll);
+  CV.poll = setInterval(cvPoll, 2000);
+  cvPoll();
+}
+
+async function cvPoll() {
+  if (!CV.jid) return;
+  try {
+    const d = await api('/tools/convert/status?jid=' + encodeURIComponent(CV.jid));
+    const c = d.conv || {};
+    if (c.status === 'working') {
+      const bar = $('cvBar'), st = $('cvStage');
+      if (bar) bar.style.width = Math.min(92, (parseInt(bar.style.width, 10) || 8) + 6) + '%';
+      if (st) st.textContent = '🔄 موتور تبدیل در حال کار…';
+      return;
+    }
+    clearInterval(CV.poll); CV.poll = null;
+    clearInterval(CV.elT);
+    $('cvProgress').style.display = 'none';
+    if (c.status === 'done') cvShowResult(c);
+    else if (c.status === 'done_info') cvShowInfo(c.info);
+    else if (c.status === 'error') toast('❌ ' + (c.error || 'تبدیل ناموفق — فرمت دیگری را امتحان کنید'));
+  } catch (e) {}
+}
+
+function cvShowResult(c) {
+  const box = $('cvResult');
+  const mb = ((c.size || 0) / 1048576).toFixed(2);
+  const url = API + '/tools/convert/file?jid=' + encodeURIComponent(CV.jid);
+  box.innerHTML = '<div class="card tight" style="box-shadow:none;margin-bottom:8px">'
+    + '<div style="font-weight:800;margin-bottom:6px">✅ تبدیل انجام شد!</div>'
+    + '<div class="kv"><span class="k">📎 فایل</span><span class="v"><b>' + esc(c.out_name || '') + '</b> — ' + mb + 'MB — ⏱ ' + esc(String(c.elapsed || 0)) + 's</span></div>'
+    + '</div>'
+    + '<button class="btn primary" style="width:100%" onclick="saveFile(\'' + url + '\')">⬇️ دانلود فایل</button>'
+    + '<button class="btn ghost" style="width:100%;margin-top:8px" onclick="cvReset(true)">🔄 فایل دیگر</button>';
+  box.style.display = 'block';
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
+}
+
+function cvReset(keepMode) {
+  if (CV.poll) clearInterval(CV.poll);
+  if (CV.elT) clearInterval(CV.elT);
+  CV = { jid: null, name: '', size: 0, fmt: null, mode: keepMode ? CV.mode : 'pick', poll: null, elT: null };
+  $('cvFile').value = '';
+  ['cvFileInfo', 'cvFormats', 'cvProgress', 'cvResult'].forEach((id) => { const el = $(id); if (el) { el.style.display = 'none'; el.innerHTML = ''; } });
+  haptic();
 }
 
 /* ============================ boot ============================ */

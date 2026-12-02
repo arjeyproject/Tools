@@ -45,24 +45,19 @@ def kb(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
 
 
 def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "fa", webapp_url: str = "") -> InlineKeyboardMarkup:
-    """V4.1 — clean menu: WG maker, MTProto (was Mini App row), Mini App (was MTProto spot),
-    YouTube downloader, apps/guide, support/lang."""
+    """V6.2 — minimal menu: WG maker, MTProto, downloaders, support/lang.
+    Apps / guide / clean-IPs / mini-app live inside the Mini App only
+    (the button was removed from the bot menu; the app itself is still served)."""
+    del webapp_url, has_panel  # signature kept for callers
     if lang == "en":
         rows = [
             [btn("🛡️ Free WireGuard Config Maker", callback_data="wg:home", style="success")],
             [btn("✈️ Telegram Proxy (MTProto)", callback_data="m:mtproto", style="danger")],
-        ]
-        mid_row: list[InlineKeyboardButton] = []
-        if webapp_url.startswith("https://"):
-            mid_row.append(btn("🌐 Mini App", web_app=WebAppInfo(url=webapp_url), style="primary"))
-        mid_row.append(btn("📶 Clean IPs by Operator", callback_data="m:isp", style="primary"))
-        rows.append(mid_row)
-        rows.extend([
             [btn("🎬 YouTube Downloader", callback_data="yt:open", style="success"),
              btn("📸 Instagram Downloader", callback_data="ig:open", style="success")],
-            [btn("📱 Apps", callback_data="m:apps", style="primary"), btn("📖 Guide", callback_data="m:guide", style="primary")],
+            [btn("🧰 Toolbox", callback_data="tb:home", style="primary")],
             [btn("💬 Support", callback_data="m:support", style="primary"), btn("🇮🇷 فارسی", callback_data="m:lang", style="primary")],
-        ])
+        ]
         if is_admin:
             rows.append([btn("🛠️ Admin Panel", callback_data="adm:home", style="danger")])
         return kb(rows)
@@ -70,18 +65,11 @@ def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "f
     rows = [
         [btn("🛡️ کانفیگ‌ساز رایگان وایرگارد", callback_data="wg:home", style="success")],
         [btn("✈️ پروکسی تلگرام (MTProto)", callback_data="m:mtproto", style="danger")],
-    ]
-    mid_row_fa: list[InlineKeyboardButton] = []
-    if webapp_url.startswith("https://"):
-        mid_row_fa.append(btn("🌐 مینی‌اپ", web_app=WebAppInfo(url=webapp_url), style="primary"))
-    mid_row_fa.append(btn("📶 آی‌پی تمیز اپراتورها", callback_data="m:isp", style="primary"))
-    rows.append(mid_row_fa)
-    rows.extend([
         [btn("🎬 دانلودر یوتیوب", callback_data="yt:open", style="success"),
          btn("📸 اینستاگرام دانلودر", callback_data="ig:open", style="success")],
-        [btn("📱 برنامه‌ها", callback_data="m:apps", style="primary"), btn("📖 آموزش اتصال", callback_data="m:guide", style="primary")],
+        [btn("🧰 جعبه ابزار", callback_data="tb:home", style="primary")],
         [btn("💬 پشتیبانی", callback_data="m:support", style="primary"), btn("🌐 English", callback_data="m:lang", style="primary")],
-    ])
+    ]
     if is_admin:
         rows.append([btn("🛠️ پنل مدیریت", callback_data="adm:home", style="danger")])
     return kb(rows)

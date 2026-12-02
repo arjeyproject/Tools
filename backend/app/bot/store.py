@@ -47,6 +47,7 @@ class PersistentHubStore:
             "manual_operator_ips": {"mci": [], "mtn": [], "mkh": []},
             "warp_v4_pool": [], "warp_v6_pool": [], "warp_wg_pool": [], "warp_probe_device": None, "proxy_ip_pool": [],
             "warpscout_last": None, "ir_log": [], "wg_last": {},
+            "warp_builtin_op_votes": {},
             "gate_health": None,
             "ir_urgent": [], "ir_urgent_results": {}, "worker_last_seen": None,
             "support_tickets": [],

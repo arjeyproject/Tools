@@ -27,8 +27,10 @@ from app.bot.warp_builder import (
     BUILTIN_V6_ENDPOINTS,
     OFFICIAL_WARP_IPV6_ENDPOINTS,
     OFFICIAL_WARP_PEER_PUBKEY,
+    OPERATOR_BUILTIN_ENDPOINTS,
     format_endpoint_hostport,
     generate_x25519_keypair,
+    operator_candidates,
     register_real_warp_device,
     split_endpoint,
 )
@@ -94,13 +96,24 @@ def _num_or_inf(v: Any) -> float:
         return 9e9
 
 
-def _rank_pooled(x: dict[str, Any]):
-    """V5.0 global pool ranking — lab-verified official endpoints first.
+def _valid_endpoint(ep: Any) -> bool:
+    """V6.0 regex + range validation — a pool entry whose endpoint is not a
+    well-formed IP:Port / [v6]:Port can never reach a user config."""
+    from app.bot.warp_builder import is_valid_endpoint
+    return is_valid_endpoint(str(ep or ""))
 
-    1. builtin official endpoints (engage anycast, full-tunnel verified from an
-       Iranian vantage point) — the safest default on unknown carrier networks
+
+def _rank_pooled(x: dict[str, Any]):
+    """V6.0 global pool ranking — Iran-verified scanner endpoints first.
+
+    The Iranian worker's contract ("only endpoints that answer from Iran end
+    up flagged ir_ok and float to the top of every user config") is restored:
+
+    1. Iran-verified entries (real probe from an Iranian vantage point), by Iran rtt
     2. admin-pinned / manual entries that have NOT failed feedback tests
-    3. Iran-verified entries (real probe from an Iranian vantage point), by Iran rtt
+    3. builtin official endpoints (engage anycast) — now the FALLBACK, not the
+       leader: they are never probed from Iran, so they must not outrank
+       endpoints that Iran just verified
     4. everything else, by server-side tunnel ping / latency
     """
     enabled = x.get("enabled", True)
@@ -118,18 +131,41 @@ def _rank_pooled(x: dict[str, Any]):
     # 40% loss is far worse than an 80ms one with 0% loss (Iran bench data).
     loss = float(x.get("loss_pct") or 0)
     if not enabled:
-        tier = 3
-    elif builtin:
-        tier = -1  # V5.0: official engage anycast always leads delivery
+        tier = 4
+    elif ir_ok and ir_rtt < 9e8:
+        tier = 0   # V6.0: scanner/Iran-verified endpoints lead delivery
     elif pinned and fails < 2:
-        tier = 0
-    elif ir_ok:
         tier = 1
+    elif builtin:
+        tier = 2   # V6.0: official engage anycast = safe fallback
     else:
-        tier = 2
+        tier = 3
     # an Iran-verified rtt is as real a latency signal as the server-side ping
     ping_eff = min(ping, ir_rtt) + (loss * 1000.0 if loss > 0 else 0.0)
-    return (tier, 0 if trust else 1, ir_rtt if tier == 1 else 0, ping_eff, fails)
+    return (tier, 0 if trust else 1, ir_rtt if tier == 0 else 0, ping_eff, fails)
+
+
+def _op_votes(entry: dict[str, Any], op: str) -> tuple[int, int]:
+    """Per-network feedback tallies stored on a pool entry (V6.3)."""
+    v = (entry.get("op_votes") or {}).get(op) or {}
+    try:
+        ok_n = int(v.get("ok") or 0)
+    except Exception:
+        ok_n = 0
+    try:
+        bad_n = int(v.get("bad") or 0)
+    except Exception:
+        bad_n = 0
+    return ok_n, bad_n
+
+
+# V6.3 cold-start affinity: the engage anycast family (162.159.192.0/22) is
+# field-degraded on these networks. Until that operator's users vote an
+# engage relay OK, scanned engage entries sink BELOW the operator's proven
+# built-in relays (188.114.x family) in pick_operator_endpoint.
+_COLD_DEGRADED_PREFIXES: dict[str, tuple[str, ...]] = {
+    "mtn": ("162.159.192.", "162.159.193.", "162.159.194.", "162.159.195."),
+}
 
 
 async def _handshake_probe_multi(host: str, port: int, priv: str, peer: str, reserved: list[int] | None, attempts: int = 2) -> tuple[bool, float | None]:
@@ -189,6 +225,48 @@ class BackgroundScannerEngine:
             },
         }
         self._purge_restricted_ips()
+        # V6.1 one-time repair: the old pipeline probed IPv6 endpoints from
+        # IPv4-only hosts, quarantining every v6 entry (ir_fails 3-4). Undo it.
+        if not self.store.data["settings"].get("v61_v6_unquarantine_done"):
+            fixed = 0
+            for key in ("manual_warp_v6_pool", "warp_v6_pool"):
+                for e in self.store.data.get(key, []):
+                    if int(e.get("ir_fails") or 0) >= 3:
+                        e["ir_fails"] = 0
+                        e["ir_ok"] = None
+                        e["enabled"] = True
+                        fixed += 1
+            self.store.data["settings"]["v61_v6_unquarantine_done"] = True
+            if fixed:
+                self.store.save()
+            logger.info("V6.1 v6 unquarantine: %d endpoints restored", fixed)
+        # V6.1: keep the v6 pool non-empty — official engage AAAA relays as the
+        # alternative-path baseline (no scan host has v6 egress; the phone is
+        # the judge via the ❌ feedback button, and virtual builtin entries back
+        # delivery even if this pool is emptied again).
+        if not self.store.data.get("warp_v6_pool"):
+            now = datetime.now(timezone.utc)
+            self.store.data["warp_v6_pool"] = [
+                {"endpoint": ep, "ip_version": 6, "enabled": True,
+                 "source": "official", "tested_at": now.isoformat()}
+                for ep in BUILTIN_V6_ENDPOINTS
+            ]
+            self.store.save()
+            logger.info("V6.1 seeded %d official IPv6 endpoints", len(BUILTIN_V6_ENDPOINTS))
+
+    async def kick_admin_scan(self, trigger: str = "admin_btn") -> dict[str, Any]:
+        """Fire-and-forget scan kickoff for the admin panel button."""
+        if self.is_scanning or self._scan_lock.locked():
+            return {"ok": False, "status": "already_running", "telemetry": self.get_scanner_telemetry()}
+
+        async def _run() -> None:
+            try:
+                await self.run_warpscout_scan_cycle(trigger=trigger)
+            except Exception:
+                logger.exception("admin-kick scan error")
+
+        asyncio.create_task(_run(), name="admin_scan_kick")
+        return {"ok": True, "status": "started", "telemetry": self.get_scanner_telemetry()}
 
     def _purge_restricted_ips(self) -> None:
         changed = False
@@ -682,14 +760,16 @@ class BackgroundScannerEngine:
                 self.current_stage = "idle"
 
     def _merge_warpscout_pool(self, family: int, entries: list[dict[str, Any]]) -> None:
-        """Merge warpscout entries into the scanned WARP pool (pinned/Iran-verified stay first)."""
+        """Merge warpscout entries into the scanned WARP pool (Iran-verified/pinned stay first).
+        V6.0: only regex-valid endpoints merge — scanner output can never put a
+        broken/empty endpoint into a pool."""
         key = f"warp_v{family}_pool"
         existing = self.store.data.get(key, [])
         seen = set()
         merged: list[dict[str, Any]] = []
         for e in entries + existing:
             ep = e.get("endpoint")
-            if not ep or ep in seen:
+            if not ep or ep in seen or not _valid_endpoint(ep):
                 continue
             seen.add(ep)
             e.setdefault("enabled", True)
@@ -754,23 +834,26 @@ class BackgroundScannerEngine:
     def _family_candidates(self, family: int) -> list[dict[str, Any]]:
         """Merged, globally ranked candidates for a family.
 
-        V5.0: lab-verified BUILTIN official endpoints (engage anycast) are
-        seeded as virtual tier-(-1) entries ahead of manual/scanned pools.
-        They are not store-backed, so no audit can ever delete them and the
-        background probe never rewrites them."""
+        V6.1: family 6 is BACK as the alternative path (explicit user tap).
+        The scan hosts have no IPv6 egress, so v6 candidates cannot be
+        tunnel-verified server-side — official engage AAAA endpoints are seeded
+        as virtual entries (ranked LAST) behind anything the admin pinned or a
+        scan merged. The phone itself is the judge (feedback demotes).
+        Every candidate must pass regex endpoint validation."""
         merged: list[dict[str, Any]] = []
         seen: set[str] = set()
         for ep in (BUILTIN_V4_ENDPOINTS if family == 4 else BUILTIN_V6_ENDPOINTS):
-            merged.append({
-                "endpoint": ep, "ip_version": family, "builtin": True,
-                "source": "official", "enabled": True, "alive": True,
-                "latency_ms": None, "manual": False, "pinned": False,
-            })
-            seen.add(ep)
+            if ep not in seen and _valid_endpoint(ep):
+                merged.append({
+                    "endpoint": ep, "ip_version": family, "builtin": True,
+                    "source": "official", "enabled": True, "alive": True,
+                    "latency_ms": None, "manual": False, "pinned": False,
+                })
+                seen.add(ep)
         for src in (self.store.data.get(f"manual_warp_v{family}_pool", []), self.store.data.get(f"warp_v{family}_pool", [])):
             for e in src:
                 ep = e.get("endpoint")
-                if not ep or ep in seen:
+                if not ep or ep in seen or not _valid_endpoint(ep):
                     continue
                 seen.add(ep)
                 e.setdefault("enabled", True)
@@ -778,12 +861,13 @@ class BackgroundScannerEngine:
         merged.sort(key=_rank_pooled)
         return merged
 
-    def get_best_warp_endpoints(self) -> tuple[str, str, float | None]:
-        """Ranked first choice per family (pinned/manual -> Iran-verified -> scanned)."""
-        c4, c6 = self._family_candidates(4), self._family_candidates(6)
+    def get_best_warp_endpoints(self) -> tuple[str, str | None, float | None]:
+        """Ranked first choice per family (Iran-verified -> pinned -> builtin)."""
+        c4 = self._family_candidates(4)
         ep4 = c4[0]["endpoint"] if c4 else "162.159.192.1:2408"
-        ep6 = c6[0]["endpoint"] if c6 else OFFICIAL_WARP_IPV6_ENDPOINTS[0]
-        ping = c4[0].get("latency_ms") if c4 else None
+        ping = c4[0].get("latency_ms") or c4[0].get("ir_rtt") if c4 else None
+        c6 = self._family_candidates(6)
+        ep6 = c6[0]["endpoint"] if c6 else None
         return ep4, ep6, ping
 
     async def _v6_route_ok(self) -> bool:
@@ -793,34 +877,154 @@ class BackgroundScannerEngine:
             return False
 
     async def pick_live_endpoint(self, family: int, exclude: set[str] | None = None) -> dict[str, Any]:
-        """V5.0 — fully STANDALONE endpoint selection (zero Iran dependency).
+        """V6.1 — instant delivery from the ranked pool.
 
-        The Iranian server was ONLY an offline research lab: it fixed the config
-        architecture (PMTU-verified MTU 1380/1360, AmneziaWG noise profile,
-        endpoint structure) which is baked into warp_builder as constants, and
-        on 2026-12-02 full-tunnel-verified the builtin official endpoints.
-        At runtime the bot NEVER contacts Iran. Delivery is instant from the
-        ranked pool:
-          0. builtin official endpoints (engage anycast, tier -1 in
-             _rank_pooled) — full-tunnel verified, safest on carrier networks
-          1. admin manual/pinned entries (tier 0)
-          2. static historical metadata (ir_ok) as tie-breaker
+          0. Iran-verified scanner endpoints (ir_ok, ranked by Iran rtt)
+          1. admin manual/pinned entries
+          2. builtin official endpoints (engage anycast) as the FALLBACK
           3. scanned entries by server-measured ping
-        A background handshake refresh from the bot's OWN server runs
-        fire-and-forget for telemetry and can never delay delivery.
-        """
+        family=6 serves the alternative path from the v6 pool (official AAAA
+        seeded last — the phone is the only v6 vantage point, feedback demotes).
+        A fire-and-forget handshake refresh from the bot's OWN server runs for
+        telemetry and can never delay delivery."""
         exclude = exclude or set()
         cands = [c for c in self._family_candidates(family)
                  if c.get("enabled", True) and c.get("endpoint") and c.get("endpoint") not in exclude
-                 and int(c.get("ir_fails") or 0) < 3]
+                 and (family == 6 or int(c.get("ir_fails") or 0) < 3)]
         if cands:
             best = cands[0]
             self._background_probe_async([c for c in cands if not c.get("builtin")][:3])
             return {"endpoint": best["endpoint"],
-                    "rtt": best.get("latency_ms") or best.get("tun_ping_ms"),
+                    "rtt": best.get("latency_ms") or best.get("tun_ping_ms") or best.get("ir_rtt"),
                     "ir_ok": bool(best.get("ir_ok")), "live": False, "via": "ranked"}
-        fb = BUILTIN_V4_ENDPOINTS[0] if family == 4 else BUILTIN_V6_ENDPOINTS[0]
+        # Fallback: a ALWAYS-valid builtin endpoint — never an empty endpoint.
+        builtin_list = BUILTIN_V4_ENDPOINTS if family == 4 else BUILTIN_V6_ENDPOINTS
+        fb = next((e for e in builtin_list if e not in exclude and _valid_endpoint(e)),
+                  (BUILTIN_V4_ENDPOINTS or ["162.159.192.1:2408"])[0])
         return {"endpoint": fb, "rtt": None, "ir_ok": False, "live": False, "via": "official"}
+
+    async def pick_operator_endpoint(self, family: int, op_key: str,
+                                     exclude: set[str] | None = None,
+                                     want_backups: int = 3) -> dict[str, Any]:
+        """V6.3 — operator-aware ranked pick for the user's network family.
+
+        WARP UDP reachability is per-ISP (Irancell throttles the engage
+        162.159.192.0/22 family; fixed-line PPPoE modems behave differently
+        again), so a single global ranking cannot serve every network. This
+        pick layers PER-OPERATOR feedback memory (op_votes) on top of the
+        global ranking:
+
+          1. globally-ranked candidates the operator's users voted OK
+          2. globally-ranked neutral candidates (no operator-specific signal)
+          3. the operator's built-in empirical relays (proven family — e.g.
+             188.114.x on Irancell where engage anycast is degraded)
+          4. scanned relays of the operator's degraded family (engage anycast
+             on MTN), unproven per-operator — AFTER the builtins
+          5. candidates the operator's users voted BAD >= 2 (demoted to tail)
+
+        Returns the primary endpoint plus `backups` — alternative relays the
+        UI ships as same-key tap-to-import links. v6 stays on the plain
+        global path (no per-operator v6 data exists)."""
+        exclude = exclude or set()
+        if family != 4:
+            picked = await self.pick_live_endpoint(family, exclude=exclude)
+            picked["backups"] = []
+            return picked
+        op = op_key if op_key in OPERATOR_BUILTIN_ENDPOINTS else None
+        cands = [c for c in self._family_candidates(4)
+                 if c.get("enabled", True) and c.get("endpoint")
+                 and c.get("endpoint") not in exclude
+                 and int(c.get("ir_fails") or 0) < 3]
+        if not op:
+            picked = await self.pick_live_endpoint(4, exclude=exclude)
+            picked["backups"] = [c["endpoint"] for c in cands[1:1 + want_backups]
+                                 if c.get("endpoint")]
+            return picked
+
+        def _votes(c: dict[str, Any]) -> dict[str, Any]:
+            """Pooled entry first; built-in-only relays read the dedicated
+            store map (V6.3 — feedback on e.g. engage anycast used to be
+            silently dropped because builtins have no pool entry)."""
+            _key, _idx, entry = self.find_pool_entry(c.get("endpoint", ""))
+            if entry is not None and entry.get("op_votes"):
+                return entry["op_votes"]
+            return self.store.data.get("warp_builtin_op_votes", {}).get(c.get("endpoint", ""), {})
+
+        promoted, neutral, degraded, demoted = [], [], [], []
+        pref = _COLD_DEGRADED_PREFIXES.get(op, ())
+        for c in cands:
+            v = _votes(c).get(op, {})
+            ok_n, bad_n = int(v.get("ok") or 0), int(v.get("bad") or 0)
+            ep_s = c.get("endpoint", "")
+            if bad_n >= 2:
+                demoted.append(c)
+            elif ok_n >= 1:
+                promoted.append(c)
+            elif pref and ep_s.split(":")[0].startswith(pref):
+                degraded.append(c)   # engage family, unproven on this network
+            else:
+                neutral.append(c)
+        ordered = promoted + neutral
+        seen = {c.get("endpoint") for c in ordered}
+        ordered += [{"endpoint": ep, "builtin": True, "source": "operator",
+                     "enabled": True, "alive": True, "latency_ms": None}
+                    for ep in operator_candidates(op) if ep not in seen]
+        seen |= {c.get("endpoint") for c in ordered}
+        ordered += [c for c in degraded if c.get("endpoint") not in seen]
+        ordered += demoted
+        if not ordered:
+            fb = (BUILTIN_V4_ENDPOINTS or ["162.159.192.1:2408"])[0]
+            return {"endpoint": fb, "rtt": None, "ir_ok": False, "live": False,
+                    "via": f"op:{op}", "backups": []}
+        best = ordered[0]
+        self._background_probe_async([c for c in ordered[1:4] if not c.get("builtin")])
+        return {"endpoint": best["endpoint"],
+                "rtt": best.get("latency_ms") or best.get("tun_ping_ms") or best.get("ir_rtt"),
+                "ir_ok": bool(best.get("ir_ok")), "live": False,
+                "via": f"op:{op}",
+                "backups": [c["endpoint"] for c in ordered[1:1 + want_backups]
+                            if c.get("endpoint")]}
+
+    def record_operator_feedback(self, endpoint: str, op_key: str, ok: bool) -> dict[str, Any]:
+        """V6.3 — user feedback tagged with their network family.
+
+        A relay that dies on Irancell must NOT drag the MCI ranking down (and
+        vice versa) — that per-ISP mismatch is exactly the bug this release
+        fixes. Therefore:
+          * unknown/auto tag  → legacy global path (record_user_feedback)
+          * ok                → global promotion + per-network tally
+          * bad               → per-network tally only; escalates to the
+            GLOBAL demotion (ir_fails) once the relay proves dead on >= 2
+            distinct networks (multi-network consensus = genuinely dead)."""
+        op = op_key if op_key in OPERATOR_BUILTIN_ENDPOINTS else None
+        if op is None:
+            return self.record_user_feedback(endpoint, ok)
+        slot = "ok" if ok else "bad"
+        _key, _idx, entry = self.find_pool_entry(endpoint)
+        if entry is not None:
+            votes = entry.setdefault("op_votes", {}).setdefault(op, {"ok": 0, "bad": 0})
+            votes[slot] = int(votes.get(slot) or 0) + 1
+            if ok:
+                res = self.record_user_feedback(endpoint, True)
+            else:
+                distinct_bad = sum(1 for v in entry.get("op_votes", {}).values()
+                                   if int(v.get("bad") or 0) >= 1)
+                if distinct_bad >= 2:
+                    self._ir_touch(entry, False, None, "user")
+                for fam in (4, 6):
+                    for k in (f"manual_warp_v{fam}_pool", f"warp_v{fam}_pool"):
+                        self.store.data.get(k, []).sort(key=_rank_pooled)
+                res = {"ok": True, "tracked": True}
+        else:
+            # Built-in-only relay (no pool entry): persist votes in the
+            # dedicated store map — never silently dropped (V6.3 fix).
+            bmap = self.store.data.setdefault("warp_builtin_op_votes", {})
+            votes = bmap.setdefault(endpoint, {}).setdefault(op, {"ok": 0, "bad": 0})
+            votes[slot] = int(votes.get(slot) or 0) + 1
+            res = {"ok": True, "tracked": True}
+        res["op_votes"] = dict(votes)
+        self.store.save()
+        return res
 
     def _background_probe_async(self, cands: list[dict[str, Any]]) -> None:
         """Fire-and-forget latency refresh via the bot's own server (telemetry
@@ -1100,6 +1304,8 @@ class BackgroundScannerEngine:
                 # unknown endpoint from an Iran probe/tunnel scan — keep it if it WORKS
                 if not r.get("ok"):
                     continue
+                if not _valid_endpoint(ep):
+                    continue
                 try:
                     ip = ipaddress.ip_address(ep.rsplit(":", 1)[0].strip("[]"))
                 except Exception:
@@ -1120,6 +1326,14 @@ class BackgroundScannerEngine:
             if not ok and src == "server" and (entry.get("manual") or entry.get("pinned")):
                 # V4.9: a probe from the bot's own vantage point cannot judge an
                 # Iran-only manual clean IP — never penalize manual entries.
+                continue
+            try:
+                _fam = ipaddress.ip_address(ep.rsplit(":", 1)[0].strip("[]")).version
+            except Exception:
+                _fam = 4
+            if not ok and _fam == 6 and src in ("probe", "server"):
+                # V6.1: no scan/probe host has IPv6 egress — a v6 fail from them
+                # is a property of the TESTER, not the endpoint. Ignore it.
                 continue
             self._ir_touch(entry, ok, r.get("rtt_ms"), src)
             if mirror:
@@ -1173,10 +1387,13 @@ class BackgroundScannerEngine:
         }
 
     def get_probe_candidates(self, limit: int = 40, family: int | None = None) -> list[dict[str, Any]]:
-        """Endpoint test-queue for the Iran probe agent: untested first, then stale."""
+        """Endpoint test-queue for the Iran probe agent: untested first, then stale.
+        V6.1: IPv6 entries are NEVER queued — both the Iran VPS and the scan
+        host are IPv4-only, so a v6 probe would fail by construction and
+        quarantine perfectly good v6 endpoints (the 2026-12-01 bug)."""
         now = time.time()
         items: list[dict[str, Any]] = []
-        for key in ("manual_warp_v4_pool", "warp_v4_pool", "manual_warp_v6_pool", "warp_v6_pool"):
+        for key in ("manual_warp_v4_pool", "warp_v4_pool"):
             for e in self.store.data.get(key, []):
                 if not e.get("enabled", True):
                     continue
