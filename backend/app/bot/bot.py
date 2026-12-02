@@ -36,7 +36,6 @@ from app.bot.warp_endpoints import (
     pick_set as wg_pick_set,
     record_feedback as wg_record_feedback,
 )
-from app.bot import xray_autoscan
 from app.bot import warp_pool
 from app.bot.webapp import (
     ig_begin_download,
@@ -1754,18 +1753,18 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
             f"🛡️ <b>کانفیگ‌ساز رایگان وایرگارد</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "📱 <b>دستگاه خود را انتخاب کنید:</b>\n\n"
-            "⚡ خروجی: <b>فایل JSON خوداسکن ۱۴ مسیره</b> + ۶ لینک ضدDPI\n"
-            "🧠 خود v2rayNG با اینترنت شما بهترین مسیر را پیدا و سوییچ می‌کند\n"
-            "🔒 فقط اندپوینت‌های رسمی کلودفلر • پورت‌های غیرمتعارف • MTU ثابت ۱۲۸۰ • اکانت واقعی از استخر"
+            "⚡ خروجی: <b>۸ لینک ضدDPI از استخر تمیز ایران</b> (۲۵×IPv4 + ۲۵×IPv6)\n"
+            "🧠 هر روز از داخل ایران اسکن و هر ساعت پینگ‌گیری می‌شود — خراب‌ها خودکار حذف می‌شوند\n"
+            "🔒 فقط رنج‌های رسمی کلودفلر • پورت‌های غیرمتعارف • MTU ثابت ۱۲۸۰ • اکانت واقعی از استخر"
         )
     else:
         text = (
             f"🛡️ <b>Free WireGuard Config Maker</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "📱 <b>Select your device:</b>\n\n"
-            "⚡ Output: the <b>14-path self-scan Xray JSON</b> + 6 noised links\n"
-            "🧠 v2rayNG probes all paths on YOUR network and auto-switches\n"
-            "🔒 Official Cloudflare relays only • non-standard ports • fixed MTU 1280 • real pooled account"
+            "⚡ Output: <b>8 noised links from the Iran clean pool</b> (25×IPv4 + 25×IPv6)\n"
+            "🧠 Scanned from inside Iran daily, pinged hourly — dead ones are auto-removed\n"
+            "🔒 Official Cloudflare ranges only • non-standard ports • fixed MTU 1280 • real pooled account"
         )
     markup = kb([
         [btn(_wg_plat_label(lang, "android"), callback_data="wg:plat:android", style="primary"),
@@ -1830,26 +1829,21 @@ async def cb_wg_isp(cb: CallbackQuery) -> None:
 async def _deliver_wg_v8(target: Message, lang: str, platform: str,
                          op: str = "auto", exclude: set[str] | None = None,
                          forced_endpoint: str | None = None) -> None:
-    """V8.0 delivery — the self-scanning package.
+    """V8.1 delivery — links only (the JSON file is retired, 2026-12-02).
 
     ONE REAL pooled account (leased from the headless /opt/warpbot pool via
-    warp_gate) signs everything:
-      1. `WARP_AutoScan_v2rayNG.json` — the full Xray config: 10 IPv4 + 4
-         IPv6 WireGuard outbounds on DIFFERENT official relays (subnet ×
-         non-standard port diversity, no 2408 anywhere), every handshake
-         wrapped in UDP noise via sockopt.dialerProxy, observatory probing
-         + leastPing balancer + fallbackTag so the PHONE finds the best
-         endpoint for its own ISP and switches automatically.
-      2. SIX wireguard:// links (4×IPv4 + 2×IPv6), mtu 1280, real reserved,
-         no dns=, wnoise=quic params — for MahsaNG / Karing / Hiddify.
-    Endpoints confirmed ✅ by the same operator's users lead the set
-    (crowdsourced warp_ep_scores + admin-pinned manual relays)."""
+    warp_gate) signs EIGHT noised wireguard:// links (4×IPv4 + 4×IPv6,
+    mtu 1280, real reserved, no dns=, wnoise=quic params — MahsaNG / Karing /
+    Hiddify wrap the handshakes in QUIC-lookalike noise). Endpoint order:
+    admin-pinned relays → the Iran-verified clean pool (25+25, ranked by the
+    hourly gate pings) → crowdsourced ✅ for the user's operator → fresh
+    official-subnet randoms."""
     uid = target.from_user.id if target.from_user else 0
     if lang not in ("fa", "en"):
         lang = "fa"
     wait = await target.answer(
-        "⏳ <b>در حال ساخت پکیج خوداسکن ۱۴ مسیره (Xray JSON + لینک‌ها)...</b>" if lang == "fa"
-        else "⏳ <b>Building the 14-path self-scan package (Xray JSON + links)...</b>",
+        "⏳ <b>در حال ساخت ۸ لینک از استخر تمیز ایران (مرتب بر اساس پینگ)...</b>" if lang == "fa"
+        else "⏳ <b>Building 8 links from the Iran-verified clean pool (ping-ranked)...</b>",
         parse_mode="HTML",
     )
     reg = await warp_pool.get().acquire()
@@ -1860,14 +1854,16 @@ async def _deliver_wg_v8(target: Message, lang: str, platform: str,
         return
 
     scores = store.data.setdefault("warp_ep_scores", {})
-    manual_v4 = [x["endpoint"] for x in bg_engine._manual_pool(4)
-                 if x.get("endpoint")][:4]
-    manual_v6 = [x["endpoint"] for x in bg_engine._manual_pool(6)
-                 if x.get("endpoint")][:2]
+    pins_v4 = [x["endpoint"] for x in bg_engine._manual_pool(4) if x.get("endpoint")]
+    pins_v6 = [x["endpoint"] for x in bg_engine._manual_pool(6) if x.get("endpoint")]
+    # V8.1 — the Iran gate's clean pool leads the set (best ping first)
+    clean_v4, clean_v6 = warp_gate.clean_endpoints(await warp_gate.clean_ips())
+    manual_v4 = (pins_v4 + clean_v4)[:16]
+    manual_v6 = (pins_v6 + clean_v6)[:8]
     exclude = set(exclude or ())
     if forced_endpoint:
         exclude.discard(forced_endpoint)
-    eps = wg_pick_set(scores=scores, isp=op, n_v4=10, n_v6=4,
+    eps = wg_pick_set(scores=scores, isp=op, n_v4=10, n_v6=6,
                       exclude=exclude, manual_v4=manual_v4, manual_v6=manual_v6)
     eps_v4, eps_v6 = eps["v4"], eps["v6"]
     if forced_endpoint and wg_is_valid_endpoint(forced_endpoint):
@@ -1883,16 +1879,9 @@ async def _deliver_wg_v8(target: Message, lang: str, platform: str,
         )
         return
 
-    # ---- 1) the self-scanning Xray JSON file ------------------------------
-    autoscan = None
-    try:
-        autoscan = xray_autoscan.build_autoscan_config(reg, eps_v4, eps_v6)
-    except Exception:
-        logger.exception("autoscan JSON build failed — delivering links only")
-    # ---- 2) the 6 standard noised links -----------------------------------
     brand = _brand_label()
     plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
-    link_eps = [(ep, 4) for ep in eps_v4[:4]] + [(ep, 6) for ep in eps_v6[:2]]
+    link_eps = [(ep, 4) for ep in eps_v4[:4]] + [(ep, 6) for ep in eps_v6[:4]]
     cfgs: list[dict] = []
     for ep, fam in link_eps:
         if not ep or not wg_is_valid_endpoint(ep):
@@ -1900,7 +1889,7 @@ async def _deliver_wg_v8(target: Message, lang: str, platform: str,
         cfgs.append({
             "ep": ep, "fam": fam, "mtu": 1280,
             "uri": build_v2rayng_uri(reg, ep,
-                                     f"{brand} • WG-IPv{fam} • AutoScan • {plat_tag}",
+                                     f"{brand} • WG-IPv{fam} • IranPool • {plat_tag}",
                                      family=fam, mtu=1280),
         })
     if not cfgs:
@@ -1912,28 +1901,12 @@ async def _deliver_wg_v8(target: Message, lang: str, platform: str,
         return
     store.increment_stat(uid, "wg_generated")
     store.increment_stat(uid, "warp_generated")
-    _wg_record_delivery(uid, {"endpoint": cfgs[0]["ep"], "ip_mode": "autoscan",
+    _wg_record_delivery(uid, {"endpoint": cfgs[0]["ep"], "ip_mode": "iran_pool",
                               "op": op}, platform)
     try:
         await wait.delete()
     except Exception:
         pass
-    if autoscan is not None:
-        doc = BufferedInputFile(xray_autoscan.autoscan_file_bytes(autoscan),
-                                filename=xray_autoscan.FILE_NAME)
-        cap = (
-            "⚡ <b>WARP خوداسکن v2rayNG</b>\n"
-            "۱) در v2rayNG: علامت <code>+</code> ← <b>Import custom config from local file</b> و این فایل را انتخاب کنید.\n"
-            "۲) خود اپ روی اینترنتِ شما ۱۴ مسیر را می‌سنجد و خودکار به بهترین سوییچ می‌کند (نویز ضدDPI فعال است)."
-        ) if lang == "fa" else (
-            "⚡ <b>WARP AutoScan for v2rayNG</b>\n"
-            "1) In v2rayNG: tap <code>+</code> → <b>Import custom config from local file</b>.\n"
-            "2) The app probes all 14 paths on YOUR network and auto-switches to the best (anti-DPI noise on)."
-        )
-        try:
-            await target.answer_document(doc, caption=cap, parse_mode="HTML")
-        except Exception:
-            logger.exception("autoscan document delivery failed")
     await _wg_send_v8(target, lang, platform, cfgs, op)
 
 
@@ -1953,29 +1926,31 @@ def _wg_record_delivery(uid: int, b: dict, platform: str) -> None:
 
 async def _wg_send_v8(out_msg: Message, lang: str, platform: str,
                       cfgs: list[dict], op: str = "auto") -> None:
-    """V8.0 — SIX noised wireguard:// links (4×IPv4 + 2×IPv6) as the standard
-    companion to the Xray JSON file, for MahsaNG / Karing / Hiddify. Every
-    link: real reserved, mtu 1280, no dns=, wnoise=quic handshake-noise
-    params. Below: per-platform client guide + ✅/❌ crowdsource feedback
-    (tagged with the user's operator) + the custom clean-IP injector."""
+    """V8.1 — EIGHT noised wireguard:// links (4×IPv4 + 4×IPv6), the Iran
+    clean-pool ranking made tappable: real reserved, mtu 1280, no dns=,
+    wnoise=quic handshake-noise params. Below: per-platform client guide +
+    ✅/❌ crowdsource feedback (tagged with the user's operator) + the custom
+    clean-IP injector."""
     v4n = sum(1 for c in cfgs if c["fam"] == 4)
     v6n = len(cfgs) - v4n
     if lang == "fa":
-        nums = ("۱️⃣", "۲️⃣", "۳️⃣", "۴️⃣", "۵️⃣", "۶️⃣")
-        title = (f"✅ <b>{len(cfgs)} لینک استاندارد ضدDPI</b> — {v4n}×IPv4 + {v6n}×IPv6 • MTU ۱۲۸۰\n"
-                 "🧩 مکمل فایل JSON برای MahsaNG / Karing / Hiddify")
+        nums = ("۱️⃣", "۲️⃣", "۳️⃣", "۴️⃣", "۵️⃣", "۶️⃣", "۷️⃣", "۸️⃣")
+        title = (f"✅ <b>{len(cfgs)} لینک ضدDPI</b> — {v4n}×IPv4 + {v6n}×IPv6 • MTU ۱۲۸۰\n"
+                 "🇮🇷 اندپوینت‌های استخر تمیز ایران — مرتب بر اساس پینگ ساعتی\n"
+                 "🧩 برای MahsaNG / Karing / Hiddify")
         how = "👇 از بالا به پایین تست کنید؛ نویز QUIC روی همه فعال است."
-        fresh = "🔄 ۶ لینک تازه"
+        fresh = "🔄 لینک‌های تازه"
         inject = "🎯 تزریق آی‌پی تمیز دلخواه"
     else:
-        nums = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣")
-        title = (f"✅ <b>{len(cfgs)} noised standard links</b> — {v4n}×IPv4 + {v6n}×IPv6 • MTU 1280\n"
-                 "🧩 JSON-file companion for MahsaNG / Karing / Hiddify")
+        nums = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣")
+        title = (f"✅ <b>{len(cfgs)} noised links</b> — {v4n}×IPv4 + {v6n}×IPv6 • MTU 1280\n"
+                 "🇮🇷 Iran-verified clean-pool endpoints — ranked by hourly pings\n"
+                 "🧩 For MahsaNG / Karing / Hiddify")
         how = "👇 Test top-down; QUIC handshake noise is on everywhere."
-        fresh = "🔄 6 fresh links"
+        fresh = "🔄 Fresh links"
         inject = "🎯 Inject your own clean IP"
     parts = [title, "━━━━━━━━━━━━━━━━━━━━"]
-    for i, c in enumerate(cfgs[:6]):
+    for i, c in enumerate(cfgs[:8]):
         fam_lbl = "🟢 IPv4" if c["fam"] == 4 else "🔵 IPv6"
         parts.append(
             f"{nums[i]} {fam_lbl} • MTU <b>1280</b>\n"

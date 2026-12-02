@@ -87,6 +87,65 @@ def _parse_reserved(raw) -> list[int]:
     return out
 
 
+# ---------------------------------------------------------- clean-IP pool
+# The ranked clean-IP pool (25 IPv4 + 25 IPv6, best ping first) that the
+# Iran gate agent verifies daily + re-probes hourly. Cached briefly — the
+# pool changes at most hourly and every delivery wants the SAME current
+# ranking, not a fresh round-trip per user.
+CLEAN_TTL_S = 600
+_clean_cache: dict = {"t": 0.0, "data": None}
+
+
+async def clean_ips(timeout: float = 6.0) -> dict | None:
+    """{"v4": [rows ping-ranked], "v6": [...]} or None (gate down/empty).
+    Rows: {host (no brackets), port, avg_rtt, jitter, loss, score, age_h}."""
+    import time as _time
+    if _clean_cache["data"] and _time.time() - _clean_cache["t"] < CLEAN_TTL_S:
+        return _clean_cache["data"]
+    if not AGENT_TOKEN:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            r = await client.get(f"{BASE_URL}/api/v1/cleanips",
+                                 headers={"X-Agent-Token": AGENT_TOKEN})
+            if r.status_code == 200:
+                d = r.json()
+                if d.get("ok"):
+                    data = {"v4": d.get("v4") or [], "v6": d.get("v6") or []}
+                    _clean_cache["data"] = data
+                    _clean_cache["t"] = _time.time()
+                    logger.info("warp_gate: clean pool refreshed "
+                                "(v4=%d v6=%d)", len(data["v4"]), len(data["v6"]))
+                    return data
+            logger.warning("warp_gate cleanips HTTP %s", r.status_code)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("warp_gate cleanips failed: %s", exc)
+    return _clean_cache["data"]  # serve the last known ranking on failure
+
+
+def clean_endpoints(data: dict | None) -> tuple[list[str], list[str]]:
+    """Normalise clean-IP rows into validated endpoint strings
+    ([v6] braced, official-range validated downstream by warp_endpoints)."""
+    if not data:
+        return [], []
+    from app.bot.warp_endpoints import is_valid_endpoint
+
+    def _fmt(fam_rows: list[dict]) -> list[str]:
+        out = []
+        for r in fam_rows:
+            host = str(r.get("host", "")).strip()
+            try:
+                port = int(r.get("port"))
+            except (TypeError, ValueError):
+                continue
+            ep = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            if is_valid_endpoint(ep):
+                out.append(ep)
+        return out
+
+    return _fmt(data.get("v4") or []), _fmt(data.get("v6") or [])
+
+
 def to_registration(acc: dict) -> WarpRegistration:
     """Convert a leased pool account into the WarpRegistration every builder
     consumes. reserved==[0,0,0] can never come back from a healthy pool but

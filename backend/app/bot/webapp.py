@@ -6,6 +6,7 @@ import hmac
 import html
 import json
 import logging
+import os
 import secrets
 import shutil
 import time
@@ -22,7 +23,7 @@ from app.bot.ir_probe_agent import render_agent_script
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
 from app.bot.warp_builder import OPERATOR_KEYS, build_v2rayng_uri, build_warp_bundle
 from app.bot.warp_endpoints import pick_set as wg_pick_set
-from app.bot import xray_autoscan
+from app.bot import warp_gate
 from app.bot import warp_pool
 from app.bot import toolbox
 from app.bot.webapp_ui import MINI_APP_HTML
@@ -342,6 +343,91 @@ def media_file_url(kind: str, jid: str, fid: str, base_url: str) -> str:
 
 # --------------------------- server ---------------------------
 
+# ---------------------------------------------------------------------------
+# V8.1 — Iran Clean-IP Gate (HMAC-signed public transport for the pool agent)
+#
+# The pool agent runs INSIDE Iran (the only honest vantage point for Iranian
+# ISPs) and pushes daily clean-IP refills (25 IPv4 + 25 IPv6) plus hourly
+# health passes of the whole pool. This public /gate/* surface proxies the
+# requests to the INTERNAL warpbot pool API (172.17.0.1:8899 — never exposed).
+#
+# No secret on the wire: sign = HMAC-SHA256(IRAN_GATE_TOKEN,
+#   METHOD \n path \n timestamp \n nonce \n sha256(body))
+# Replay-safe (timestamp skew + nonce store), token never leaves the agent.
+# ---------------------------------------------------------------------------
+GATE_MAX_SKEW = 120
+_gate_nonces: dict[str, float] = {}
+
+
+def _gate_verify(request: web.Request, body: bytes) -> bool:
+    token = os.getenv("IRAN_GATE_TOKEN", "")
+    if not token:
+        return False
+    ts = request.headers.get("X-Gate-Timestamp", "")
+    nonce = request.headers.get("X-Gate-Nonce", "")
+    sig = request.headers.get("X-Gate-Sign", "")
+    if not ts or not nonce or not sig:
+        return False
+    try:
+        ts_i = int(ts)
+    except ValueError:
+        return False
+    if abs(time.time() - ts_i) > GATE_MAX_SKEW:
+        return False
+    body_hash = hashlib.sha256(body or b"").hexdigest()
+    msg = f"{request.method}\n{request.path}\n{ts}\n{nonce}\n{body_hash}"
+    expected = hmac.new(token.encode(), msg.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, sig):
+        return False
+    now = time.time()
+    for stale in [k for k, v in _gate_nonces.items() if v < now - 600]:
+        _gate_nonces.pop(stale, None)
+    if nonce in _gate_nonces:
+        return False
+    _gate_nonces[nonce] = now
+    return True
+
+
+def _gate_pool_target() -> tuple[str, str]:
+    base = os.getenv("IRAN_GATE_URL", "http://172.17.0.1:8899").rstrip("/")
+    return base, os.getenv("IRAN_GATE_TOKEN", "")
+
+
+async def handle_gate_push(request: web.Request) -> web.Response:
+    """Agent results → warpbot /api/v1/agent/gatepush (health|daily)."""
+    body = await request.read()
+    if not _gate_verify(request, body):
+        return web.json_response({"ok": False, "error": "bad gate signature"}, status=401)
+    try:
+        payload = json.loads(body.decode() or "{}")
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad json"}, status=400)
+    base, token = _gate_pool_target()
+    try:
+        async with httpx.AsyncClient(timeout=45) as client:
+            r = await client.post(f"{base}/api/v1/agent/gatepush", json=payload,
+                                  headers={"X-Agent-Token": token})
+        return web.json_response(r.json(), status=r.status_code)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("gate push proxy failed: %s", exc)
+        return web.json_response({"ok": False, "error": "pool unreachable"}, status=502)
+
+
+async def handle_gate_pool(request: web.Request) -> web.Response:
+    """Agent health pass → warpbot /api/v1/cleanips (ranked pool, best ping first)."""
+    if not _gate_verify(request, b""):
+        return web.json_response({"ok": False, "error": "bad gate signature"}, status=401)
+    base, token = _gate_pool_target()
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.get(f"{base}/api/v1/cleanips",
+                                 headers={"X-Agent-Token": token})
+        return web.json_response(r.json(), status=r.status_code)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("gate pool proxy failed: %s", exc)
+        return web.json_response({"ok": False, "error": "pool unreachable"}, status=502)
+
+
 async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) -> web.AppRunner:
     app = web.Application(client_max_size=2 * 1024 * 1024)
     settings = get_settings()
@@ -493,13 +579,17 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
             return web.json_response({"ok": False, "error": reg.error or "WARP registration failed"}, status=502)
         cfg = store.data["settings"]
         brand = str(cfg.get("brand_name") or "").strip()
-        # V8.0 — official-subnet endpoint engine (no 8.34/8.39, no 2408 lock),
-        # crowdsourced ISP ordering, MTU fixed at 1280 — bot-synced.
+        # V8.1 — official-subnet engine, bot-synced: the Iran gate's clean
+        # pool (25+25, hourly-pinged) leads, then crowdsourced ISP votes,
+        # then fresh official-subnet randoms. MTU fixed 1280, no JSON file.
+        pins_v4 = [x["endpoint"] for x in bg_engine._manual_pool(4) if x.get("endpoint")]
+        pins_v6 = [x["endpoint"] for x in bg_engine._manual_pool(6) if x.get("endpoint")]
+        clean_v4, clean_v6 = warp_gate.clean_endpoints(await warp_gate.clean_ips())
         eps = wg_pick_set(
             scores=store.data.setdefault("warp_ep_scores", {}),
-            isp=op_key, n_v4=10, n_v6=4,
-            manual_v4=[x["endpoint"] for x in bg_engine._manual_pool(4) if x.get("endpoint")][:4],
-            manual_v6=[x["endpoint"] for x in bg_engine._manual_pool(6) if x.get("endpoint")][:2],
+            isp=op_key, n_v4=10, n_v6=6,
+            manual_v4=(pins_v4 + clean_v4)[:16],
+            manual_v6=(pins_v6 + clean_v6)[:8],
         )
         eps_v4, eps_v6 = eps["v4"], eps["v6"]
         ep4 = eps_v4[0] if eps_v4 else ""
@@ -513,23 +603,18 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         bundle["ping_ms"] = None
         bundle["ir_ok"] = False
         bundle["op"] = op_key
-        # V8.0 — 6 noised links (4×IPv4 + 2×IPv6) + the self-scan Xray JSON.
+        # V8.1 — 8 noised links (4×IPv4 + 4×IPv6), bot-synced, JSON file retired.
         plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
         configs = []
         for ep in eps_v4[:4]:
             configs.append({"uri": build_v2rayng_uri(
-                reg, ep, f"{brand or 'FreeWG'} • WG-IPv4 • AutoScan • {plat_tag}",
+                reg, ep, f"{brand or 'FreeWG'} • WG-IPv4 • IranPool • {plat_tag}",
                 family=4, mtu=1280), "endpoint": ep, "mtu": 1280, "fam": 4})
-        for ep in eps_v6[:2]:
+        for ep in eps_v6[:4]:
             configs.append({"uri": build_v2rayng_uri(
-                reg, ep, f"{brand or 'FreeWG'} • WG-IPv6 • AutoScan • {plat_tag}",
+                reg, ep, f"{brand or 'FreeWG'} • WG-IPv6 • IranPool • {plat_tag}",
                 family=6, mtu=1280), "endpoint": ep, "mtu": 1280, "fam": 6})
         bundle["configs"] = configs
-        try:
-            bundle["xray_json"] = xray_autoscan.build_autoscan_config(reg, eps_v4, eps_v6)
-            bundle["xray_filename"] = xray_autoscan.FILE_NAME
-        except Exception:
-            logger.exception("miniapp autoscan JSON build failed")
         store.increment_stat(u["id"], "wg_generated")
         store.increment_stat(u["id"], "warp_generated")
         return web.json_response({"ok": True, **bundle})
@@ -1233,6 +1318,10 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
     # ---------- routes ----------
     app.router.add_get("/", handle_index)
     app.router.add_get("/health", handle_health)
+    # Iran Clean-IP Gate (V8.1) — HMAC-signed agent transport, public but
+    # never leaking the token; proxies to the internal warpbot pool API.
+    app.router.add_post("/gate/push", handle_gate_push)
+    app.router.add_get("/gate/pool", handle_gate_pool)
     # Bare aliases so the app also answers /bootstrap, /warp/generate ... directly.
     for pref in ("/api/v4.1", "/api/v3.6", ""):
         app.router.add_get(f"{pref}/bootstrap", handle_bootstrap)
