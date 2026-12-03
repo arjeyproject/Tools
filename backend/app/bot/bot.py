@@ -1752,18 +1752,20 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
         text = (
             f"🛡️ <b>کانفیگ‌ساز رایگان وایرگارد</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "📱 <b>دستگاه خود را انتخاب کنید:</b>\n\n"
-            "⚡ خروجی: <b>۸ لینک ضدDPI از استخر تمیز ایران</b> (۲۵×IPv4 + ۲۵×IPv6)\n"
-            "🧠 هر روز از داخل ایران اسکن و هر ساعت پینگ‌گیری می‌شود — خراب‌ها خودکار حذف می‌شوند\n"
+            "📱 <b>مدل دستگاه خود را انتخاب کنید:</b>\n\n"
+            "⚡ <b>فقط همین یک قدم!</b> بعد از انتخاب، <b>بدون هیچ دکمه و سؤال دیگری</b>\n"
+            "۸ کانفیگ سالم (۴×IPv4 + ۴×IPv6) مستقیم برایتان ارسال می‌شود.\n"
+            "🇮🇷 اندپوینت‌ها از استخر تمیز ایران (۲۵×IPv4 + ۲۵×IPv6) مرتب بر اساس پینگ ساعتی\n"
             "🔒 فقط رنج‌های رسمی کلودفلر • پورت‌های غیرمتعارف • MTU ثابت ۱۲۸۰ • اکانت واقعی از استخر"
         )
     else:
         text = (
             f"🛡️ <b>Free WireGuard Config Maker</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
-            "📱 <b>Select your device:</b>\n\n"
-            "⚡ Output: <b>8 noised links from the Iran clean pool</b> (25×IPv4 + 25×IPv6)\n"
-            "🧠 Scanned from inside Iran daily, pinged hourly — dead ones are auto-removed\n"
+            "📱 <b>Pick your device model:</b>\n\n"
+            "⚡ <b>Just this one step!</b> After the pick, <b>with no further buttons\n"
+            "or questions</b>, 8 healthy configs (4×IPv4 + 4×IPv6) arrive directly.\n"
+            "🇮🇷 Endpoints come from the Iran clean pool (25×IPv4 + 25×IPv6), ping-ranked hourly\n"
             "🔒 Official Cloudflare ranges only • non-standard ports • fixed MTU 1280 • real pooled account"
         )
     markup = kb([
@@ -1777,42 +1779,18 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith("wg:plat:"))
 async def cb_wg_plat(cb: CallbackQuery, state: FSMContext) -> None:
-    """Step 2/3 (V8.0) — platform chosen → ask the user's operator so the
-    crowdsourced per-ISP endpoint learning (warp_ep_scores + op_votes) can
-    order the delivery for that exact network."""
-    await _safe_answer(cb)
+    """Step 2/2 (V8.2) — device model chosen → deliver IMMEDIATELY.
+
+    The operator question is retired (V8.2): the Iran clean pool — refilled
+    daily and ping-ranked hourly by the gate agent — orders the delivery, so
+    the user picks their device and gets the 8 healthy configs straight away
+    with no further buttons."""
+    await _safe_answer(cb, "⏳...")
     await state.clear()
     platform = cb.data.split(":")[2]
     if platform not in _WG_PLATFORMS:
         platform = "android"
-    lang = store.get_lang(cb.from_user.id)
-    if lang == "fa":
-        text = (
-            "📡 <b>اینترنت شما از کدام اپراتور است؟</b>\n\n"
-            "🧠 اندپوینت‌هایی که کاربران <b>همان اپراتور</b> با ✅ تأیید کنند، برای کاربران بعدیِ همان اپراتور در اولویت ساخت قرار می‌گیرند."
-        )
-    else:
-        text = (
-            "📡 <b>Which operator are you on?</b>\n\n"
-            "🧠 Endpoints confirmed with ✅ by users of the <b>same operator</b> are prioritized for that operator's next users."
-        )
-    ops = [
-        ("mci", "🟡 همراه اول", "🟡 MCI"),
-        ("mtn", "🟠 ایرانسل", "🟠 Irancell"),
-        ("mkh", "🔵 رایتل", "🔵 Rightel"),
-        ("modem", "🏠 مخابرات / خانگی", "🏠 Fixed / PPPoE"),
-        ("auto", "⚡ انتخاب خودکار", "⚡ Auto"),
-    ]
-    li = 1 if lang == "fa" else 2
-    rows = [
-        [btn(ops[0][li], callback_data=f"wg:isp:{platform}:mci", style="primary"),
-         btn(ops[1][li], callback_data=f"wg:isp:{platform}:mtn", style="primary")],
-        [btn(ops[2][li], callback_data=f"wg:isp:{platform}:mkh", style="primary"),
-         btn(ops[3][li], callback_data=f"wg:isp:{platform}:modem", style="primary")],
-        [btn(ops[4][li], callback_data=f"wg:isp:{platform}:auto", style="primary")],
-        [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
-    ]
-    await _edit(cb, text, kb(rows))
+    await _deliver_wg_v8(cb.message, store.get_lang(cb.from_user.id), platform, "auto")
 
 
 @router.callback_query(F.data.startswith("wg:isp:"))
@@ -1926,29 +1904,26 @@ def _wg_record_delivery(uid: int, b: dict, platform: str) -> None:
 
 async def _wg_send_v8(out_msg: Message, lang: str, platform: str,
                       cfgs: list[dict], op: str = "auto") -> None:
-    """V8.1 — EIGHT noised wireguard:// links (4×IPv4 + 4×IPv6), the Iran
-    clean-pool ranking made tappable: real reserved, mtu 1280, no dns=,
-    wnoise=quic handshake-noise params. Below: per-platform client guide +
-    ✅/❌ crowdsource feedback (tagged with the user's operator) + the custom
-    clean-IP injector."""
+    """V8.2 — EIGHT noised wireguard:// links (4×IPv4 + 4×IPv6) sent with NO
+    inline buttons at all: the user picked their device model and the configs
+    arrive directly. The per-platform client guide stays in the message text,
+    with download links rendered inline (no button rows)."""
     v4n = sum(1 for c in cfgs if c["fam"] == 4)
     v6n = len(cfgs) - v4n
     if lang == "fa":
         nums = ("۱️⃣", "۲️⃣", "۳️⃣", "۴️⃣", "۵️⃣", "۶️⃣", "۷️⃣", "۸️⃣")
-        title = (f"✅ <b>{len(cfgs)} لینک ضدDPI</b> — {v4n}×IPv4 + {v6n}×IPv6 • MTU ۱۲۸۰\n"
+        title = (f"✅ <b>{len(cfgs)} کانفیگ سالم</b> — {v4n}×IPv4 + {v6n}×IPv6 • MTU ۱۲۸۰\n"
                  "🇮🇷 اندپوینت‌های استخر تمیز ایران — مرتب بر اساس پینگ ساعتی\n"
                  "🧩 برای MahsaNG / Karing / Hiddify")
         how = "👇 از بالا به پایین تست کنید؛ نویز QUIC روی همه فعال است."
-        fresh = "🔄 لینک‌های تازه"
-        inject = "🎯 تزریق آی‌پی تمیز دلخواه"
+        dl = "⬇️ دانلود"
     else:
         nums = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣")
-        title = (f"✅ <b>{len(cfgs)} noised links</b> — {v4n}×IPv4 + {v6n}×IPv6 • MTU 1280\n"
+        title = (f"✅ <b>{len(cfgs)} healthy configs</b> — {v4n}×IPv4 + {v6n}×IPv6 • MTU 1280\n"
                  "🇮🇷 Iran-verified clean-pool endpoints — ranked by hourly pings\n"
                  "🧩 For MahsaNG / Karing / Hiddify")
         how = "👇 Test top-down; QUIC handshake noise is on everywhere."
-        fresh = "🔄 Fresh links"
-        inject = "🎯 Inject your own clean IP"
+        dl = "⬇️ Download"
     parts = [title, "━━━━━━━━━━━━━━━━━━━━"]
     for i, c in enumerate(cfgs[:8]):
         fam_lbl = "🟢 IPv4" if c["fam"] == 4 else "🔵 IPv6"
@@ -1961,22 +1936,12 @@ async def _wg_send_v8(out_msg: Message, lang: str, platform: str,
     g = guide.get(lang) or guide["fa"]
     parts.append("━━━━━━━━━━━━━━━━━━━━")
     parts.append(f"📲 <b>{g['title']}</b>")
-    for name, why, _u in g["clients"]:
-        parts.append(f"• <b>{name}</b> — {why}")
+    for name, why, u in g["clients"]:
+        parts.append(f'• <b>{name}</b> — {why} — <a href="{u}">{dl}</a>')
     parts.append(g["steps"])
     txt = "\n".join(parts)
-    rows = []
-    cl = g["clients"]
-    rows.append([btn(cl[0][0], url=cl[0][2], style="success"),
-                 btn(cl[1][0], url=cl[1][2], style="primary")])
-    rows.append([btn("✅ وصل شد" if lang == "fa" else "✅ Connected", callback_data="wg:fb:ok", style="primary"),
-                 btn("❌ وصل نشد (ساخت جدید)" if lang == "fa" else "❌ Failed (rebuild)", callback_data="wg:fb:bad", style="primary")])
-    rows.append([btn(inject, callback_data="wg:customip", style="primary"),
-                 btn(fresh, callback_data=f"wg:plat:{platform}", style="primary")])
-    rows.append([btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")])
     await out_msg.answer(
         txt, parse_mode="HTML", disable_web_page_preview=True,
-        reply_markup=kb(rows),
     )
 
 
