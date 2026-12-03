@@ -378,6 +378,15 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
         <button class="on" onclick="pickPlat('ios')">🍏 آیفون</button>
         <button onclick="pickPlat('windows')">🪟 ویندوز</button>
       </div>
+
+      <div class="sec" data-t="wg_mode">نوع اندپوینت</div>
+      <div class="seg" id="segMode">
+        <button class="on" onclick="pickMode('ipv4')">🟢 IPv4</button>
+        <button onclick="pickMode('ipv6')">🔵 IPv6</button>
+        <button onclick="pickMode('both')">🟢🔵 هر دو</button>
+      </div>
+      <div class="note" id="modeNote"></div>
+      <div class="note" id="poolNote" style="margin-top:6px"></div>
     </div>
 
     <div class="sticky-cta"><button class="btn primary" id="btnGen" onclick="generateWG()">⚡ ساخت کانفیگ</button></div>
@@ -529,6 +538,38 @@ html[data-theme="dark"] .note.blue{color:#6EB8FF}
       </div>
     </div>
 
+    <!-- V9 — WarpEP pool manager (synced with the bot's Warp admin section) -->
+    <div class="sec">⚡ <span>Warp (موتور WarpEP)</span></div>
+    <div class="card" id="adWarpxCard">
+      <div id="adWarpxStatus"><div class="skel"></div></div>
+      <div id="adWarpxScanStatus" style="display:none"></div>
+      <div class="btnrow" style="margin-top:8px">
+        <button class="btn primary" onclick="adWarpxScan(4)">🔄 اسکن IPv4</button>
+        <button class="btn primary" onclick="adWarpxScan(6)">🔄 اسکن IPv6</button>
+      </div>
+      <div class="btnrow" style="margin-top:8px">
+        <button class="btn ghost" onclick="adWarpxPing()">🔎 پینگ‌گیری استخرها</button>
+        <button class="btn subtle" onclick="adWarpxRefresh()">🔄 نوسازی</button>
+      </div>
+      <div id="adWarpxAdd" style="display:none;margin-top:10px">
+        <div class="seg" id="adWarpxFamSeg">
+          <button class="on" onclick="adWarpxPickFam(4)">➕ IPv4</button>
+          <button onclick="adWarpxPickFam(6)">➕ IPv6</button>
+        </div>
+        <textarea class="inp" id="adWarpxAddTxt" rows="4" style="width:100%;font-size:12px;direction:ltr;margin-top:8px" placeholder="162.159.192.1:2408&#10;[2606:4700:d0::a29f:c001]:2408"></textarea>
+        <div class="note" style="margin-top:6px">⚡ هر اندپوینت در ورکر پس‌زمینه اعتبارسنجی فرمت + پینگ اولیه واقعی (Handshake) می‌شود و فقط پاسخگوها ذخیره می‌شوند.</div>
+        <div class="btnrow" style="margin-top:8px">
+          <button class="btn primary" onclick="adWarpxAdd()">✅ افزودن</button>
+          <button class="btn subtle" onclick="adWarpxToggleAdd()">انصراف</button>
+        </div>
+      </div>
+      <div id="adWarpxList" style="margin-top:10px"></div>
+      <div class="btnrow" style="margin-top:10px">
+        <button class="btn primary" onclick="adWarpxIntervals()">⏱ بازه اسکن / پینگ‌گیری</button>
+        <button class="btn subtle" onclick="adWarpxClearAsk()">🧹 حذف آی‌پی‌ها</button>
+      </div>
+    </div>
+
     <div class="sec">👥 <span data-t="ad_users">کاربران</span></div>
     <div class="card">
       <div class="searchbox">
@@ -605,6 +646,7 @@ const T = {
     warp_note:'<b>WARP کلودفلر (رایگان):</b> بهترین اندپوینت با موتور اسکن هوشمند انتخاب می‌شود و کانفیگ با بسته‌های نویز AmneziaWG ارسال می‌شود تا DPI نتواند اتصال را شناسایی و قطع کند.',
     mode_note_4:'IPv4 مسیر اصلی و سازگار با همه اپراتورهاست.',
     mode_note_6:'IPv6 مسیر جایگزین است؛ اگر IPv4 کند یا قطع بود امتحانش کنید.',
+    mode_note_both:'هر دو نوع: ۴ اندپوینت IPv4 + ۴ اندپوینت IPv6 با بهترین پینگ استخر.',
     btn_gen:'⚡ ساخت کانفیگ', gen_busy:'⏳ در حال ساخت…',
     r_ready:'کانفیگ آماده شد', r_endpoint:'اندپوینت سالم', r_dns:'DNS داخلی کانفیگ', r_ping:'پینگ',
     fb_ok:'وصل شد', fb_bad:'وصل نشد',
@@ -619,7 +661,7 @@ const T = {
     ep_empty:'استخر خالی است — با «افزودن پوینت» شروع کنید',
     ep_confirm_clear:'همه پوینت‌ها (اسکن‌شده + دستی) پاک شوند؟',
     r_copy:'📋 کپی لینک اتصال', r_awgconf:'🥇 دانلود فایل نویزدار (Amnezia/Hiddify)', r_conf:'🥈 دانلود فایل استاندارد (WireGuard)', r_copyconf:'📋 کپی متن کانفیگ',
-    apps_android:'اپ پیشنهادی: v2rayNG / MahsaNG / Hiddify', apps_ios:'اپ پیشنهادی: Streisand (لینک اتصال) یا Amnezia (فایل)', apps_windows:'اپ پیشنهادی: Amnezia / Hiddify / WireSock',
+    apps_android:'اپ پیشنهادی: v2rayNG / Hiddify / Karing', apps_ios:'اپ پیشنهادی: Streisand / V2Box / Karing', apps_windows:'اپ پیشنهادی: Hiddify / v2rayN / Karing',
     guide_import:'۱) فایل نویزدار را دانلود و در Amnezia / Hiddify ایمپورت کنید (یا لینک را کپی و Import from Clipboard) ۲) اتصال را روشن کنید. ۳) اگر وصل نشد، دکمه «ساخت مجدد» را بزنید تا اندپوینت تازه بگیرید.',
     yt_t:'دانلودر یوتیوب', yt_s:'تامنیل، کیفیت‌ها و دانلود داخل مینی‌اپ',
     yt_link:'لینک ویدیو', yt_ph:'https://youtu.be/…', yt_fetch:'🔎 دریافت اطلاعات', yt_fetching:'⏳ در حال دریافت…',
@@ -676,6 +718,7 @@ const T = {
     warp_note:'<b>Cloudflare WARP (free):</b> the best endpoint is picked by the smart scan engine and the config ships with AmneziaWG junk packets so DPI cannot fingerprint and kill the tunnel.',
     mode_note_4:'IPv4 is the main path, compatible with every carrier.',
     mode_note_6:'IPv6 is the alternative path; try it when IPv4 is slow or blocked.',
+    mode_note_both:'Both types: 4 IPv4 + 4 IPv6 endpoints, best pool pings first.',
     btn_gen:'⚡ Build config', gen_busy:'⏳ Building…',
     r_ready:'Config ready', r_endpoint:'Healthy endpoint', r_dns:'Built-in DNS', r_ping:'Ping',
     fb_ok:'It works', fb_bad:'Not working',
@@ -690,7 +733,7 @@ const T = {
     ep_empty:'Pool is empty — start with "Add endpoints"',
     ep_confirm_clear:'Clear ALL endpoints (scanned + manual)?',
     r_copy:'📋 Copy connect link', r_awgconf:'🥇 Download noised file (Amnezia/Hiddify)', r_conf:'🥈 Download stock file (WireGuard)', r_copyconf:'📋 Copy conf text',
-    apps_android:'Apps: v2rayNG / MahsaNG / Hiddify', apps_ios:'Apps: Streisand (link) or Amnezia (file)', apps_windows:'Apps: Amnezia / Hiddify / WireSock',
+    apps_android:'Apps: v2rayNG / Hiddify / Karing', apps_ios:'Apps: Streisand / V2Box / Karing', apps_windows:'Apps: Hiddify / v2rayN / Karing',
     guide_import:'1) download the noised file and import it into Amnezia / Hiddify (or copy the link → Import from Clipboard) 2) connect. 3) if it fails, tap rebuild to get a fresh endpoint.',
     yt_t:'YouTube Downloader', yt_s:'Thumbnail, qualities & in-app download',
     yt_link:'Video link', yt_ph:'https://youtu.be/…', yt_fetch:'🔎 Fetch info', yt_fetching:'⏳ Fetching…',
@@ -770,7 +813,8 @@ function go(view) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
   if (TG && TG.HapticFeedback) TG.HapticFeedback.selectionChanged();
   if (view === 'tools') { loadMtproto(); loadIps(); }
-  if (view === 'admin') { adminOverview(); adLoadUsers(S.ad.usersPage); adLoadEps(); }
+  if (view === 'wg') { renderModeNote(); renderPoolNote(); }
+  if (view === 'admin') { adminOverview(); adLoadUsers(S.ad.usersPage); adLoadEps(); adWarpxLoad(); }
 }
 
 function toast(msg) {
@@ -885,9 +929,21 @@ function renderEngineNote() {
 }
 function renderModeNote() {
   const note = $('modeNote');
-  if (note) note.innerHTML = tr(S.wg.mode === 'ipv4' ? 'mode_note_4' : 'mode_note_6');
+  if (note) note.innerHTML = tr(S.wg.mode === 'ipv4' ? 'mode_note_4' : (S.wg.mode === 'ipv6' ? 'mode_note_6' : 'mode_note_both'));
   const seg = $('segMode');
-  if (seg) seg.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', (i === 0) === (S.wg.mode === 'ipv4')));
+  if (seg) seg.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', ['ipv4', 'ipv6', 'both'][i] === S.wg.mode));
+  renderPoolNote();
+}
+async function renderPoolNote() {
+  const el = $('poolNote');
+  if (!el) return;
+  try {
+    const d = await api('/warp/pools');
+    const w = (d.warpx) || {};
+    el.innerHTML = '🟢 IPv4: <b>' + (w.v4_count || 0) + '/' + (w.v4_cap || 25) + '</b> • ⚡ ' + (w.best_ping_v4 != null ? Math.round(w.best_ping_v4) + 'ms' : '—')
+      + ' &nbsp;|&nbsp; 🔵 IPv6: <b>' + (w.v6_count || 0) + '/' + (w.v6_cap || 25) + '</b> • ⚡ ' + (w.best_ping_v6 != null ? Math.round(w.best_ping_v6) + 'ms' : '—')
+      + ' &nbsp;|&nbsp; 🖥 ورکر: ' + (w.worker_alive ? '🟢 فعال' : '🔴 خاموش');
+  } catch (e) { el.innerHTML = ''; }
 }
 function pickPlat(p) {
   S.wg.platform = p;
@@ -919,43 +975,56 @@ async function generateWG() {
   const btn = $('btnGen');
   S.wg.busy = true;
   btn.disabled = true; btn.textContent = tr('gen_busy');
+  $('wgResult').innerHTML = '<div class="card"><div class="skel"></div><div class="skel" style="height:26px"></div><div class="skel" style="height:26px"></div><div class="skel" style="height:26px"></div></div>';
+  const family = S.wg.mode === 'ipv6' ? '6' : (S.wg.mode === 'both' ? 'both' : '4');
   try {
-    const res = await api('/warp/generate', { method: 'POST', body: { ip_mode: S.wg.mode, platform: S.wg.platform } });
+    const res = await api('/warp/generate', { method: 'POST', body: { family, platform: S.wg.platform } });
     renderWGResult(res);
     if (TG && TG.HapticFeedback) TG.HapticFeedback.notificationOccurred('success');
   } catch (e) {
-    toast(e.message && e.message.length < 120 ? e.message : tr('generic_err'));
+    $('wgResult').innerHTML = '<div class="card"><div class="empty"><div class="e">😕</div>' + esc(e.message || tr('generic_err')) + '</div></div>';
   } finally {
     S.wg.busy = false; btn.disabled = false; btn.textContent = tr('btn_gen');
   }
 }
 
+function wgQRToggle(i) {
+  const el = $('wgqr' + i);
+  if (!el) return;
+  const cfg = (window.__wgcs || [])[i] || {};
+  if (!cfg.qr) { toast('QR unavailable'); return; }
+  el.style.display = el.style.display === 'none' ? 'block' : 'none';
+  if (el.style.display === 'block') el.innerHTML = '<img src="' + cfg.qr + '" alt="QR" style="width:190px;height:190px;image-rendering:pixelated;border-radius:12px;background:#fff;padding:8px" loading="lazy">';
+}
+
 function renderWGResult(res) {
-  // V7.0 — bot-synced: EIGHT configs (4× IPv4 relays + 4× IPv6 paths), each
-  // with its own tap-to-copy box, + the V6.8 per-platform client guide.
+  // V9 — WarpEP pool results: per-family configs with ping + tunnel badge,
+  // tap-to-copy link box, tap-to-toggle QR, and the per-platform client guide.
   const box = $('wgResult');
-  const ping = res.ping_ms ? Math.round(res.ping_ms) + ' ms' : '—';
-  const link = res.wireguard_uri || '';
-  const cfgs = (Array.isArray(res.configs) && res.configs.length)
-    ? res.configs
-    : (link ? [{ uri: link, endpoint: res.endpoint || '', mtu: 0, fam: (res.ip_mode === 'ipv6' ? 6 : 4) }] : []);
-  window.__wgcs = cfgs.map((c) => c.uri || '');
-  window.__wglb = cfgs.length ? window.__wgcs[0] : '';
-  window.__wg_ep = res.endpoint || (cfgs[0] ? cfgs[0].endpoint : '');
+  const cfgs = (Array.isArray(res.configs) && res.configs.length) ? res.configs : [];
+  window.__wgcs = cfgs.map((c) => ({ uri: c.uri || '', qr: c.qr || '' }));
+  const ping = (cfgs[0] && cfgs[0].ping_ms != null) ? Math.round(cfgs[0].ping_ms) + ' ms' : '—';
   const v4n = cfgs.filter((c) => c.fam !== 6).length;
   const v6n = cfgs.length - v4n;
-  const rows = cfgs.map((c, i) =>
-    '<div class="epbox" style="margin-top:8px"><div class="e" style="font-size:12px">'
-    + '<span class="badge ' + (c.fam === 6 ? 'b-acc' : 'b-ok') + '">' + (c.fam === 6 ? '🔵 IPv6' : '🟢 IPv4') + '</span> '
-    + 'MTU ' + esc(String(c.mtu || '—')) + ' • <code class="k">' + esc(String(c.endpoint || '').replace(/^\[|\]$/g, '')) + '</code>'
-    + '</div><button class="iconbtn" onclick="copyText(window.__wgcs[' + i + '], undefined)">📋</button></div>').join('');
+  const rows = cfgs.map((c, i) => {
+    const famBadge = '<span class="badge ' + (c.fam === 6 ? 'b-acc' : 'b-ok') + '">' + (c.fam === 6 ? '🔵 IPv6' : '🟢 IPv4') + '</span>';
+    const pingB = c.ping_ms != null ? '<span class="badge b-warn">⚡ ' + Math.round(c.ping_ms) + 'ms</span>' : '';
+    const okB = c.badge === 'VERIFIED' ? '<span class="badge b-ok">✅ VERIFIED</span>' : '';
+    const srcB = c.source === 'manual' ? '<span class="badge b-acc">✋</span>' : '';
+    return '<div class="epbox" style="margin-top:8px"><div class="e" style="font-size:12px">'
+      + famBadge + ' ' + pingB + okB + srcB + ' MTU ' + esc(String(c.mtu || '1280'))
+      + ' • <code class="k">' + esc(String(c.endpoint || '').replace(/^\[|\]$/g, '')) + '</code>'
+      + '</div><span><button class="iconbtn" onclick="wgQRToggle(' + i + ')">📷</button>'
+      + '<button class="iconbtn" onclick="copyText(window.__wgcs[' + i + '].uri, undefined)">📋</button></span></div>'
+      + '<div id="wgqr' + i + '" style="display:none;text-align:center;margin-top:6px"></div>';
+  }).join('');
+  const warn = (WG_CLIENTS[S.wg.platform] || WG_CLIENTS.android)[S.lang === 'en' ? 'en' : 'fa'].warn || '';
   box.innerHTML = '<div class="card">'
-    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><span class="badge b-ok"><span class="dot"></span>' + esc(tr('r_ready')) + '</span><span class="badge b-acc">' + esc(cfgs.length + ' configs — ' + v4n + '×IPv4 + ' + v6n + '×IPv6') + '</span><span class="badge b-warn">⚡ ' + esc(ping) + '</span><span class="badge b-ok">🛡 AWG</span>' + (res.ir_ok ? '<span class="badge b-ok">🇮🇷</span>' : '') + '</div>'
-    + '<div class="kv"><span class="k">' + esc(tr('r_dns')) + '</span><span class="v"><code class="k">' + esc(res.dns || '1.1.1.1') + '</code></span></div>'
-    + (cfgs.length ? '<div style="height:12px"></div><div style="font-size:12px;opacity:.7">' + esc(tr('r_copy')) + '</div>' + rows
-             + '<div style="height:8px"></div><button class="btn dark" onclick="saveFile(\'https://github.com/hiddify/hiddify-app/releases/latest\')">📲 Hiddify — دانلود / Download</button>' : '')
+    + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><span class="badge b-ok"><span class="dot"></span>' + esc(tr('r_ready')) + '</span><span class="badge b-acc">' + esc(cfgs.length + ' configs — ' + v4n + '×IPv4 + ' + v6n + '×IPv6') + '</span><span class="badge b-warn">⚡ ' + esc(ping) + '</span><span class="badge b-ok">MTU 1280</span></div>'
+    + (cfgs.length ? '<div style="height:12px"></div><div style="font-size:12px;opacity:.7">' + esc(tr('r_copy')) + ' • 📷 = نمایش QR</div>' + rows : '')
     + '<div class="divider"></div>'
     + wgGuideHTML(S.wg.platform)
+    + (warn ? '<div class="note" style="border-color:#f0a53a">' + esc(warn) + '</div>' : '')
     + '</div>';
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
@@ -1272,34 +1341,38 @@ const APP_LINKS = {
 const WG_CLIENTS = {
   android: {
     fa: { title: '🤖 کلاینت‌های مناسب اندروید (به ترتیب پیشنهاد)',
-      steps: '۱) کلاینت را نصب کنید ۲) لینک کانفیگ را کپی کنید ۳) در اپ: ➕ ← Import from Clipboard ۴) اتصال را روشن کنید — اگر وصل نشد، لینک/کلاینت بعدی را تست کنید.',
+      steps: 'روش اتصال: لینک wireguard:// را کپی کنید ← v2rayNG را باز کنید ← دکمه ➕ ← Import config from clipboard (یا اسکن QR Code) ← اتصال را روشن کنید — اگر لینک اول وصل نشد، لینک‌های بعدی را به‌ترتیب تست کنید.',
       apps: [
-        ['v2rayNG', 'پیشنهاد اول — لینک را با reserved کامل می‌شناسد', 'https://github.com/2dust/v2rayNG/releases/latest'],
-        ['MahsaNG', 'نسخه تقویت‌شده v2rayNG با هسته ضد فیلتر Mahsa', 'https://github.com/GFW-knocker/MahsaNG/releases'],
+        ['v2rayNG', 'پیشنهاد اصلی — آخرین نسخه، پشتیبانی کامل WireGuard و reserved', 'https://github.com/2dust/v2rayNG/releases/latest'],
+        ['Hiddify', 'جایگزین — رابط ساده، هسته sing-box', 'https://github.com/hiddify/hiddify-app/releases/latest'],
         ['Karing', 'جایگزین مدرن با پشتیبانی WireGuard', 'https://github.com/KaringX/karing/releases'],
       ] },
     en: { title: '🤖 Recommended Android clients (in order)',
-      steps: '1) Install the client 2) Copy the config link 3) In the app: ➕ ← Import from Clipboard 4) Connect — if it fails, try the next client/link.',
+      steps: 'How to connect: copy the wireguard:// link ← open v2rayNG ← tap ➕ ← Import config from clipboard (or scan the QR code) ← connect — if the first link fails, try the next ones in order.',
       apps: [
-        ['v2rayNG', 'First pick — parses wireguard:// links with full reserved support', 'https://github.com/2dust/v2rayNG/releases/latest'],
-        ['MahsaNG', 'Hardened v2rayNG fork with the Mahsa anti-filter core', 'https://github.com/GFW-knocker/MahsaNG/releases'],
+        ['v2rayNG', 'First pick — latest release, full WireGuard + reserved support', 'https://github.com/2dust/v2rayNG/releases/latest'],
+        ['Hiddify', 'Alternative — simple UI, sing-box core', 'https://github.com/hiddify/hiddify-app/releases/latest'],
         ['Karing', 'Modern alternative with WireGuard support', 'https://github.com/KaringX/karing/releases'],
       ] },
   },
   ios: {
     fa: { title: '🍏 کلاینت‌های مناسب آیفون / آیپد (به ترتیب پیشنهاد)',
-      steps: '۱) Streisand را از App Store نصب کنید ۲) لینک کانفیگ را کپی کنید ۳) در اپ: ➕ ← Import from Clipboard ۴) اتصال — اگر وصل نشد، لینک بعدی یا کلاینت دوم را تست کنید.',
+      steps: 'روش اتصال: لینک wireguard:// را کپی کنید ← Streisand یا V2Box را باز کنید ← دکمه ➕ ← Import from Clipboard (یا اسکن QR Code) ← اتصال.',
+      warn: '⚠️ از اپلیکیشن رسمی WireGuard در آیفون استفاده نکنید — فیلد reserved کلودفلر را پشتیبانی نمی‌کند و کانفیگ وصل نمی‌شود.',
       apps: [
-        ['Streisand', 'پیشنهاد اول — WireGuard کامل + Import از کلیپ‌بورد', 'https://apps.apple.com/app/streisand/id6450534064'],
-        ['Karing', 'جایگزین؛ WireGuard و رابط ساده', 'https://github.com/KaringX/karing/releases'],
-        ['Hiddify', 'جایگزین؛ بر پایه sing-box با WireGuard', 'https://github.com/hiddify/hiddify-app/releases/latest'],
+        ['Streisand', 'پیشنهاد اصلی — رایگان و پایدار، WireGuard کامل + Import از کلیپ‌بورد', 'https://apps.apple.com/app/streisand/id6450534064'],
+        ['V2Box', 'جایگزین سازگار — رایگان', 'https://apps.apple.com/app/v2box-v2ray-client/id6446814690'],
+        ['Karing', 'جایگزین سازگار — رایگان', 'https://github.com/KaringX/karing/releases'],
+        ['Shadowrocket', 'جایگزین — پولی', 'https://apps.apple.com/app/shadowrocket/id932747118'],
       ] },
     en: { title: '🍏 Recommended iOS clients (in order)',
-      steps: '1) Install Streisand from the App Store 2) Copy the config link 3) In the app: ➕ ← Import from Clipboard 4) Connect — if it fails, try the next link or the second client.',
+      steps: 'How to connect: copy the wireguard:// link ← open Streisand or V2Box ← tap ➕ ← Import from Clipboard (or scan the QR code) ← connect.',
+      warn: '⚠️ Do NOT use the official WireGuard app on iOS — it ignores Cloudflare\u0027s reserved field and the config will not connect.',
       apps: [
-        ['Streisand', 'First pick — full WireGuard + clipboard import', 'https://apps.apple.com/app/streisand/id6450534064'],
-        ['Karing', 'Alternative; WireGuard with a simple UI', 'https://github.com/KaringX/karing/releases'],
-        ['Hiddify', 'Alternative; sing-box based with WireGuard', 'https://github.com/hiddify/hiddify-app/releases/latest'],
+        ['Streisand', 'First pick — free & stable, full WireGuard + clipboard import', 'https://apps.apple.com/app/streisand/id6450534064'],
+        ['V2Box', 'Compatible alternative — free', 'https://apps.apple.com/app/v2box-v2ray-client/id6446814690'],
+        ['Karing', 'Compatible alternative — free', 'https://github.com/KaringX/karing/releases'],
+        ['Shadowrocket', 'Alternative — paid', 'https://apps.apple.com/app/shadowrocket/id932747118'],
       ] },
   },
   windows: {
@@ -1532,6 +1605,175 @@ async function adScanPoll() {
       if (_adScanPoll) { clearInterval(_adScanPoll); _adScanPoll = null; adLoadEps(); adminOverview(); }
     }
   } catch (e) {}
+}
+
+/* ==================== V9 WarpEP pool manager (bot-synced) ==================== */
+let _warpxData = null;
+let _warpxFam = 4;
+let _warpxJobPoll = null;
+
+async function adWarpxLoad() {
+  if (!S.isAdmin) return;
+  const el = $('adWarpxStatus');
+  try {
+    _warpxData = await api('/admin/warpx/overview');
+    renderWarpx();
+  } catch (e) {
+    if (el) el.innerHTML = '<div class="empty"><div class="e">📡</div>' + esc(e.message || tr('net_err')) + '</div>';
+  }
+}
+
+function renderWarpx() {
+  const w = (_warpxData && _warpxData.warpx) || {};
+  const el = $('adWarpxStatus');
+  if (el) el.innerHTML = '<div class="statgrid">'
+    + '<div class="stat good"><div class="n">' + (w.v4_count || 0) + '</div><div class="l">🟢 IPv4 / ' + (w.v4_cap || 25) + '</div></div>'
+    + '<div class="stat"><div class="n">' + (w.v6_count || 0) + '</div><div class="l">🔵 IPv6 / ' + (w.v6_cap || 25) + '</div></div>'
+    + '<div class="stat"><div class="n">' + (w.best_ping_v4 != null ? Math.round(w.best_ping_v4) + 'ms' : '—') + '</div><div class="l">⚡ پینگ v4</div></div>'
+    + '<div class="stat"><div class="n">' + (w.best_ping_v6 != null ? Math.round(w.best_ping_v6) + 'ms' : '—') + '</div><div class="l">⚡ پینگ v6</div></div>'
+    + '</div>'
+    + '<div class="kv" style="margin-top:8px"><span class="k">🖥 ورکر پس‌زمینه</span><span class="v">' + (w.worker_alive ? '🟢 فعال' : '🔴 خاموش') + '</span></div>'
+    + '<div class="kv"><span class="k">⏱ بازه اسکن / پینگ‌گیری</span><span class="v">هر ' + esc(String(w.scan_interval_hours || '—')) + 'h / هر ' + esc(String(w.health_interval_hours || '—')) + 'h</span></div>'
+    + '<div class="kv"><span class="k">🛰 آخرین اسکن</span><span class="v">' + esc(String(((w.last_scan_v4 || {}).at || '—')).slice(0, 16)) + ' • ' + esc(String(((w.last_scan_v6 || {}).at || '—')).slice(0, 16)) + '</span></div>';
+  renderWarpxList();
+}
+
+function renderWarpxList() {
+  const box = $('adWarpxList');
+  if (!box || !_warpxData) return;
+  let rows = '';
+  [['top_v4', 4], ['top_v6', 6]].forEach(([key, fam]) => {
+    const list = _warpxData[key] || [];
+    if (!list.length) return;
+    rows += '<div style="font-size:12px;font-weight:800;margin:6px 0 4px">' + (fam === 4 ? '🟢 IPv4' : '🔵 IPv6') + '</div>';
+    list.forEach((r) => {
+      const ep = fam === 4 ? (r.host + ':' + r.port) : ('[' + r.host + ']:' + r.port);
+      const ping = (r.avg_ms != null ? Math.round(r.avg_ms) + 'ms' : '—');
+      const badge = r.verified ? '✅' : ((r.health || 0) >= 80 ? '🟢' : '🟡');
+      rows += '<div class="adminrow">'
+        + '<div class="nm"><b dir="ltr" style="font-size:11.5px">' + esc(ep) + '</b><span>' + badge + ' ⚡' + esc(ping) + ' • سلامت ' + esc(String(r.health != null ? r.health : '—')) + ' • ' + (r.source === 'manual' ? '✋' : '🛰') + '</span></div>'
+        + '<button class="miniact ban" onclick="adWarpxDel(' + fam + ',\'' + esc(r.host) + '\',' + r.port + ')">🗑</button>'
+        + '</div>';
+    });
+  });
+  box.innerHTML = rows || '<div class="empty"><div class="e">🌐</div>استخر خالی است — اسکن اجرا کنید</div>';
+}
+
+function adWarpxToggleAdd() {
+  const b = $('adWarpxAdd');
+  b.style.display = (b.style.display === 'none' || !b.style.display) ? 'block' : 'none';
+}
+function adWarpxPickFam(f) {
+  _warpxFam = f;
+  $('adWarpxFamSeg').querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', [4, 6][i] === f));
+  haptic();
+}
+
+function adWarpxRefresh() { adWarpxLoad(); haptic(); }
+
+async function adWarpxScan(fam) {
+  if (!S.isAdmin) return;
+  haptic();
+  try {
+    const r = await api('/admin/warpx/scan', { method: 'POST', body: { family: fam } });
+    if (!r.ok) { toast(r.error === 'busy' ? '⏳ یک عملیات در جریان است' : (r.error || tr('generic_err'))); return; }
+    toast('🚀 اسکن IPv' + fam + ' شروع شد');
+    adWarpxPollJob(r.job_id);
+  } catch (e) { toast(e.message || tr('generic_err')); }
+}
+
+async function adWarpxPing() {
+  if (!S.isAdmin) return;
+  haptic();
+  toast('🔎 در حال پینگ‌گیری استخرها…');
+  try {
+    const jid = await (async () => {
+      // reuse the scan job channel: the worker's health op runs via jobs too
+      const r = await api('/admin/warpx/scan', { method: 'POST', body: { family: 4 } });
+      return r.ok ? r.job_id : null;
+    })();
+    if (jid) adWarpxPollJob(jid);
+  } catch (e) { toast(e.message || tr('generic_err')); }
+}
+
+function adWarpxPollJob(jid) {
+  const el = $('adWarpxScanStatus');
+  if (_warpxJobPoll) clearInterval(_warpxJobPoll);
+  _warpxJobPoll = setInterval(async () => {
+    try {
+      const d = await api('/admin/warpx/job?id=' + jid);
+      const j = d.job || {};
+      const pct = Math.max(0, Math.min(100, Math.round(j.progress || 0)));
+      if (el && (j.status === 'queued' || j.status === 'running')) {
+        el.style.display = 'block';
+        el.innerHTML = '<div class="card tight" style="margin-bottom:10px">'
+          + '<div style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:13px">⚡ <span>' + esc(j.stage || 'در حال اجرا…') + '</span><span style="margin-inline-start:auto;color:var(--acc)">' + pct + '%</span></div>'
+          + '<div class="prog" style="margin-top:8px"><i style="width:' + pct + '%"></i></div>'
+          + '</div>';
+      } else {
+        if (el) { el.style.display = 'none'; el.innerHTML = ''; }
+        if (_warpxJobPoll) { clearInterval(_warpxJobPoll); _warpxJobPoll = null; }
+        if (j.status === 'done' && j.result && j.result.ok) {
+          const r = j.result;
+          toast('✅ تمام شد — سالم: ' + (r.healthy_found != null ? r.healthy_found : (r.alive != null ? r.alive : '—')));
+        } else if (j.status === 'failed') {
+          toast('⚠️ ' + esc(String((j.result || {}).error || 'خطا')));
+        }
+        adWarpxLoad();
+      }
+    } catch (e) {}
+  }, 1800);
+}
+
+async function adWarpxAdd() {
+  if (!S.isAdmin) return;
+  const txt = $('adWarpxAddTxt').value.trim();
+  if (!txt) return;
+  const lines = txt.split(/\n+/).map((s) => s.trim()).filter(Boolean).slice(0, 40);
+  haptic();
+  try {
+    const r = await api('/admin/warpx/endpoint', { method: 'POST', body: { action: 'add', family: _warpxFam, lines } });
+    if (!r.ok) { toast(r.error || tr('generic_err')); return; }
+    toast('⏳ در حال تست Handshake…');
+    $('adWarpxAddTxt').value = '';
+    adWarpxToggleAdd();
+    adWarpxPollJob(r.job_id);
+  } catch (e) { toast(e.message || tr('generic_err')); }
+}
+
+async function adWarpxDel(fam, host, port) {
+  if (!S.isAdmin) return;
+  haptic();
+  try {
+    const r = await api('/admin/warpx/endpoint', { method: 'POST', body: { action: 'delete', family: fam, host, port } });
+    if (r.ok) { toast('🗑'); adWarpxLoad(); } else toast(r.error || tr('generic_err'));
+  } catch (e) { toast(e.message || tr('generic_err')); }
+}
+
+async function adWarpxClearAsk() {
+  if (!S.isAdmin) return;
+  const what = prompt('چی را پاک کنیم؟\n- 4 : فقط IPv4\n- 6 : فقط IPv6\n- both : کل استخرها', 'both');
+  if (!what) return;
+  const fams = what.trim() === '4' ? [4] : (what.trim() === '6' ? [6] : [4, 6]);
+  if (!confirm('استخر ' + (fams.length === 2 ? 'IPv4 + IPv6' : 'IPv' + fams[0]) + ' پاک شود؟')) return;
+  haptic();
+  try {
+    const r = await api('/admin/warpx/endpoint', { method: 'POST', body: { action: 'clear', families: fams } });
+    if (r.ok) { toast('🧹 پاک شد'); adWarpxLoad(); } else toast(r.error || tr('generic_err'));
+  } catch (e) { toast(e.message || tr('generic_err')); }
+}
+
+async function adWarpxIntervals() {
+  if (!S.isAdmin) return;
+  const scan_h = prompt('بازه اسکن خودکار (ساعت، مثلاً 6):', '6');
+  if (scan_h === null) return;
+  const health_h = prompt('بازه پینگ‌گیری استخرها (ساعت، مثلاً 3):', '3');
+  if (health_h === null) return;
+  haptic();
+  try {
+    const r = await api('/admin/warpx/intervals', { method: 'POST', body: { scan_hours: parseFloat(scan_h), health_hours: parseFloat(health_h) } });
+    if (r.ok) { toast('✅ بازه‌ها ذخیره شد'); adWarpxLoad(); } else toast(r.error || tr('generic_err'));
+  } catch (e) { toast(e.message || tr('generic_err')); }
 }
 
 async function adLoadUsers(page) {

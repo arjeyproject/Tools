@@ -11,3 +11,7 @@ venv/
 *.db-shm
 *.pcap
 *.log
+
+# V9 warp engine runtime artifacts
+*.bak_warpx*
+warp_engine/worker.lock

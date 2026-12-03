@@ -25,6 +25,8 @@ from app.bot.warp_builder import OPERATOR_KEYS, build_v2rayng_uri, build_warp_bu
 from app.bot.warp_endpoints import pick_set as wg_pick_set
 from app.bot import warp_gate
 from app.bot import warp_pool
+from app.bot import warp_config
+from app.bot import warp_engine as warpx
 from app.bot import toolbox
 from app.bot.webapp_ui import MINI_APP_HTML
 from app.bot.yt_service import (
@@ -561,63 +563,56 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         if lock:
             return web.json_response(lock, status=423)
         body = await _safe_json(request)
-        # V7.0 — EVERY build = EIGHT configs: four IPv4 relays + four IPv6
-        # paths (bot-synced, user directive 2026-12-02). The ip_mode param is
-        # still accepted for backward compatibility but no longer gates the
-        # composition; platform only picks the profile naming.
+        # V9 — WarpEP engine: family choice (4 / 6 / both), top ping-ranked
+        # endpoints straight from the live pools, standard wireguard:// links
+        # (URL-encoded keys, real reserved, MTU 1280) + QR data URIs.
         platform = str(body.get("platform", "android")).lower()
         if platform not in ("ios", "android", "windows"):
             platform = "android"
-        # V6.3: optional network-family hint (mci/mtn/mkh/modem) — same
-        # operator-aware endpoint ranking as the bot flow. The WARP key is
-        # valid on every relay, so all eight links share one registration.
+        family = str(body.get("family", body.get("ip_mode", "both"))).lower()
+        if family in ("v4", "ipv4", "4"):
+            family = "4"
+        elif family in ("v6", "ipv6", "6"):
+            family = "6"
+        else:
+            family = "both"
         op_key = str(body.get("op", "auto")).lower()
         if op_key not in OPERATOR_KEYS:
             op_key = "auto"
-        reg = await warp_pool.get().acquire()  # V8.0: headless pool first, local pool + live as fallback
-        if not reg.ok:
-            return web.json_response({"ok": False, "error": reg.error or "WARP registration failed"}, status=502)
         cfg = store.data["settings"]
-        brand = str(cfg.get("brand_name") or "").strip()
-        # V8.1 — official-subnet engine, bot-synced: the Iran gate's clean
-        # pool (25+25, hourly-pinged) leads, then crowdsourced ISP votes,
-        # then fresh official-subnet randoms. MTU fixed 1280, no JSON file.
-        pins_v4 = [x["endpoint"] for x in bg_engine._manual_pool(4) if x.get("endpoint")]
-        pins_v6 = [x["endpoint"] for x in bg_engine._manual_pool(6) if x.get("endpoint")]
-        clean_v4, clean_v6 = warp_gate.clean_endpoints(await warp_gate.clean_ips())
-        eps = wg_pick_set(
-            scores=store.data.setdefault("warp_ep_scores", {}),
-            isp=op_key, n_v4=10, n_v6=6,
-            manual_v4=(pins_v4 + clean_v4)[:16],
-            manual_v6=(pins_v6 + clean_v6)[:8],
-        )
-        eps_v4, eps_v6 = eps["v4"], eps["v6"]
-        ep4 = eps_v4[0] if eps_v4 else ""
-        if not ep4:
+        brand = str(cfg.get("brand_name") or "").strip() or "FreeWG"
+        result = await warp_config.generate_configs(
+            family_choice=family, per_family=4, label_prefix=brand, pool_client=warpx)
+        if not result.get("ok"):
             return web.json_response(
-                {"ok": False, "error": "No healthy endpoint right now — please retry shortly."},
+                {"ok": False, "error": result.get("error") or "No healthy endpoint right now — please retry shortly."},
                 status=503)
-        bundle = build_warp_bundle(reg, ep4, None, platform, ip_mode="ipv4", ping_ms=None,
-                                   brand=brand or "FreeWG", profile_id="none",
-                                   mtu_override=1280)
+        configs = []
+        for c in result["configs"]:
+            configs.append({
+                "uri": c["uri"], "endpoint": c["endpoint"], "mtu": 1280, "fam": c["family"],
+                "ping_ms": c.get("ping_ms"), "badge": c.get("badge") or "",
+                "source": c.get("source") or "scan",
+                "qr": warp_config.qr_data_uri(c["uri"]),
+            })
+        reg = result["reg"]
+        bundle = build_warp_bundle(reg, configs[0]["endpoint"], None, platform,
+                                   ip_mode="ipv4", ping_ms=None,
+                                   brand=brand, profile_id="none", mtu_override=1280)
         bundle["ping_ms"] = None
         bundle["ir_ok"] = False
         bundle["op"] = op_key
-        # V8.1 — 8 noised links (4×IPv4 + 4×IPv6), bot-synced, JSON file retired.
-        plat_tag = {"ios": "🍏iOS", "android": "🤖Android", "windows": "🪟Win"}[platform]
-        configs = []
-        for ep in eps_v4[:4]:
-            configs.append({"uri": build_v2rayng_uri(
-                reg, ep, f"{brand or 'FreeWG'} • WG-IPv4 • IranPool • {plat_tag}",
-                family=4, mtu=1280), "endpoint": ep, "mtu": 1280, "fam": 4})
-        for ep in eps_v6[:4]:
-            configs.append({"uri": build_v2rayng_uri(
-                reg, ep, f"{brand or 'FreeWG'} • WG-IPv6 • IranPool • {plat_tag}",
-                family=6, mtu=1280), "endpoint": ep, "mtu": 1280, "fam": 6})
+        bundle["family"] = family
         bundle["configs"] = configs
         store.increment_stat(u["id"], "wg_generated")
         store.increment_stat(u["id"], "warp_generated")
         return web.json_response({"ok": True, **bundle})
+
+    async def handle_warp_pools(request: web.Request) -> web.Response:
+        """Live WarpEP pool snapshot for the Mini App UI (worker, pools, pings)."""
+        if not _auth_user(request):
+            return web.json_response({"ok": False, "error": "Open inside Telegram"}, status=401)
+        return web.json_response({"ok": True, "warpx": warpx.dashboard_stats()})
 
     async def handle_ips(request: web.Request) -> web.Response:
         op = request.query.get("op", "mci").strip().lower()
@@ -1315,6 +1310,107 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
             content_type="text/plain", charset="utf-8",
         )
 
+    # ---------- V9 admin API — WarpEP pool management (Telegram initData guarded) ----------
+    async def handle_admin_warpx_overview(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        return web.json_response({"ok": True, "warpx": warpx.dashboard_stats(),
+                                  "top_v4": warpx.top_endpoints(4, 25),
+                                  "top_v6": warpx.top_endpoints(6, 25)})
+
+    async def handle_admin_warpx_scan(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        body = await _safe_json(request)
+        fam = body.get("family", 4)
+        fam = int(str(fam).replace("v", "").replace("ipv", "").replace("ip", "") or 4)
+        if fam not in (4, 6):
+            fam = 4
+        running = warpx.running_job()
+        if running:
+            return web.json_response({"ok": False, "error": "busy", "job": running})
+        jid = warpx.request_scan(fam)
+        if not jid:
+            return web.json_response({"ok": False, "error": "pool db unavailable"}, status=503)
+        return web.json_response({"ok": True, "job_id": jid, "family": fam})
+
+    async def handle_admin_warpx_job(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        try:
+            jid = int(request.query.get("id", "0"))
+        except ValueError:
+            jid = 0
+        job = warpx.job(jid) if jid else warpx.running_job()
+        if not job:
+            return web.json_response({"ok": False, "error": "no such job"}, status=404)
+        return web.json_response({"ok": True, "job": job})
+
+    async def handle_admin_warpx_endpoint(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        body = await _safe_json(request)
+        action = str(body.get("action", "add")).lower()
+        fam = int(str(body.get("family", 4)).replace("v", "").replace("ipv", "").replace("ip", "") or 4)
+        if fam not in (4, 6):
+            fam = 4
+        if action == "add":
+            lines = body.get("lines") or []
+            if isinstance(lines, str):
+                lines = [ln for ln in lines.replace(",", "\n").splitlines() if ln.strip()]
+            lines = [str(ln).strip() for ln in lines if str(ln).strip()]
+            if not lines:
+                return web.json_response({"ok": False, "error": "no endpoints submitted"}, status=400)
+            jid = warpx.request_add_manual(fam, lines)
+            if not jid:
+                return web.json_response({"ok": False, "error": "pool db unavailable"}, status=503)
+            return web.json_response({"ok": True, "job_id": jid})
+        if action == "delete":
+            host = str(body.get("host", "")).strip()
+            try:
+                port = int(body.get("port", 0))
+            except (TypeError, ValueError):
+                port = 0
+            if not host or not port:
+                return web.json_response({"ok": False, "error": "host/port required"}, status=400)
+            ok = warpx.delete_endpoint(fam, host, port)
+            return web.json_response({"ok": ok})
+        if action == "clear":
+            fams = body.get("families", [fam])
+            if isinstance(fams, str):
+                fams = [int(x) for x in fams.replace("both", "4,6").split(",") if x.strip()]
+            fams = [f for f in (int(x) for x in fams) if f in (4, 6)] or [4, 6]
+            jid = warpx.request_clear(fams)
+            if jid is None:
+                # fall back to direct clear (worker unreachable)
+                for f in fams:
+                    warpx.clear_pool(f)
+                return web.json_response({"ok": True, "cleared": fams, "direct": True})
+            return web.json_response({"ok": True, "job_id": jid})
+        return web.json_response({"ok": False, "error": "unknown action"}, status=400)
+
+    async def handle_admin_warpx_intervals(request: web.Request) -> web.Response:
+        if not _admin_guard(request):
+            return web.json_response({"ok": False, "error": "Admin only"}, status=403)
+        body = await _safe_json(request)
+        scan_h = body.get("scan_hours")
+        health_h = body.get("health_hours")
+        try:
+            scan_h = float(scan_h) if scan_h is not None else None
+            health_h = float(health_h) if health_h is not None else None
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "invalid hours"}, status=400)
+        for v in (scan_h, health_h):
+            if v is not None and not (0.5 <= v <= 168):
+                return web.json_response({"ok": False, "error": "hours out of range (0.5-168)"}, status=400)
+        jid = warpx.set_intervals(scan_h, health_h)
+        if scan_h is not None:
+            warpx.set_cfg("scan_interval_hours", scan_h)
+        if health_h is not None:
+            warpx.set_cfg("health_interval_hours", health_h)
+        return web.json_response({"ok": True, "job_id": jid,
+                                  "warpx": warpx.dashboard_stats()})
+
     # ---------- routes ----------
     app.router.add_get("/", handle_index)
     app.router.add_get("/health", handle_health)
@@ -1341,6 +1437,7 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         app.router.add_get(f"{pref}/ig/status", handle_ig_status)
         app.router.add_get(f"{pref}/ig/file", handle_ig_file)
         app.router.add_post(f"{pref}/warp/feedback", handle_warp_feedback)
+        app.router.add_get(f"{pref}/warp/pools", handle_warp_pools)
         # V6.3 toolbox converter
         app.router.add_post(f"{pref}/tools/convert/upload", handle_conv_upload)
         app.router.add_post(f"{pref}/tools/convert/start", handle_conv_start)
@@ -1356,6 +1453,12 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
         app.router.add_post(f"{pref}/admin/endpoint", handle_admin_endpoint_action)
         app.router.add_post(f"{pref}/admin/warp/scan", handle_admin_warp_scan)
         app.router.add_get(f"{pref}/admin/probe/file", handle_admin_probe_file)
+        # V9 WarpEP pool management
+        app.router.add_get(f"{pref}/admin/warpx/overview", handle_admin_warpx_overview)
+        app.router.add_post(f"{pref}/admin/warpx/scan", handle_admin_warpx_scan)
+        app.router.add_get(f"{pref}/admin/warpx/job", handle_admin_warpx_job)
+        app.router.add_post(f"{pref}/admin/warpx/endpoint", handle_admin_warpx_endpoint)
+        app.router.add_post(f"{pref}/admin/warpx/intervals", handle_admin_warpx_intervals)
     # V4.6 Iran probe agent (external, token-guarded, no initData)
     app.router.add_get("/api/probe/queue", handle_probe_queue)
     app.router.add_get("/api/probe/urgent", handle_probe_urgent)

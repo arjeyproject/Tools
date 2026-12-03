@@ -37,6 +37,8 @@ from app.bot.warp_endpoints import (
     record_feedback as wg_record_feedback,
 )
 from app.bot import warp_pool
+from app.bot import warp_config
+from app.bot import warp_engine as warpx
 from app.bot.webapp import (
     ig_begin_download,
     ig_create_job,
@@ -121,6 +123,10 @@ class Flow(StatesGroup):
     adm_set_yt_text = State()
     adm_set_webapp_url = State()
     adm_brand = State()
+    warpx_scan_iv = State()
+    warpx_health_iv = State()
+    warpx_add_ep4 = State()
+    warpx_add_ep6 = State()
 
 
 def _is_admin(tg_id: int) -> bool:
@@ -1663,52 +1669,58 @@ WG_CLIENT_GUIDE: dict[str, dict[str, dict]] = {
         "fa": {
             "title": "🤖 کلاینت‌های مناسب اندروید (به ترتیب پیشنهاد)",
             "clients": [
-                ("v2rayNG", "پیشنهاد اول — لینک را با reserved کامل می‌شناسد",
+                ("v2rayNG", "پیشنهاد اصلی — آخرین نسخه، پشتیبانی کامل WireGuard و reserved",
                  "https://github.com/2dust/v2rayNG/releases/latest"),
-                ("MahsaNG", "نسخه تقویت‌شده v2rayNG با هسته ضد فیلتر Mahsa",
-                 "https://github.com/GFW-knocker/MahsaNG/releases"),
+                ("Hiddify", "جایگزین — رابط ساده، هسته sing-box",
+                 "https://github.com/hiddify/hiddify-app/releases/latest"),
                 ("Karing", "جایگزین مدرن با پشتیبانی WireGuard",
                  "https://github.com/KaringX/karing/releases"),
             ],
-            "steps": "➡️ ۱) کلاینت را نصب کنید ۲) لینک ۱️⃣ را کپی کنید ۳) در اپ: ➕ ← Import from Clipboard ۴) اتصال را روشن کنید — اگر لینک اول وصل نشد، لینک‌های بعدی را به‌ترتیب تست کنید.",
+            "steps": "➡️ روش اتصال: لینک wireguard:// را کپی کنید ← v2rayNG را باز کنید ← دکمه ➕ ← Import config from clipboard (یا اسکن QR Code) ← اتصال را روشن کنید. اگر لینک اول وصل نشد، لینک‌های بعدی را به‌ترتیب تست کنید.",
         },
         "en": {
             "title": "🤖 Recommended Android clients (in order)",
             "clients": [
-                ("v2rayNG", "First pick — parses wireguard:// links with full reserved support",
+                ("v2rayNG", "First pick — latest release, full WireGuard + reserved support",
                  "https://github.com/2dust/v2rayNG/releases/latest"),
-                ("MahsaNG", "Hardened v2rayNG fork with the Mahsa anti-filter core",
-                 "https://github.com/GFW-knocker/MahsaNG/releases"),
+                ("Hiddify", "Alternative — simple UI, sing-box core",
+                 "https://github.com/hiddify/hiddify-app/releases/latest"),
                 ("Karing", "Modern alternative with WireGuard support",
                  "https://github.com/KaringX/karing/releases"),
             ],
-            "steps": "➡️ 1) Install the client 2) Copy link 1️⃣ 3) In the app: ➕ ← Import from Clipboard 4) Connect — if the first link fails, try the next ones in order.",
+            "steps": "➡️ How to connect: copy the wireguard:// link ← open v2rayNG ← tap ➕ ← Import config from clipboard (or scan the QR code) ← connect. If the first link fails, try the next ones in order.",
         },
     },
     "ios": {
         "fa": {
             "title": "🍏 کلاینت‌های مناسب آیفون / آیپد (به ترتیب پیشنهاد)",
             "clients": [
-                ("Streisand", "پیشنهاد اول — WireGuard کامل + Import از کلیپ‌بورد",
+                ("Streisand", "پیشنهاد اصلی — رایگان و پایدار، WireGuard کامل + Import از کلیپ‌بورد",
                  "https://apps.apple.com/app/streisand/id6450534064"),
-                ("Karing", "جایگزین؛ WireGuard و رابط ساده",
+                ("V2Box", "جایگزین سازگار — رایگان",
+                 "https://apps.apple.com/app/v2box-v2ray-client/id6446814690"),
+                ("Karing", "جایگزین سازگار — رایگان",
                  "https://github.com/KaringX/karing/releases"),
-                ("Hiddify", "جایگزین؛ بر پایه sing-box با WireGuard",
-                 "https://github.com/hiddify/hiddify-app/releases/latest"),
+                ("Shadowrocket", "جایگزین — پولی",
+                 "https://apps.apple.com/app/shadowrocket/id932747118"),
             ],
-            "steps": "➡️ ۱) Streisand را از App Store نصب کنید ۲) لینک ۱️⃣ را کپی کنید ۳) در اپ: ➕ ← Import from Clipboard ۴) اتصال — اگر وصل نشد، لینک بعدی یا کلاینت دوم را تست کنید.",
+            "steps": "➡️ روش اتصال: لینک wireguard:// را کپی کنید ← Streisand یا V2Box را باز کنید ← دکمه ➕ ← Import from Clipboard (یا اسکن QR Code) ← اتصال.",
+            "warning": "از اپلیکیشن رسمی WireGuard در آیفون استفاده نکنید — فیلد reserved کلودفلر را پشتیبانی نمی‌کند و کانفیگ وصل نمی‌شود.",
         },
         "en": {
             "title": "🍏 Recommended iOS clients (in order)",
             "clients": [
-                ("Streisand", "First pick — full WireGuard + clipboard import",
+                ("Streisand", "First pick — free & stable, full WireGuard + clipboard import",
                  "https://apps.apple.com/app/streisand/id6450534064"),
-                ("Karing", "Alternative; WireGuard with a simple UI",
+                ("V2Box", "Compatible alternative — free",
+                 "https://apps.apple.com/app/v2box-v2ray-client/id6446814690"),
+                ("Karing", "Compatible alternative — free",
                  "https://github.com/KaringX/karing/releases"),
-                ("Hiddify", "Alternative; sing-box based with WireGuard",
-                 "https://github.com/hiddify/hiddify-app/releases/latest"),
+                ("Shadowrocket", "Alternative — paid",
+                 "https://apps.apple.com/app/shadowrocket/id932747118"),
             ],
-            "steps": "➡️ 1) Install Streisand from the App Store 2) Copy link 1️⃣ 3) In the app: ➕ ← Import from Clipboard 4) Connect — if it fails, try the next link or the second client.",
+            "steps": "➡️ How to connect: copy the wireguard:// link ← open Streisand or V2Box ← tap ➕ ← Import from Clipboard (or scan the QR code) ← connect.",
+            "warning": "Do NOT use the official WireGuard app on iOS — it ignores Cloudflare's reserved field and the config will not connect.",
         },
     },
     "windows": {
@@ -1753,20 +1765,22 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
             f"🛡️ <b>کانفیگ‌ساز رایگان وایرگارد</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "📱 <b>مدل دستگاه خود را انتخاب کنید:</b>\n\n"
-            "⚡ <b>فقط همین یک قدم!</b> بعد از انتخاب، <b>بدون هیچ دکمه و سؤال دیگری</b>\n"
-            "۸ کانفیگ سالم (۴×IPv4 + ۴×IPv6) مستقیم برایتان ارسال می‌شود.\n"
-            "🇮🇷 اندپوینت‌ها از استخر تمیز ایران (۲۵×IPv4 + ۲۵×IPv6) مرتب بر اساس پینگ ساعتی\n"
-            "🔒 فقط رنج‌های رسمی کلودفلر • پورت‌های غیرمتعارف • MTU ثابت ۱۲۸۰ • اکانت واقعی از استخر"
+            "⚡ در قدم بعد، <b>نوع آی‌پی (IPv4 / IPv6 / هر دو)</b> را انتخاب می‌کنید و\n"
+            "بهترین اندپوینت‌های استخر هوشمند، همراه با <b>QR Code و لینک آماده کپی</b> ارسال می‌شود.\n"
+            "🇮🇷 اندپوینت‌ها با موتور WarpEP اسکن و هر چند ساعت پینگ‌گیری می‌شوند\n"
+            "(مرتب بر اساس کمترین پینگ و بیشترین پایداری)\n"
+            "🔒 فقط رنج‌های رسمی کلودفلر • MTU ثابت ۱۲۸۰ • اکانت واقعی WARP با reserved صحیح"
         )
     else:
         text = (
             f"🛡️ <b>Free WireGuard Config Maker</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "📱 <b>Pick your device model:</b>\n\n"
-            "⚡ <b>Just this one step!</b> After the pick, <b>with no further buttons\n"
-            "or questions</b>, 8 healthy configs (4×IPv4 + 4×IPv6) arrive directly.\n"
-            "🇮🇷 Endpoints come from the Iran clean pool (25×IPv4 + 25×IPv6), ping-ranked hourly\n"
-            "🔒 Official Cloudflare ranges only • non-standard ports • fixed MTU 1280 • real pooled account"
+            "⚡ Next, choose the <b>IP type (IPv4 / IPv6 / both)</b> and the top-ranked\n"
+            "endpoints arrive with <b>QR codes and copy-ready links</b>.\n"
+            "🇮🇷 Endpoints are scanned with the WarpEP engine and health-checked every\n"
+            "few hours (ranked by lowest ping and highest stability)\n"
+            "🔒 Official Cloudflare ranges only • fixed MTU 1280 • real WARP account with correct reserved"
         )
     markup = kb([
         [btn(_wg_plat_label(lang, "android"), callback_data="wg:plat:android", style="primary"),
@@ -1779,18 +1793,163 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith("wg:plat:"))
 async def cb_wg_plat(cb: CallbackQuery, state: FSMContext) -> None:
-    """Step 2/2 (V8.2) — device model chosen → deliver IMMEDIATELY.
+    """Step 2 (V9) — device model chosen → IP-family picker.
 
-    The operator question is retired (V8.2): the Iran clean pool — refilled
-    daily and ping-ranked hourly by the gate agent — orders the delivery, so
-    the user picks their device and gets the 8 healthy configs straight away
-    with no further buttons."""
-    await _safe_answer(cb, "⏳...")
+    The user explicitly picks IPv4 / IPv6 / both; the delivery then takes the
+    top ping-ranked endpoints straight from the live WarpEP pools."""
+    await _safe_answer(cb)
     await state.clear()
     platform = cb.data.split(":")[2]
     if platform not in _WG_PLATFORMS:
         platform = "android"
-    await _deliver_wg_v8(cb.message, store.get_lang(cb.from_user.id), platform, "auto")
+    lang = store.get_lang(cb.from_user.id)
+    v4n, v6n = warpx.pool_sizes()
+    ping4 = warpx.best_ping(4)
+    ping6 = warpx.best_ping(6)
+    if lang == "fa":
+        text = (
+            f"🔌 <b>انتخاب نوع اندپوینت ({_wg_plat_label(lang, platform)})</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"🟢 استخر IPv4: <b>{v4n}</b> اندپوینت سالم • بهترین پینگ <b>{_wg_ping_lbl(ping4)}</b>\n"
+            f"🔵 استخر IPv6: <b>{v6n}</b> اندپوینت سالم • بهترین پینگ <b>{_wg_ping_lbl(ping6)}</b>\n\n"
+            "✅ هر دو حالت به‌شکل شفاف در دسترس است — سیستم به‌صورت خودکار\n"
+            "بهترین اندپوینت‌های اولویت‌بندی‌شده (کمترین پینگ) را انتخاب می‌کند."
+        )
+    else:
+        text = (
+            f"🔌 <b>Pick endpoint type ({_wg_plat_label(lang, platform)})</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"🟢 IPv4 pool: <b>{v4n}</b> healthy • best ping <b>{_wg_ping_lbl(ping4)}</b>\n"
+            f"🔵 IPv6 pool: <b>{v6n}</b> healthy • best ping <b>{_wg_ping_lbl(ping6)}</b>\n\n"
+            "✅ Both options are always available — the system automatically picks\n"
+            "the top-ranked (lowest-ping) endpoints from the pool."
+        )
+    markup = kb([
+        [btn(f"🟢 IPv4 {_wg_ping_lbl(ping4)}", callback_data=f"wg:fam:{platform}:4", style="success"),
+         btn(f"🔵 IPv6 {_wg_ping_lbl(ping6)}", callback_data=f"wg:fam:{platform}:6", style="primary")],
+        [btn("🟢🔵 هر دو (4×IPv4 + 4×IPv6)" if lang == "fa" else "🟢🔵 Both (4×IPv4 + 4×IPv6)",
+             callback_data=f"wg:fam:{platform}:both", style="primary")],
+        [btn("📱 تغییر دستگاه" if lang == "fa" else "📱 Change device", callback_data="wg:home", style="primary")],
+        [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
+    ])
+    await _edit(cb, text, markup)
+
+
+def _wg_ping_lbl(ms: float | None) -> str:
+    return f"{int(round(ms))}ms" if ms is not None else "—"
+
+
+@router.callback_query(F.data.startswith("wg:fam:"))
+async def cb_wg_fam(cb: CallbackQuery) -> None:
+    """Step 3 (V9) — family chosen → build configs from the live WarpEP pools."""
+    parts = (cb.data or "").split(":")
+    platform = parts[2] if len(parts) > 2 and parts[2] in _WG_PLATFORMS else "android"
+    fam = parts[3] if len(parts) > 3 else "both"
+    if fam not in ("4", "6", "both"):
+        fam = "both"
+    await _safe_answer(cb, "⏳...")
+    try:
+        await _deliver_warp_v9(cb.message, store.get_lang(cb.from_user.id), platform, fam)
+    except Exception:
+        logger.exception("V9 delivery failed — falling back to V8 delivery")
+        await _deliver_wg_v8(cb.message, store.get_lang(cb.from_user.id), platform, "auto")
+
+
+async def _deliver_warp_v9(target: Message, lang: str, platform: str,
+                           fam: str = "both") -> None:
+    """V9 delivery — standard wireguard:// links built from the live WarpEP
+    pools (top ping-ranked endpoints, smart load distribution), real pooled
+    WARP account with correct reserved, MTU 1280, QR photo per family."""
+    uid = target.from_user.id if target.from_user else 0
+    if lang not in ("fa", "en"):
+        lang = "fa"
+    fam_lbl = {"4": "IPv4", "6": "IPv6", "both": "IPv4 + IPv6"}[fam]
+    wait = await target.answer(
+        f"⏳ <b>در حال ساخت کانفیگ از بهترین اندپوینت‌های استخر ({fam_lbl})...</b>" if lang == "fa"
+        else f"⏳ <b>Building configs from the top pool endpoints ({fam_lbl})...</b>",
+        parse_mode="HTML",
+    )
+    brand = _brand_label()
+    result = await warp_config.generate_configs(
+        family_choice=fam, per_family=4, label_prefix=brand, pool_client=warpx)
+    if not result.get("ok"):
+        err = str(result.get("error") or "")
+        if err:
+            await wait.edit_text(f"❌ <code>{html.escape(err)}</code>",
+                                 parse_mode="HTML",
+                                 reply_markup=back_home_kb("wg:home", lang))
+        else:
+            await wait.edit_text(
+                "⚠️ فعلاً اندپوینت سالمی در دسترس نیست — چند لحظه بعد دوباره امتحان کنید." if lang == "fa"
+                else "⚠️ No healthy endpoint right now — please retry shortly.",
+                parse_mode="HTML", reply_markup=back_home_kb("wg:home", lang))
+        return
+    cfgs: list[dict] = result["configs"]
+    reg = result["reg"]
+    store.increment_stat(uid, "wg_generated")
+    store.increment_stat(uid, "warp_generated")
+    first_ep = cfgs[0]["endpoint"] if cfgs else ""
+    _wg_record_delivery(uid, {"endpoint": first_ep, "ip_mode": f"warpx_{fam}",
+                              "op": "auto"}, platform)
+    reserved_csv = warp_config.reserved_csv_from_registration(reg)
+    try:
+        await wait.delete()
+    except Exception:
+        pass
+
+    # ---- QR photos: one per requested family (best endpoint of that family)
+    for fam_n in ([4] if fam == "4" else [6] if fam == "6" else [4, 6]):
+        best_cfg = next((c for c in cfgs if c["family"] == fam_n), None)
+        if not best_cfg:
+            continue
+        png = warp_config.qr_png_bytes(best_cfg["uri"], box_size=9, border=2)
+        if png:
+            cap = (f"{'🟢 IPv4' if fam_n == 4 else '🔵 IPv6'} • {_wg_ping_lbl(best_cfg.get('ping_ms'))} • "
+                   f"<code>{html.escape(best_cfg['endpoint'])}</code>\n"
+                   f"📷 اسکن QR = ایمپورت فوری" if lang == "fa" else
+                   f"{'🟢 IPv4' if fam_n == 4 else '🔵 IPv6'} • {_wg_ping_lbl(best_cfg.get('ping_ms'))} • "
+                   f"<code>{html.escape(best_cfg['endpoint'])}</code>\n📷 Scan the QR to import")
+            try:
+                await target.answer_photo(
+                    BufferedInputFile(png, filename=f"warp_ipv{fam_n}.png"),
+                    caption=cap, parse_mode="HTML",
+                )
+            except Exception:
+                logger.exception("QR photo delivery failed")
+
+    # ---- text: all copy-ready links + specs + guide
+    fam_tag = {"4": "🟢 IPv4", "6": "🔵 IPv6", "both": "🟢🔵 IPv4 + IPv6"}[fam]
+    if lang == "fa":
+        title = (f"✅ <b>{len(cfgs)} کانفیگ وایرگارد آماده است</b> — {fam_tag}\n"
+                 "⚡ برترین اندپوینت‌های استخر WarpEP — مرتب بر اساس کمترین پینگ\n"
+                 "🔒 MTU ۱۲۸۰ • reserved واقعی • اکانت واقعی WARP")
+    else:
+        title = (f"✅ <b>{len(cfgs)} WireGuard configs ready</b> — {fam_tag}\n"
+                 "⚡ Top WarpEP pool endpoints — ranked by lowest ping\n"
+                 "🔒 MTU 1280 • real reserved • real WARP account")
+    parts_out = [title, "━━━━━━━━━━━━━━━━━━━━"]
+    for i, c in enumerate(cfgs[:8], 1):
+        fam_icon = "🟢 IPv4" if c["family"] == 4 else "🔵 IPv6"
+        ping_s = _wg_ping_lbl(c.get("ping_ms"))
+        badge_s = " ✅تایید تانل" if c.get("badge") == "VERIFIED" else ""
+        src_s = {"scan": "", "manual": " ✋دستی"}.get(str(c.get("source")), "")
+        parts_out.append(
+            f"{i}️⃣ {fam_icon} • پینگ: <b>{ping_s}</b>{badge_s}{src_s}\n"
+            f"<blockquote><code>{html.escape(c['uri'])}</code></blockquote>"
+        )
+    parts_out.append("👆 لینک هر کانفیگ را لمس و کپی کنید — QR همان کانفیگ برتر در تصویر بالا.")
+    parts_out.append("━━━━━━━━━━━━━━━━━━━━")
+    guide = WG_CLIENT_GUIDE.get(platform) or WG_CLIENT_GUIDE["android"]
+    g = guide.get(lang) or guide["fa"]
+    parts_out.append(f"📲 <b>{g['title']}</b>")
+    dl = "⬇️ دانلود" if lang == "fa" else "⬇️ Download"
+    for name, why, u in g["clients"]:
+        parts_out.append(f'• <b>{name}</b> — {why} — <a href="{u}">{dl}</a>')
+    parts_out.append(g["steps"])
+    if g.get("warning"):
+        parts_out.append(f"⚠️ {g['warning']}")
+    txt = "\n".join(parts_out)
+    await target.answer(txt, parse_mode="HTML", disable_web_page_preview=True)
 
 
 @router.callback_query(F.data.startswith("wg:isp:"))
@@ -2242,6 +2401,7 @@ def _build_admin_dashboard() -> tuple[str, object]:
         f"💻 CPU <b>{sys_h['cpu_percent']}%</b> | RAM <b>{sys_h['memory_percent']}%</b> | اسکنر: {scan_st} ({last_s})"
     )
     markup = kb([
+        [btn("⚡ Warp (کانفیگ‌ساز وایرگارد)", callback_data="adm:warpx", style="success")],
         [btn("🛰 وارپ و اندپوینت‌ها", callback_data="adm:warp", style="success"),
          btn("🏷 نام برند ربات", callback_data="adm:brand", style="primary")],
         [btn("👥 مدیریت کاربران", callback_data="adm:users:0", style="primary"),
@@ -2670,6 +2830,477 @@ async def cb_adm_epclear_go(cb: CallbackQuery) -> None:
             [btn("🛰 وارپ و اندپوینت‌ها", callback_data="adm:warp", style="primary")],
         ]),
     )
+
+
+# ===========================================================================
+# ⚡ WARP — dedicated WireGuard/WARP section (WarpEP engine, V9)
+# Dashboard over the live IPv4/IPv6 pools written by the background worker
+# (warpep-worker.service) + manual scan / intervals / manual add / clear.
+# All heavy work runs in the worker process — the bot only submits jobs and
+# renders live progress, so nothing here can stall the event loop.
+# ===========================================================================
+
+def _warpx_fmt_time(iso: str | None) -> str:
+    if not iso:
+        return "—"
+    try:
+        return str(iso)[:16].replace("T", " ") + " UTC"
+    except Exception:
+        return "—"
+
+
+def _warpx_ping(ms: float | None) -> str:
+    return f"{int(round(ms))}ms" if ms is not None else "—"
+
+
+def _render_warpx_dashboard() -> tuple[str, object]:
+    st = warpx.dashboard_stats()
+    worker = "🟢 فعال" if st["worker_alive"] else "🔴 خاموش"
+    hb = warpx.get_state("worker_heartbeat")
+    last_scan4 = st.get("last_scan_v4") or {}
+    last_scan6 = st.get("last_scan_v6") or {}
+    last_h4 = st.get("last_health_v4") or {}
+    text = (
+        "⚡ <b>Warp — کانفیگ‌ساز وایرگارد (موتور WarpEP)</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"🖥 ورکر پس‌زمینه: {worker}"
+        + (f" (آخرین ضربان: {_warpx_fmt_time(hb)})\n" if hb else "\n")
+        + f"🟢 استخر IPv4: <b>{st['v4_count']}/{st['v4_cap']}</b> • بهترین پینگ: <b>{_warpx_ping(st['best_ping_v4'])}</b>\n"
+        f"🔵 استخر IPv6: <b>{st['v6_count']}/{st['v6_cap']}</b> • بهترین پینگ: <b>{_warpx_ping(st['best_ping_v6'])}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"🛰 آخرین اسکن IPv4: {_warpx_fmt_time(last_scan4.get('at'))} • پاسخگو: <b>{last_scan4.get('responsive', '—')}</b> • بهترین: <code>{html.escape(str((last_scan4.get('best') or {}).get('host', '—')))}</code>\n"
+        f"🛰 آخرین اسکن IPv6: {_warpx_fmt_time(last_scan6.get('at'))} • پاسخگو: <b>{last_scan6.get('responsive', '—')}</b> • بهترین: <code>{html.escape(str((last_scan6.get('best') or {}).get('host', '—')))}</code>\n"
+        f"🔎 آخرین پینگ‌گیری IPv4: {_warpx_fmt_time(last_h4.get('at'))} • حذف‌شده: <b>{last_h4.get('removed', 0)}</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"⏱ اسکن خودکار: هر <b>{st['scan_interval_hours']:g}</b> ساعت • پینگ‌گیری: هر <b>{st['health_interval_hours']:g}</b> ساعت\n"
+        "🧠 استخرها مرتب بر اساس کمترین پینگ و بیشترین پایداری هستند و\n"
+        "کانفیگ کاربران به‌صورت خودکار از صدر استخر ساخته می‌شود."
+    )
+    rows = [
+        [btn("🔄 اسکن دستی IPv4", callback_data="warpx:scan:4", style="success"),
+         btn("🔄 اسکن دستی IPv6", callback_data="warpx:scan:6", style="primary")],
+        [btn("📋 استخر IPv4", callback_data="warpx:list:4", style="primary"),
+         btn("📋 استخر IPv6", callback_data="warpx:list:6", style="primary")],
+        [btn("⏱ بازه اسکن خودکار", callback_data="warpx:set:scan", style="primary"),
+         btn("🔎 بازه پینگ‌گیری", callback_data="warpx:set:health", style="primary")],
+        [btn("➕ افزودن دستی IPv4", callback_data="warpx:add:4", style="success"),
+         btn("➕ افزودن دستی IPv6", callback_data="warpx:add:6", style="success")],
+        [btn("🧹 حذف آی‌پی‌ها", callback_data="warpx:clear", style="danger"),
+         btn("🔄 نوسازی داشبورد", callback_data="warpx:home", style="primary")],
+        [btn("🔙 پنل مدیریت", callback_data="adm:home", style="danger")],
+    ]
+    return text, kb(rows)
+
+
+@router.callback_query(F.data == "adm:warpx")
+@router.callback_query(F.data == "warpx:home")
+async def cb_warpx_home(cb: CallbackQuery, state: FSMContext) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    await state.clear()
+    await _safe_answer(cb)
+    t, m = _render_warpx_dashboard()
+    await _edit(cb, t, m)
+
+
+def _warpx_busy_view(kind_prefix: str, back_cb: str = "warpx:home"):
+    job = warpx.running_job() if kind_prefix == "any" else None
+    if job is None:
+        return None
+    return (
+        f"⏳ <b>یک عملیات دیگر در حال اجراست:</b> {html.escape(str(job.get('kind')))}\n"
+        f"<code>[{_progress_bar(int(job.get('progress') or 0))}]</code> {html.escape(str(job.get('stage') or ''))}\n"
+        "تا پایان آن صبر کنید."
+    ), kb([[btn("🔙 Warp", callback_data=back_cb, style="primary")]])
+
+
+@router.callback_query(F.data.startswith("warpx:scan:"))
+async def cb_warpx_scan(cb: CallbackQuery) -> None:
+    """Manual family scan — live animated card driven by the worker's job row."""
+    if not _is_admin(cb.from_user.id):
+        return
+    fam_s = cb.data.split(":")[2]
+    if fam_s not in ("4", "6"):
+        return
+    fam = int(fam_s)
+    running = warpx.running_job()
+    if running:
+        await _safe_answer(cb, "⏳")
+        await _edit(cb, *(_warpx_busy_view("any") or ("⚠️", kb([]))))
+        return
+    await _safe_answer(cb, "🛰...")
+    jid = warpx.request_scan(fam)
+    if not jid:
+        await _edit(cb, "⚠️ ثبت درخواست اسکن ناموفق بود — دیتابیس استخر در دسترس نیست.",
+                    kb([[btn("🔙 Warp", callback_data="warpx:home", style="primary")]]))
+        return
+    lang = store.get_lang(cb.from_user.id)
+    t0 = time.monotonic()
+    st = {"pct": 0, "stage": "", "i": 0, "last": 0.0}
+    frames = ["🕛", "🕐", "🕑", "🕒", "🕓", "🕔", "🕕", "🕖", "🕗", "🕘", "🕙", "🕚"]
+    back = kb([[btn("🔙 Warp", callback_data="warpx:home", style="primary")]])
+
+    def _bar(pct: int, width: int = 16) -> str:
+        w = max(0, min(width, int(round(pct / 100 * width))))
+        return "█" * w + "░" * (width - w)
+
+    async def _render() -> None:
+        el = int(time.monotonic() - t0)
+        fr = frames[st["i"] % len(frames)]
+        if lang == "fa":
+            txt = (
+                f"{fr} <b>اسکن زنده اندپوینت‌های IPv{fam} — موتور WarpEP</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                f"<code>[{_bar(st['pct'])}] {int(st['pct'])}٪</code>\n"
+                f"⚡ {html.escape(st['stage'] or 'آماده‌سازی موتور اسکن...')}\n"
+                f"⏱ زمان سپری‌شده: <b>{el}s</b> • <i>اسکن در ورکر پس‌زمینه اجرا می‌شود</i>"
+            )
+        else:
+            txt = (
+                f"{fr} <b>Live IPv{fam} scan — WarpEP engine</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                f"<code>[{_bar(st['pct'])}] {int(st['pct'])}%</code>\n"
+                f"⚡ {html.escape(st['stage'] or 'Preparing scan engine...')}\n"
+                f"⏱ Elapsed: <b>{el}s</b> • <i>scan runs in the background worker</i>"
+            )
+        try:
+            await cb.message.edit_text(txt, parse_mode="HTML", reply_markup=back)
+        except Exception:
+            pass
+
+    await _render()
+    deadline = time.monotonic() + 420
+    finished: dict | None = None
+    while time.monotonic() < deadline:
+        await asyncio.sleep(1.6)
+        j = warpx.job(jid) or {}
+        pct = int(j.get("progress") or 0)
+        stage = str(j.get("stage") or "")
+        if (pct, stage) != (st["pct"], st["stage"]):
+            st["pct"], st["stage"], st["i"] = pct, stage, st["i"] + 1
+            now = time.monotonic()
+            if now - st["last"] >= 1.2:  # respect Telegram edit rate limits
+                st["last"] = now
+                await _render()
+        if j.get("status") in ("done", "failed"):
+            finished = j
+            break
+    if not finished:
+        await _edit(cb, "⏱ اسکن هنوز در جریان است — نتیجه به‌صورت خودکار در استخر اعمال می‌شود.",
+                    back)
+        return
+    res = finished.get("result") or {}
+    el = int(time.monotonic() - t0)
+    if finished.get("status") == "done" and res.get("ok"):
+        best = res.get("best") or {}
+        best_line = (f"<code>{html.escape(str(best.get('host')))}:{best.get('port')}</code> "
+                     f"( {_warpx_ping(best.get('avg_ms') or best.get('best_ms'))} )"
+                     ) if best else "—"
+        if lang == "fa":
+            applied = ("✅ استخر به‌روزرسانی شد" if res.get("applied")
+                       else "⚠️ نتایج کافی نبود — استخر قبلی حفظ شد (بدون قطعی)")
+            txt = (
+                f"✅ <b>اسکن IPv{fam} تمام شد</b> — ⏱ {el}s\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                f"🎯 هدف: <b>{res.get('targets', '—')}</b> • پاسخگو: <b>{res.get('responsive', '—')}</b> • تایید تانل: <b>{res.get('verified', '—')}</b>\n"
+                f"🟢 سالم وارد استخر: <b>{res.get('healthy_found', 0)}</b>\n"
+                f"🏆 بهترین اندپوینت: {best_line}\n"
+                f"📦 استخر IPv{fam}: <b>{res.get('pool_size', '—')}</b> اندپوینت\n"
+                f"{applied}"
+            )
+        else:
+            txt = (
+                f"✅ <b>IPv{fam} scan finished</b> — ⏱ {el}s\n"
+                f"🎯 targets: <b>{res.get('targets', '—')}</b> • responsive: <b>{res.get('responsive', '—')}</b> • tunnel-verified: <b>{res.get('verified', '—')}</b>\n"
+                f"🟢 healthy added: <b>{res.get('healthy_found', 0)}</b>\n"
+                f"🏆 best: {best_line}\n"
+                f"📦 IPv{fam} pool: <b>{res.get('pool_size', '—')}</b>\n"
+                f"{'✅ pool updated' if res.get('applied') else '⚠️ not enough results — old pool kept (zero-downtime)'}"
+            )
+        rows = kb([
+            [btn(f"📋 استخر IPv{fam}", callback_data=f"warpx:list:{fam}", style="success")],
+            [btn("🔙 Warp", callback_data="warpx:home", style="primary")],
+        ])
+        try:
+            await cb.message.edit_text(txt, parse_mode="HTML", reply_markup=rows)
+        except Exception:
+            pass
+    else:
+        err = str(res.get("error") or "error")
+        await _edit(cb, f"⚠️ <b>اسکن کامل نشد:</b> <code>{html.escape(err)}</code>", back)
+
+
+@router.callback_query(F.data.startswith("warpx:list:"))
+async def cb_warpx_list(cb: CallbackQuery) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    fam_s = cb.data.split(":")[2]
+    if fam_s not in ("4", "6"):
+        return
+    fam = int(fam_s)
+    await _safe_answer(cb)
+    rows = warpx.top_endpoints(fam, 25)
+    if not rows:
+        await _edit(cb, f"📋 استخر IPv{fam} خالی است — اول یک اسکن اجرا کنید.",
+                    kb([[btn("🔄 اسکن دستی", callback_data=f"warpx:scan:{fam}", style="success")],
+                        [btn("🔙 Warp", callback_data="warpx:home", style="primary")]]))
+        return
+    lines = [f"📋 <b>استخر IPv{fam} ({len(rows)} اندپوینت — مرتب بر اساس پینگ)</b>", ""]
+    kb_rows: list = []
+    for i, r in enumerate(rows, 1):
+        ep = f"{r['host']}:{r['port']}" if fam == 4 else f"[{r['host']}]:{r['port']}"
+        ping = r.get("avg_ms") or r.get("best_ms")
+        badge = "✅" if r.get("verified") else ("🟢" if (r.get("health") or 0) >= 80 else "🟡")
+        src = {"scan": "🛰", "manual": "✋", "health": "🔎"}.get(r.get("source"), "🛰")
+        lines.append(f"{i:>2}. {badge}{src} <code>{html.escape(ep)}</code> — <b>{_warpx_ping(ping)}</b> • سلامت {r.get('health', '—')}")
+        kb_rows.append([btn(f"🗑 {ep}  {_warpx_ping(ping)}", callback_data=f"warpx:del:{fam}:{r['host']}:{r['port']}")])
+    kb_rows.append([btn("🔄 نوسازی", callback_data=f"warpx:list:{fam}", style="primary")])
+    kb_rows.append([btn("🔙 Warp", callback_data="warpx:home", style="primary")])
+    await _edit(cb, "\n".join(lines), kb(kb_rows))
+
+
+@router.callback_query(F.data.startswith("warpx:del:"))
+async def cb_warpx_del(cb: CallbackQuery) -> None:
+    """Delete a single endpoint from a family pool (direct DB action)."""
+    if not _is_admin(cb.from_user.id):
+        return
+    parts = cb.data.split(":")
+    fam = int(parts[2])
+    host = parts[3]
+    port = int(parts[4])
+    warpx.delete_endpoint(fam, host, port)
+    await _safe_answer(cb, "🗑")
+    await cb_warpx_list_refresh(cb, fam)
+
+
+async def cb_warpx_list_refresh(cb: CallbackQuery, fam: int) -> None:
+    rows = warpx.top_endpoints(fam, 25)
+    lines = [f"📋 <b>استخر IPv{fam} ({len(rows)} اندپوینت — مرتب بر اساس پینگ)</b>", ""]
+    kb_rows: list = []
+    for i, r in enumerate(rows, 1):
+        ep = f"{r['host']}:{r['port']}" if fam == 4 else f"[{r['host']}]:{r['port']}"
+        ping = r.get("avg_ms") or r.get("best_ms")
+        badge = "✅" if r.get("verified") else ("🟢" if (r.get("health") or 0) >= 80 else "🟡")
+        src = {"scan": "🛰", "manual": "✋", "health": "🔎"}.get(r.get("source"), "🛰")
+        lines.append(f"{i:>2}. {badge}{src} <code>{html.escape(ep)}</code> — <b>{_warpx_ping(ping)}</b> • سلامت {r.get('health', '—')}")
+        kb_rows.append([btn(f"🗑 {ep}  {_warpx_ping(ping)}", callback_data=f"warpx:del:{fam}:{r['host']}:{r['port']}")])
+    kb_rows.append([btn("🔄 نوسازی", callback_data=f"warpx:list:{fam}", style="primary")])
+    kb_rows.append([btn("🔙 Warp", callback_data="warpx:home", style="primary")])
+    await _edit(cb, "\n".join(lines), kb(kb_rows))
+
+
+@router.callback_query(F.data == "warpx:set:scan")
+async def cb_warpx_set_scan(cb: CallbackQuery, state: FSMContext) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    await _safe_answer(cb)
+    cur = warpx.get_cfg("scan_interval_hours", 6)
+    await state.set_state(Flow.warpx_scan_iv)
+    await _edit(cb, (
+        "⏱ <b>تنظیم بازه اسکن خودکار (Scheduler)</b>\n\n"
+        f"بازه فعلی: هر <b>{cur:g}</b> ساعت\n\n"
+        "عدد جدید را بفرستید (بر حسب ساعت؛ مثلاً <code>4</code> یا <code>0.5</code> برای هر نیم‌ساعت).\n"
+        "در هر اسکن، هر دو استخر IPv4 و IPv6 به‌صورت خودکار به‌روزرسانی می‌شوند."
+    ), kb([[btn("❌ انصراف", callback_data="warpx:home", style="danger")]]))
+
+
+@router.callback_query(F.data == "warpx:set:health")
+async def cb_warpx_set_health(cb: CallbackQuery, state: FSMContext) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    await _safe_answer(cb)
+    cur = warpx.get_cfg("health_interval_hours", 3)
+    await state.set_state(Flow.warpx_health_iv)
+    await _edit(cb, (
+        "🔎 <b>تنظیم بازه پینگ‌گیری و اولویت‌بندی مجدد استخرها</b>\n\n"
+        f"بازه فعلی: هر <b>{cur:g}</b> ساعت\n\n"
+        "عدد جدید را بفرستید (بر حسب ساعت؛ مثلاً <code>2</code> یا <code>1</code> برای ساعتی).\n"
+        "در هر پینگ‌گیری، همه اندپوینت‌های هر دو استخر تست می‌شوند؛ آی‌پی‌های مرده/تایم‌اوت/پینگ بالا حذف و بقیه بر اساس کمترین پینگ مرتب می‌شوند."
+    ), kb([[btn("❌ انصراف", callback_data="warpx:home", style="danger")]]))
+
+
+async def _warpx_save_interval(message: Message, state: FSMContext, key: str,
+                               title: str, back_cb: str = "warpx:home") -> None:
+    raw = (message.text or "").strip().replace(",", ".")
+    try:
+        val = float(raw)
+        if not (0.5 <= val <= 168):
+            raise ValueError
+    except ValueError:
+        await message.answer("⚠️ عدد نامعتبر است. یک عدد بین 0.5 و 168 بفرستید (بر حسب ساعت):")
+        return
+    warpx.set_cfg(key, val)
+    # tell the worker immediately (job is picked up within one tick)
+    warpx.set_intervals(
+        scan_h=val if key == "scan_interval_hours" else None,
+        health_h=val if key == "health_interval_hours" else None,
+    )
+    await state.clear()
+    await message.answer(
+        f"✅ <b>{title} ذخیره شد:</b> هر <b>{val:g}</b> ساعت\n"
+        "زمان‌بند ورکر پس‌زمینه بلافاصله از تنظیم جدید استفاده می‌کند.",
+        parse_mode="HTML",
+        reply_markup=kb([[btn("🔙 Warp", callback_data=back_cb, style="primary")]]),
+    )
+
+
+@router.message(Flow.warpx_scan_iv)
+async def handle_warpx_scan_iv(message: Message, state: FSMContext) -> None:
+    if not _is_admin(message.from_user.id):
+        return
+    await _warpx_save_interval(message, state, "scan_interval_hours", "بازه اسکن خودکار")
+
+
+@router.message(Flow.warpx_health_iv)
+async def handle_warpx_health_iv(message: Message, state: FSMContext) -> None:
+    if not _is_admin(message.from_user.id):
+        return
+    await _warpx_save_interval(message, state, "health_interval_hours", "بازه پینگ‌گیری")
+
+
+def _warpx_validate_lines(raw: str, family: int) -> tuple[list[str], list[str]]:
+    """Strict format validation: IP:Port for IPv4, [IPv6]:Port for IPv6."""
+    import ipaddress as _ipa
+
+    ok: list[str] = []
+    bad: list[str] = []
+    for ln in raw.replace(",", "\n").splitlines():
+        ln = ln.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        try:
+            host, port = warp_config.split_endpoint(ln)
+            ip = _ipa.ip_address(host)
+            if ip.version != family:
+                raise ValueError("نوع آدرس با استخر انتخابی هم‌خوان نیست")
+            ok.append(f"{host}:{port}" if family == 4 else f"[{host}]:{port}")
+        except Exception as exc:
+            bad.append(f"{ln} ← {exc}")
+    return ok, bad
+
+
+@router.callback_query(F.data.startswith("warpx:add:"))
+async def cb_warpx_add(cb: CallbackQuery, state: FSMContext) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    fam_s = cb.data.split(":")[2]
+    if fam_s not in ("4", "6"):
+        return
+    fam = int(fam_s)
+    await _safe_answer(cb)
+    await state.update_data(warpx_fam=fam)
+    await state.set_state(Flow.warpx_add_ep4 if fam == 4 else Flow.warpx_add_ep6)
+    fmt = "<code>162.159.192.1:2408</code>" if fam == 4 else "<code>[2606:4700:d0::a29f:c001]:2408</code>"
+    await _edit(cb, (
+        f"➕ <b>افزودن دستی اندپوینت تمیز (IPv{fam})</b>\n\n"
+        "اندپوینت‌ها را بفرستید — <b>تکی یا چندخطی (لیستی)</b>:\n"
+        f"فرمت: {fmt}\n\n"
+        "هر اندپوینت ابتدا اعتبارسنجی دقیق فرمت می‌شود، سپس <b>پینگ اولیه واقعی (Handshake WireGuard)</b>\n"
+        "در ورکر پس‌زمینه گرفته می‌شود و فقط اندپوینت‌های پاسخگو به استخر اضافه می‌شوند."
+    ), kb([[btn("❌ انصراف", callback_data="warpx:home", style="danger")]]))
+
+
+async def _warpx_handle_add(message: Message, state: FSMContext, family: int) -> None:
+    raw = (message.text or "").strip()
+    if not raw:
+        return
+    ok_lines, bad_lines = _warpx_validate_lines(raw, family)
+    if bad_lines:
+        await message.answer(
+            "❌ <b>فرمت این خط‌ها نامعتبر است:</b>\n" + "\n".join(
+                f"<code>{html.escape(b.split(' ← ')[0])}</code> ← {html.escape(b.split(' ← ')[1])}"
+                for b in bad_lines[:8]),
+            parse_mode="HTML",
+        )
+        if not ok_lines:
+            return
+    await state.clear()
+    wait = await message.answer(
+        f"🔎 <b>در حال تست پینگ اولیه {len(ok_lines)} اندپوینت در ورکر...</b>",
+        parse_mode="HTML",
+    )
+    jid = warpx.request_add_manual(family, ok_lines)
+    if not jid:
+        await wait.edit_text("⚠️ ثبت درخواست ناموفق بود — دیتابیس استخر در دسترس نیست.",
+                             reply_markup=kb([[btn("🔙 Warp", callback_data="warpx:home", style="primary")]]))
+        return
+    finished = await warpx.job_wait(jid, timeout_s=180, interval_s=1.5)
+    res = (finished or {}).get("result") or {}
+    if (finished or {}).get("status") == "done" and res.get("ok"):
+        alive = res.get("alive_list") or []
+        txt = (
+            f"✅ <b>افزودن دستی تمام شد (IPv{family})</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"📥 ارسال‌شده: <b>{res.get('submitted', 0)}</b> • معتبر: <b>{res.get('valid', 0)}</b> • پاسخگو: <b>{res.get('alive', 0)}</b>\n"
+            f"📦 اندازه استخر: <b>{res.get('pool_size', '—')}</b>\n"
+            + ("\n🟢 پاسخگو:\n" + "\n".join(f"• <code>{html.escape(a)}</code>" for a in alive[:10]) if alive else "\n⚪ هیچ اندپوینتی پاسخ نداد.")
+        )
+        await wait.edit_text(txt, parse_mode="HTML", reply_markup=kb([
+            [btn(f"📋 استخر IPv{family}", callback_data=f"warpx:list:{family}", style="success")],
+            [btn("🔙 Warp", callback_data="warpx:home", style="primary")],
+        ]))
+    else:
+        await wait.edit_text(
+            f"⚠️ افزودن ناموفق بود: <code>{html.escape(str(res.get('error') or 'timeout'))}</code>",
+            parse_mode="HTML",
+            reply_markup=kb([[btn("🔙 Warp", callback_data="warpx:home", style="primary")]]),
+        )
+
+
+@router.message(Flow.warpx_add_ep4)
+async def handle_warpx_add_ep4(message: Message, state: FSMContext) -> None:
+    if not _is_admin(message.from_user.id):
+        return
+    await _warpx_handle_add(message, state, 4)
+
+
+@router.message(Flow.warpx_add_ep6)
+async def handle_warpx_add_ep6(message: Message, state: FSMContext) -> None:
+    if not _is_admin(message.from_user.id):
+        return
+    await _warpx_handle_add(message, state, 6)
+
+
+@router.callback_query(F.data == "warpx:clear")
+async def cb_warpx_clear(cb: CallbackQuery) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    await _safe_answer(cb)
+    v4, v6 = warpx.pool_sizes()
+    await _edit(cb, (
+        "🧹 <b>حذف آی‌پی‌ها از استخرها</b>\n━━━━━━━━━━━━━━━━━━━━\n"
+        f"🟢 استخر IPv4: <b>{v4}</b> اندپوینت\n"
+        f"🔵 استخر IPv6: <b>{v6}</b> اندپوینت\n\n"
+        "⚠️ نوع حذف را انتخاب کنید. تا اسکن بعدی، کانفیگ‌های کاربر از منابع جایگزین ساخته می‌شوند."
+    ), kb([
+        [btn("🗑 فقط IPv4", callback_data="warpx:clear:go:4", style="danger"),
+         btn("🗑 فقط IPv6", callback_data="warpx:clear:go:6", style="danger")],
+        [btn("🗑 کل استخرها (4+6)", callback_data="warpx:clear:go:both", style="danger")],
+        [btn("❌ انصراف", callback_data="warpx:home", style="primary")],
+    ]))
+
+
+@router.callback_query(F.data.startswith("warpx:clear:go:"))
+async def cb_warpx_clear_go(cb: CallbackQuery) -> None:
+    if not _is_admin(cb.from_user.id):
+        return
+    what = cb.data.split(":")[3]
+    fams = {"4": [4], "6": [6], "both": [4, 6]}.get(what, [4, 6])
+    v4, v6 = warpx.pool_sizes()
+    before = {"4": v4, "6": v6}
+    ok = True
+    for fam in fams:
+        ok = ok and warpx.clear_pool(fam) is not False
+    await _safe_answer(cb, "🧹")
+    cleared_line = " + ".join(f"IPv{f}: <b>{before[str(f)]}</b>" for f in fams)
+    await _edit(cb, (
+        f"🧹 <b>پاک‌سازی انجام شد</b> ({cleared_line})\n\n"
+        "استخر خالی شد. برای پر کردن مجدد، «اسکن دستی» را اجرا کنید؛\n"
+        "اسکن خودکار هم طبق بازه تنظیم‌شده استخر را دوباره پر می‌کند."
+    ), kb([
+        [btn(f"🔄 اسکن دستی IPv{fams[0]}", callback_data=f"warpx:scan:{fams[0]}", style="success")],
+        [btn("🔙 Warp", callback_data="warpx:home", style="primary")],
+    ]))
 
 
 @router.callback_query(F.data.startswith("adm:users:"))
