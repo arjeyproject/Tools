@@ -39,7 +39,17 @@ fi
 #    histories are identical, so it behaves like a normal fast-forward push —
 #    but if anyone ever edits the Tools repo directly on GitHub, the next sync
 #    restores the server version (server wins, by design).
-git push origin main
-git push tools +main:main
-
-echo "[OK] GitHub sync complete: arjeyproject/panelcf + arjeyproject/Tools"
+# Tools is the PRIMARY distribution repo now (the one-line installer lives here).
+# panelcf (origin) is optional: it was deleted/renamed on GitHub at some point —
+# if it ever comes back, it syncs again automatically.
+if git push tools +main:main; then
+  echo "[OK] Tools sync complete: arjeyproject/Tools"
+else
+  echo "[FAIL] Tools push failed" >&2
+  exit 1
+fi
+if git push origin main 2>/dev/null; then
+  echo "[OK] panelcf mirror also pushed"
+else
+  echo "[WARN] origin (arjeyproject/panelcf) unreachable — skipped (Tools is the source of truth)"
+fi
