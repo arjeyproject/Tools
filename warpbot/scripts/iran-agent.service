@@ -1,0 +1,16 @@
+[Unit]
+Description=Iran Push Agent (run this on a node INSIDE Iran)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/iran-agent
+# /opt/iran-agent/agent.env: AGENT_API_URL=..., AGENT_TOKEN=...
+EnvironmentFile=/opt/iran-agent/agent.env
+ExecStart=/usr/bin/python3 /opt/iran-agent/iran_agent.py --url ${AGENT_API_URL} --token ${AGENT_TOKEN} --interval 600
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

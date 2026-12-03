@@ -8,12 +8,25 @@
 #                                     force-mirrored from the server)
 #
 # The server copy (/root/panelcf) is the single source of truth.
+# V8.2: the WARP pool service (/opt/warpbot) is mirrored into warpbot/ in the
+# repo first (code only — venv/data/logs/.env stay runtime-local), so the
+# one-line installer can rebuild a complete server from GitHub alone.
 # Usage:
 #   bash /root/panelcf/scripts/sync_github.sh "optional commit message"
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
 cd /root/panelcf
+
+# 0) mirror the runtime pool service (/opt/warpbot) into the repo (code only)
+if [ -d /opt/warpbot ] && [ -d /root/panelcf/warpbot ]; then
+  tar -C /opt/warpbot \
+      --exclude=venv --exclude=__pycache__ --exclude=data --exclude=logs \
+      --exclude="./.env" --exclude="*.bak*" --exclude="*.pcap" --exclude="*.pyc" -cf - . \
+    | tar -C /root/panelcf/warpbot -xf -
+  cp /opt/warpbot/.env.example /root/panelcf/warpbot/.env.example 2>/dev/null || true
+  chmod 600 /root/panelcf/warpbot/.env.example 2>/dev/null || true
+fi
 
 # 1) Commit any pending changes
 if [ -n "$(git status --porcelain)" ]; then

@@ -1,0 +1,16 @@
+[Unit]
+Description=Iran Clean-IP Gate Agent (daily 25+25 refill + hourly health)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# /etc/iran-gate.env:  GATE_TOKEN=<the shared gate token>
+EnvironmentFile=-/etc/iran-gate.env
+ExecStart=/usr/bin/python3 /opt/iran-gate/iran_gate_agent.py --loop
+Restart=always
+RestartSec=30
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

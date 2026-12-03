@@ -5,3 +5,9 @@ data/
 backups/
 .env.*
 !.env.example
+venv/
+*.db
+*.db-wal
+*.db-shm
+*.pcap
+*.log

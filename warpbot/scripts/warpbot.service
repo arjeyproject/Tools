@@ -1,0 +1,19 @@
+[Unit]
+Description=WARP headless service (account pool + API) — no bot, no scanner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/warpbot
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/warpbot/venv/bin/python run_bot.py --mode api,worker
+Restart=always
+RestartSec=5
+# hardening
+NoNewPrivileges=true
+LimitNOFILE=65535
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
