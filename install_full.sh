@@ -99,6 +99,26 @@ if [ -d /opt/warpbot ] && [ -f /etc/systemd/system/warpbot.service ]; then
   systemctl enable --now warpbot.service || true
 fi
 
+echo ">>> [4.6/5] Installing web gateway (nginx) for the Mini App..."
+if ! command -v nginx >/dev/null 2>&1; then
+  apt-get install -y nginx >/dev/null 2>&1 || true
+fi
+if [ -f "$INSTALL_DIR/infrastructure/nginx/nginx.conf" ] && command -v nginx >/dev/null 2>&1; then
+  mkdir -p /etc/nginx/ssl /var/www/html
+  if [ ! -f /etc/nginx/ssl/self.crt ]; then
+    openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+      -keyout /etc/nginx/ssl/self.key -out /etc/nginx/ssl/self.crt \
+      -subj "/CN=app.prostoreshop.site" >/dev/null 2>&1 || true
+  fi
+  cp "$INSTALL_DIR/infrastructure/nginx/nginx.conf" /etc/nginx/sites-available/miniapp
+  rm -f /etc/nginx/sites-enabled/default
+  ln -sf /etc/nginx/sites-available/miniapp /etc/nginx/sites-enabled/miniapp
+  nginx -t >/dev/null 2>&1 && systemctl reload nginx \
+    || { systemctl restart nginx || true; }
+  systemctl enable nginx >/dev/null 2>&1 || true
+  echo "    nginx gateway up: :80/:443 -> 127.0.0.1:8088 (Cloudflare Full SSL)"
+fi
+
 echo ">>> [5/5] Building and starting telegram_bot (V7.2)..."
 docker compose up -d --build --no-deps telegram_bot
 sleep 5
