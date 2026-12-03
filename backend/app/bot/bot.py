@@ -1765,8 +1765,8 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
             f"🛡️ <b>کانفیگ‌ساز رایگان وایرگارد</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "📱 <b>مدل دستگاه خود را انتخاب کنید:</b>\n\n"
-            "⚡ در قدم بعد، <b>نوع آی‌پی (IPv4 / IPv6 / هر دو)</b> را انتخاب می‌کنید و\n"
-            "بهترین اندپوینت‌های استخر هوشمند، همراه با <b>QR Code و لینک آماده کپی</b> ارسال می‌شود.\n"
+            "⚡ بلافاصله بعد از انتخاب، <b>۸ کانفیگ MasterMux</b> از برترین اندپوینت‌های\n"
+            "استخر WarpEP (مرتب بر اساس کمترین پینگ) ارسال می‌شود — بدون هیچ سوال اضافه.\n"
             "🇮🇷 اندپوینت‌ها با موتور WarpEP اسکن و هر چند ساعت پینگ‌گیری می‌شوند\n"
             "(مرتب بر اساس کمترین پینگ و بیشترین پایداری)\n"
             "🔒 فقط رنج‌های رسمی کلودفلر • MTU ثابت ۱۲۸۰ • اکانت واقعی WARP با reserved صحیح"
@@ -1776,8 +1776,8 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
             f"🛡️ <b>Free WireGuard Config Maker</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "📱 <b>Pick your device model:</b>\n\n"
-            "⚡ Next, choose the <b>IP type (IPv4 / IPv6 / both)</b> and the top-ranked\n"
-            "endpoints arrive with <b>QR codes and copy-ready links</b>.\n"
+            "⚡ Right after your pick, <b>8 MasterMux configs</b> from the top WarpEP\n"
+            "pool endpoints (ping-ranked) arrive instantly — no extra questions.\n"
             "🇮🇷 Endpoints are scanned with the WarpEP engine and health-checked every\n"
             "few hours (ranked by lowest ping and highest stability)\n"
             "🔒 Official Cloudflare ranges only • fixed MTU 1280 • real WARP account with correct reserved"
@@ -1793,50 +1793,109 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith("wg:plat:"))
 async def cb_wg_plat(cb: CallbackQuery, state: FSMContext) -> None:
-    """Step 2 (V9) — device model chosen → IP-family picker.
+    """Step 2 (V9.1) — device chosen → EIGHT MasterMux configs, zero questions.
 
-    The user explicitly picks IPv4 / IPv6 / both; the delivery then takes the
-    top ping-ranked endpoints straight from the live WarpEP pools."""
+    The IP-family picker is gone: the delivery immediately takes the top
+    ping-ranked endpoints from the live WarpEP pools (4×IPv4 + 4×IPv6) and
+    sends quoted links plus this platform's install guide."""
     await _safe_answer(cb)
     await state.clear()
     platform = cb.data.split(":")[2]
     if platform not in _WG_PLATFORMS:
         platform = "android"
     lang = store.get_lang(cb.from_user.id)
-    v4n, v6n = warpx.pool_sizes()
-    ping4 = warpx.best_ping(4)
-    ping6 = warpx.best_ping(6)
-    if lang == "fa":
-        text = (
-            f"🔌 <b>انتخاب نوع اندپوینت ({_wg_plat_label(lang, platform)})</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🟢 استخر IPv4: <b>{v4n}</b> اندپوینت سالم • بهترین پینگ <b>{_wg_ping_lbl(ping4)}</b>\n"
-            f"🔵 استخر IPv6: <b>{v6n}</b> اندپوینت سالم • بهترین پینگ <b>{_wg_ping_lbl(ping6)}</b>\n\n"
-            "✅ هر دو حالت به‌شکل شفاف در دسترس است — سیستم به‌صورت خودکار\n"
-            "بهترین اندپوینت‌های اولویت‌بندی‌شده (کمترین پینگ) را انتخاب می‌کند."
-        )
-    else:
-        text = (
-            f"🔌 <b>Pick endpoint type ({_wg_plat_label(lang, platform)})</b>\n"
-            "━━━━━━━━━━━━━━━━━━━━\n"
-            f"🟢 IPv4 pool: <b>{v4n}</b> healthy • best ping <b>{_wg_ping_lbl(ping4)}</b>\n"
-            f"🔵 IPv6 pool: <b>{v6n}</b> healthy • best ping <b>{_wg_ping_lbl(ping6)}</b>\n\n"
-            "✅ Both options are always available — the system automatically picks\n"
-            "the top-ranked (lowest-ping) endpoints from the pool."
-        )
-    markup = kb([
-        [btn(f"🟢 IPv4 {_wg_ping_lbl(ping4)}", callback_data=f"wg:fam:{platform}:4", style="success"),
-         btn(f"🔵 IPv6 {_wg_ping_lbl(ping6)}", callback_data=f"wg:fam:{platform}:6", style="primary")],
-        [btn("🟢🔵 هر دو (4×IPv4 + 4×IPv6)" if lang == "fa" else "🟢🔵 Both (4×IPv4 + 4×IPv6)",
-             callback_data=f"wg:fam:{platform}:both", style="primary")],
-        [btn("📱 تغییر دستگاه" if lang == "fa" else "📱 Change device", callback_data="wg:home", style="primary")],
-        [btn(tr(lang, "btn_home"), callback_data="m:home", style="danger")],
-    ])
-    await _edit(cb, text, markup)
+    try:
+        await _deliver_warp_v9(cb.message, lang, platform, "both")
+    except Exception:
+        logger.exception("V9.1 delivery failed — falling back to V8 delivery")
+        await _deliver_wg_v8(cb.message, lang, platform, "auto")
 
 
 def _wg_ping_lbl(ms: float | None) -> str:
     return f"{int(round(ms))}ms" if ms is not None else "—"
+
+
+# V9.1 — MasterMux naming: one pretty emoji per config, inside the URI too.
+_WG_EMOJIS = ("🚀", "🛰️", "⚡", "🔥", "💎", "🌐", "🎯", "🦅")
+_WG_NUM_FA = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+
+def _wg_num(n: int, lang: str) -> str:
+    return f"{n:02d}".translate(_WG_NUM_FA) if lang == "fa" else f"{n:02d}"
+
+
+# V9.1 — per-platform install guide: THAT platform's client only, neat
+# numbered steps, no download links (client names are store-searchable).
+_WG_STEPS: dict[str, dict[str, dict]] = {
+    "android": {
+        "fa": {
+            "title": "آموزش نصب روی اندروید — کلاینت v2rayNG",
+            "steps": [
+                "اپ <b>v2rayNG</b> را از Google Play یا گیت‌هاب (2dust/v2rayNG) نصب کنید",
+                "یکی از لینک‌های MasterMux بالا را لمس و کپی کنید",
+                "در v2rayNG دکمه ➕ ← Import config from Clipboard را بزنید",
+                "پروفایل MasterMux را انتخاب و دکمه اتصال را روشن کنید",
+                "اگر اولین کانفیگ وصل نشد، بقیه را به‌ترتیب امتحان کنید",
+            ],
+        },
+        "en": {
+            "title": "Install guide for Android — v2rayNG client",
+            "steps": [
+                "Install <b>v2rayNG</b> from Google Play or GitHub (2dust/v2rayNG)",
+                "Tap and copy one of the MasterMux links above",
+                "In v2rayNG tap ➕ ← Import config from Clipboard",
+                "Pick the MasterMux profile and toggle the connection",
+                "If the first config fails, try the next ones in order",
+            ],
+        },
+    },
+    "ios": {
+        "fa": {
+            "title": "آموزش نصب روی آیفون / آیپد — کلاینت Streisand",
+            "steps": [
+                "اپ <b>Streisand</b> را از App Store نصب کنید (رایگان)",
+                "یکی از لینک‌های MasterMux بالا را لمس و کپی کنید",
+                "در Streisand دکمه ➕ ← Import from Clipboard را بزنید",
+                "پروفایل MasterMux را انتخاب و اتصال را روشن کنید",
+                "اگر اولین کانفیگ وصل نشد، بقیه را به‌ترتیب امتحان کنید",
+            ],
+            "warning": "از اپ رسمی WireGuard در آیفون استفاده نکنید — فیلد reserved کلودفلر را پشتیبانی نمی‌کند و کانفیگ وصل نمی‌شود.",
+        },
+        "en": {
+            "title": "Install guide for iPhone / iPad — Streisand client",
+            "steps": [
+                "Install <b>Streisand</b> from the App Store (free)",
+                "Tap and copy one of the MasterMux links above",
+                "In Streisand tap ➕ ← Import from Clipboard",
+                "Pick the MasterMux profile and turn the connection on",
+                "If the first config fails, try the next ones in order",
+            ],
+            "warning": "Do NOT use the official WireGuard app on iOS — it ignores Cloudflare's reserved field and the config will not connect.",
+        },
+    },
+    "windows": {
+        "fa": {
+            "title": "آموزش نصب روی ویندوز — کلاینت Hiddify",
+            "steps": [
+                "اپ <b>Hiddify</b> را از سایت رسمی hiddify.app نصب کنید",
+                "یکی از لینک‌های MasterMux بالا را کپی کنید",
+                "در Hiddify دکمه ➕ (New Profile) ← Paste from clipboard را بزنید",
+                "پروفایل MasterMux را انتخاب و Connect بزنید",
+                "اگر اولین کانفیگ وصل نشد، بقیه را به‌ترتیب امتحان کنید",
+            ],
+        },
+        "en": {
+            "title": "Install guide for Windows — Hiddify client",
+            "steps": [
+                "Install <b>Hiddify</b> from the official site hiddify.app",
+                "Copy one of the MasterMux links above",
+                "In Hiddify tap ➕ (New Profile) ← Paste from clipboard",
+                "Pick the MasterMux profile and hit Connect",
+                "If the first config fails, try the next ones in order",
+            ],
+        },
+    },
+}
 
 
 @router.callback_query(F.data.startswith("wg:fam:"))
@@ -1859,7 +1918,8 @@ async def _deliver_warp_v9(target: Message, lang: str, platform: str,
                            fam: str = "both") -> None:
     """V9 delivery — standard wireguard:// links built from the live WarpEP
     pools (top ping-ranked endpoints, smart load distribution), real pooled
-    WARP account with correct reserved, MTU 1280, QR photo per family."""
+    WARP account with correct reserved, MTU 1280. V9.1: quoted links only —
+    no QR, no filler text; MasterMux emoji naming + platform install guide."""
     uid = target.from_user.id if target.from_user else 0
     if lang not in ("fa", "en"):
         lang = "fa"
@@ -1897,59 +1957,52 @@ async def _deliver_warp_v9(target: Message, lang: str, platform: str,
     except Exception:
         pass
 
-    # ---- QR photos: one per requested family (best endpoint of that family)
-    for fam_n in ([4] if fam == "4" else [6] if fam == "6" else [4, 6]):
-        best_cfg = next((c for c in cfgs if c["family"] == fam_n), None)
-        if not best_cfg:
-            continue
-        png = warp_config.qr_png_bytes(best_cfg["uri"], box_size=9, border=2)
-        if png:
-            cap = (f"{'🟢 IPv4' if fam_n == 4 else '🔵 IPv6'} • {_wg_ping_lbl(best_cfg.get('ping_ms'))} • "
-                   f"<code>{html.escape(best_cfg['endpoint'])}</code>\n"
-                   f"📷 اسکن QR = ایمپورت فوری" if lang == "fa" else
-                   f"{'🟢 IPv4' if fam_n == 4 else '🔵 IPv6'} • {_wg_ping_lbl(best_cfg.get('ping_ms'))} • "
-                   f"<code>{html.escape(best_cfg['endpoint'])}</code>\n📷 Scan the QR to import")
-            try:
-                await target.answer_photo(
-                    BufferedInputFile(png, filename=f"warp_ipv{fam_n}.png"),
-                    caption=cap, parse_mode="HTML",
-                )
-            except Exception:
-                logger.exception("QR photo delivery failed")
-
-    # ---- text: all copy-ready links + specs + guide
-    fam_tag = {"4": "🟢 IPv4", "6": "🔵 IPv6", "both": "🟢🔵 IPv4 + IPv6"}[fam]
-    if lang == "fa":
-        title = (f"✅ <b>{len(cfgs)} کانفیگ وایرگارد آماده است</b> — {fam_tag}\n"
-                 "⚡ برترین اندپوینت‌های استخر WarpEP — مرتب بر اساس کمترین پینگ\n"
-                 "🔒 MTU ۱۲۸۰ • reserved واقعی • اکانت واقعی WARP")
-    else:
-        title = (f"✅ <b>{len(cfgs)} WireGuard configs ready</b> — {fam_tag}\n"
-                 "⚡ Top WarpEP pool endpoints — ranked by lowest ping\n"
-                 "🔒 MTU 1280 • real reserved • real WARP account")
-    parts_out = [title, "━━━━━━━━━━━━━━━━━━━━"]
+    # ---- V9.1 output: ONLY the links as quotes (no QR, no filler text).
+    # Each entry = pretty MasterMux name (emoji + short spec) + quoted link.
+    # The same MasterMux name goes into the URI fragment, so the client app
+    # (v2rayNG / Streisand / Hiddify) shows it in its profile list.
+    entries: list[str] = []
     for i, c in enumerate(cfgs[:8], 1):
         fam_icon = "🟢 IPv4" if c["family"] == 4 else "🔵 IPv6"
         ping_s = _wg_ping_lbl(c.get("ping_ms"))
-        badge_s = " ✅تایید تانل" if c.get("badge") == "VERIFIED" else ""
-        src_s = {"scan": "", "manual": " ✋دستی"}.get(str(c.get("source")), "")
-        parts_out.append(
-            f"{i}️⃣ {fam_icon} • پینگ: <b>{ping_s}</b>{badge_s}{src_s}\n"
-            f"<blockquote><code>{html.escape(c['uri'])}</code></blockquote>"
+        badge_s = " ✅" if c.get("badge") == "VERIFIED" else ""
+        em = _WG_EMOJIS[(i - 1) % len(_WG_EMOJIS)]
+        idx = _wg_num(i, lang)
+        uri = warp_config.build_wireguard_uri(
+            reg, c["endpoint"], f"{em} MasterMux {idx} • "
+            f"{'IPv4' if c['family'] == 4 else 'IPv6'}", family=c["family"])
+        entries.append(
+            f"{em} <b>MasterMux {idx}</b> · {fam_icon} · <b>{ping_s}</b>{badge_s}\n"
+            f"<blockquote><code>{html.escape(uri)}</code></blockquote>"
         )
-    parts_out.append("👆 لینک هر کانفیگ را لمس و کپی کنید — QR همان کانفیگ برتر در تصویر بالا.")
-    parts_out.append("━━━━━━━━━━━━━━━━━━━━")
-    guide = WG_CLIENT_GUIDE.get(platform) or WG_CLIENT_GUIDE["android"]
-    g = guide.get(lang) or guide["fa"]
-    parts_out.append(f"📲 <b>{g['title']}</b>")
-    dl = "⬇️ دانلود" if lang == "fa" else "⬇️ Download"
-    for name, why, u in g["clients"]:
-        parts_out.append(f'• <b>{name}</b> — {why} — <a href="{u}">{dl}</a>')
-    parts_out.append(g["steps"])
+    # pack entries into messages that stay under the Telegram 4096-char limit
+    chunks: list[list[str]] = []
+    cur: list[str] = []
+    cur_len = 0
+    for e in entries:
+        if cur and cur_len + len(e) > 3500:
+            chunks.append(cur)
+            cur, cur_len = [], 0
+        cur.append(e)
+        cur_len += len(e) + 1
+    if cur:
+        chunks.append(cur)
+    for ch in chunks:
+        await target.answer("\n".join(ch), parse_mode="HTML",
+                            disable_web_page_preview=True)
+
+    # ---- per-platform install guide (THAT platform's client only)
+    steps = _WG_STEPS.get(platform) or _WG_STEPS["android"]
+    g = steps.get(lang) or steps["fa"]
+    keycaps = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣")
+    lines = [f"📲 <b>{g['title']}</b>", "━━━━━━━━━━━━━━━━━━━━"]
+    for n, step in enumerate(g["steps"][:8], 1):
+        lines.append(f"{keycaps[n - 1]} {step}")
     if g.get("warning"):
-        parts_out.append(f"⚠️ {g['warning']}")
-    txt = "\n".join(parts_out)
-    await target.answer(txt, parse_mode="HTML", disable_web_page_preview=True)
+        lines.append("")
+        lines.append(f"⚠️ {g['warning']}")
+    await target.answer("\n".join(lines), parse_mode="HTML",
+                        disable_web_page_preview=True)
 
 
 @router.callback_query(F.data.startswith("wg:isp:"))
