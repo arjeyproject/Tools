@@ -18,6 +18,14 @@ set -euo pipefail
 
 cd /root/panelcf
 
+# 0.0) self-heal git plumbing a fresh server install loses (remote + identity)
+git remote get-url tools >/dev/null 2>&1 || \
+  git remote add tools https://github.com/arjeyproject/Tools.git
+git config user.name >/dev/null 2>&1 || \
+  git config user.name "arjeyproject"
+git config user.email >/dev/null 2>&1 || \
+  git config user.email "arjeyproject@users.noreply.github.com"
+
 # 0) mirror the runtime pool service (/opt/warpbot) into the repo (code only)
 if [ -d /opt/warpbot ] && [ -d /root/panelcf/warpbot ]; then
   tar -C /opt/warpbot \
