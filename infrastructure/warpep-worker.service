@@ -1,0 +1,17 @@
+[Unit]
+Description=WarpEP background worker (WARP endpoint scanner + pool manager)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/panelcf/warp_engine
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /root/panelcf/warp_engine/worker.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

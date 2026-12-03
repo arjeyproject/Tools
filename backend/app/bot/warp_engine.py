@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sqlite3
 import threading
 import time
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger("app.bot.warp_engine")
 
 DB_CANDIDATES = (
     os.getenv("WARP_POOLS_DB", ""),
@@ -25,12 +28,100 @@ DB_CANDIDATES = (
 
 _pool_cap = 25
 
+# Identical + idempotent to warp_engine/pool_db.PoolDB._init_schema (the
+# host-side worker creates the same schema; WAL + busy_timeout keep the two
+# processes safe on the shared ./data bind mount).
+_POOL_DDL = """
+CREATE TABLE IF NOT EXISTS endpoints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    family INTEGER NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    avg_ms REAL,
+    best_ms REAL,
+    jitter_ms REAL,
+    loss REAL,
+    health INTEGER,
+    grade TEXT,
+    badge TEXT,
+    verified INTEGER DEFAULT 0,
+    source TEXT DEFAULT 'scan',
+    tested_at TEXT,
+    added_at TEXT,
+    UNIQUE(family, host, port)
+);
+CREATE INDEX IF NOT EXISTS idx_ep_family ON endpoints(family, health DESC, avg_ms ASC);
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    payload TEXT,
+    status TEXT DEFAULT 'queued',
+    progress INTEGER DEFAULT 0,
+    stage TEXT DEFAULT '',
+    result TEXT,
+    created_at TEXT,
+    started_at TEXT,
+    finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS config (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+CREATE TABLE IF NOT EXISTS state (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+"""
+
+_created_path: Optional[str] = None
+
+
+def _bootstrap_db() -> Optional[str]:
+    """First-run bootstrap. Normally the host-side worker creates the shared
+    pool DB; if it is missing (fresh install / worker not started yet), the
+    bot + Mini App create it here so the scan management keeps working.
+    Queued jobs are executed as soon as warpep-worker starts."""
+    global _created_path
+    with _lock:
+        if _created_path and os.path.exists(_created_path):
+            return _created_path
+        for p in DB_CANDIDATES:
+            if not p:
+                continue
+            try:
+                d = os.path.dirname(p)
+                if d and not os.path.isdir(d):
+                    os.makedirs(d, exist_ok=True)
+                con = sqlite3.connect(p, timeout=15)
+                try:
+                    con.execute("PRAGMA journal_mode=WAL")
+                    con.execute("PRAGMA busy_timeout=10000")
+                    con.executescript(_POOL_DDL)
+                    con.commit()
+                finally:
+                    con.close()
+                for suffix in ("", "-wal", "-shm"):
+                    try:
+                        sfx = p + suffix
+                        if os.path.exists(sfx):
+                            os.chmod(sfx, 0o666)
+                    except Exception:
+                        pass
+                _created_path = p
+                logger.warning(
+                    "pool DB was missing — bootstrap created %s "
+                    "(start the warpep-worker service to scan endpoints)", p)
+                return p
+            except Exception:
+                continue
+    return None
+
 
 def db_path() -> Optional[str]:
     for p in DB_CANDIDATES:
         if p and os.path.exists(p):
             return p
-    return None
+    return _bootstrap_db()
 
 
 _lock = threading.Lock()

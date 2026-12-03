@@ -88,6 +88,17 @@ __WD_EOF__
 chmod +x /usr/local/bin/cfhub-watchdog.sh
 (crontab -l 2>/dev/null | grep -v "cfhub-watchdog.sh"; echo "*/2 * * * * /usr/local/bin/cfhub-watchdog.sh") | crontab - || true
 
+echo ">>> [4.5/5] Installing host-side Warp services (scanner worker)..."
+if [ -f "$INSTALL_DIR/warp_engine/worker.py" ]; then
+  cp "$INSTALL_DIR/infrastructure/warpep-worker.service" /etc/systemd/system/warpep-worker.service
+  systemctl daemon-reload
+  systemctl enable --now warpep-worker.service || true
+  echo "    warpep-worker enabled (WarpEP scanner + pool manager, auto-scan)"
+fi
+if [ -d /opt/warpbot ] && [ -f /etc/systemd/system/warpbot.service ]; then
+  systemctl enable --now warpbot.service || true
+fi
+
 echo ">>> [5/5] Building and starting telegram_bot (V7.2)..."
 docker compose up -d --build --no-deps telegram_bot
 sleep 5

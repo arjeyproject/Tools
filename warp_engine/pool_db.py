@@ -39,6 +39,17 @@ def _connect(path: str) -> sqlite3.Connection:
     con.execute("PRAGMA synchronous=NORMAL")
     return con
 
+def _chmod_shared(path: str) -> None:
+    """The DB is shared between the host worker (root) and the bot/Mini App
+    containers (bind mount, non-root) — keep db + wal + shm writable."""
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            p = path + suffix
+            if os.path.exists(p):
+                os.chmod(p, 0o666)
+        except Exception:
+            pass
+
 
 class PoolDB:
     """Thread-safe (per-instance lock) accessor for the shared pool database."""
@@ -49,6 +60,7 @@ class PoolDB:
         self._lock = threading.RLock()
         self._con = _connect(path)
         self._init_schema()
+        _chmod_shared(path)
 
     # ---------- schema ----------
     def _init_schema(self) -> None:

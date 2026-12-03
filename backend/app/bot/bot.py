@@ -2909,6 +2909,9 @@ def _warpx_ping(ms: float | None) -> str:
 def _render_warpx_dashboard() -> tuple[str, object]:
     st = warpx.dashboard_stats()
     worker = "🟢 فعال" if st["worker_alive"] else "🔴 خاموش"
+    worker_hint = ("" if st["worker_alive"] else
+                   "\nℹ️ سرویس ورکر خاموش است — درخواست‌ها ثبت می‌شوند و به‌محض اجرای "
+                   "warpep-worker پردازش می‌شوند (systemctl enable --now warpep-worker).")
     hb = warpx.get_state("worker_heartbeat")
     last_scan4 = st.get("last_scan_v4") or {}
     last_scan6 = st.get("last_scan_v6") or {}
@@ -2916,7 +2919,7 @@ def _render_warpx_dashboard() -> tuple[str, object]:
     text = (
         "⚡ <b>Warp — کانفیگ‌ساز وایرگارد (موتور WarpEP)</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        f"🖥 ورکر پس‌زمینه: {worker}"
+        f"🖥 ورکر پس‌زمینه: {worker}{worker_hint}"
         + (f" (آخرین ضربان: {_warpx_fmt_time(hb)})\n" if hb else "\n")
         + f"🟢 استخر IPv4: <b>{st['v4_count']}/{st['v4_cap']}</b> • بهترین پینگ: <b>{_warpx_ping(st['best_ping_v4'])}</b>\n"
         f"🔵 استخر IPv6: <b>{st['v6_count']}/{st['v6_cap']}</b> • بهترین پینگ: <b>{_warpx_ping(st['best_ping_v6'])}</b>\n"
@@ -2988,6 +2991,7 @@ async def cb_warpx_scan(cb: CallbackQuery) -> None:
                     kb([[btn("🔙 Warp", callback_data="warpx:home", style="primary")]]))
         return
     lang = store.get_lang(cb.from_user.id)
+    worker_off = not warpx.worker_alive()
     t0 = time.monotonic()
     st = {"pct": 0, "stage": "", "i": 0, "last": 0.0}
     frames = ["🕛", "🕐", "🕑", "🕒", "🕓", "🕔", "🕕", "🕖", "🕗", "🕘", "🕙", "🕚"]
@@ -3006,7 +3010,7 @@ async def cb_warpx_scan(cb: CallbackQuery) -> None:
                 "━━━━━━━━━━━━━━━━━━━━\n"
                 f"<code>[{_bar(st['pct'])}] {int(st['pct'])}٪</code>\n"
                 f"⚡ {html.escape(st['stage'] or 'آماده‌سازی موتور اسکن...')}\n"
-                f"⏱ زمان سپری‌شده: <b>{el}s</b> • <i>اسکن در ورکر پس‌زمینه اجرا می‌شود</i>"
+                f"⏱ زمان سپری‌شده: <b>{el}s</b> • <i>{'ورکر خاموش است — درخواست ثبت شد و پس از شروع warpep-worker اجرا می‌شود' if worker_off else 'اسکن در ورکر پس‌زمینه اجرا می‌شود'}</i>"
             )
         else:
             txt = (
@@ -3014,7 +3018,7 @@ async def cb_warpx_scan(cb: CallbackQuery) -> None:
                 "━━━━━━━━━━━━━━━━━━━━\n"
                 f"<code>[{_bar(st['pct'])}] {int(st['pct'])}%</code>\n"
                 f"⚡ {html.escape(st['stage'] or 'Preparing scan engine...')}\n"
-                f"⏱ Elapsed: <b>{el}s</b> • <i>scan runs in the background worker</i>"
+                f"⏱ Elapsed: <b>{el}s</b> • <i>{'worker offline — request queued; it runs as soon as warpep-worker starts' if worker_off else 'scan runs in the background worker'}</i>"
             )
         try:
             await cb.message.edit_text(txt, parse_mode="HTML", reply_markup=back)
