@@ -55,6 +55,7 @@ def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "f
             [btn("✈️ Telegram Proxy (MTProto)", callback_data="m:mtproto", style="danger")],
             [btn("🎬 YouTube Downloader", callback_data="yt:open", style="success"),
              btn("📸 Instagram Downloader", callback_data="ig:open", style="success")],
+            [btn("🤖 AI Studio", callback_data="ai:home", style="primary")],
             [btn("🧰 Toolbox", callback_data="tb:home", style="primary")],
             [btn("💬 Support", callback_data="m:support", style="primary"), btn("🇮🇷 فارسی", callback_data="m:lang", style="primary")],
         ]
@@ -67,6 +68,7 @@ def main_menu_kb(is_admin: bool = False, has_panel: bool = False, lang: str = "f
         [btn("✈️ پروکسی تلگرام (MTProto)", callback_data="m:mtproto", style="danger")],
         [btn("🎬 دانلودر یوتیوب", callback_data="yt:open", style="success"),
          btn("📸 اینستاگرام دانلودر", callback_data="ig:open", style="success")],
+        [btn("🤖 هوش مصنوعی", callback_data="ai:home", style="primary")],
         [btn("🧰 جعبه ابزار", callback_data="tb:home", style="primary")],
         [btn("💬 پشتیبانی", callback_data="m:support", style="primary"), btn("🌐 English", callback_data="m:lang", style="primary")],
     ]

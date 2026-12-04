@@ -39,6 +39,9 @@ from app.bot.warp_endpoints import (
 from app.bot import warp_pool
 from app.bot import warp_config
 from app.bot import warp_engine as warpx
+from app.bot.ai import boot_ai, ensure_ai_tables, shutdown_ai  # 🤖 AI Studio (free-only gateway)
+from app.bot.ai.admin import router as ai_admin_router  # 🤖 AI Studio admin panel
+from app.bot.ai.handlers import router as ai_user_router  # 🤖 AI Studio user UI
 from app.bot.webapp import (
     ig_begin_download,
     ig_create_job,
@@ -2461,6 +2464,7 @@ def _build_admin_dashboard() -> tuple[str, object]:
          btn("📢 ارسال همگانی", callback_data="adm:broadcast", style="success")],
         [btn("⚙️ تنظیمات", callback_data="adm:settings", style="primary"),
          btn("🔒 قفل تلگرام و یوتیوب", callback_data="adm:locks", style="primary")],
+        [btn("🤖 استودیو هوش مصنوعی", callback_data="adm:ai", style="primary")],
         [btn("🔙 صفحه اول", callback_data="m:home", style="danger")],
     ])
     return text, markup
@@ -3735,9 +3739,13 @@ async def run_polling() -> None:
     router.message.middleware(mw)
     router.callback_query.middleware(mw)
     dp.include_router(router)
+    dp.include_router(ai_user_router)  # 🤖 AI Studio (user) — callbacks ai:* + AI FSM states
+    dp.include_router(ai_admin_router)  # 🤖 AI Studio (admin) — callbacks adm:ai:*
 
     bg_engine.start()
     await warp_pool.get().start()  # V6.7: pre-registered account pool (instant delivery)
+    await ensure_ai_tables()  # V-AI: additive ai_* migration — never alters existing tables
+    boot_ai()  # V-AI: video worker + temp-file sweeper
     try:
         _webapp_runner = await start_mini_app_server(store, bg_engine, bot=bot, port=8080)
     except Exception as exc:
@@ -3757,6 +3765,7 @@ async def run_polling() -> None:
                 await asyncio.sleep(backoff)
                 backoff = min(30, backoff * 2)
     finally:
+        await shutdown_ai()  # 🤖 AI Studio cleanup
         await bg_engine.stop()
         if _webapp_runner is not None:
             await _webapp_runner.cleanup()

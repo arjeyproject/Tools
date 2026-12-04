@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from enum import Enum  # noqa: F401  (fix: missing stdlib import — classes below subclass it)
 from app.core.enums import CandidateLifecycleState, ProtocolType  # noqa: F401
 
 from sqlalchemy import (
