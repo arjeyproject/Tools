@@ -152,8 +152,6 @@ def extract_info(url: str, timeout_sec: int = _ATTEMPT_TIMEOUT, max_attempts: in
 
     Walks proxy/client fallbacks; raises the last (friendly) error if all fail.
     """
-    import yt_dlp  # lazy: optional dependency
-
     last_err: Exception | None = None
     attempts = _attempts(max_len=max_attempts)
     for i, ex_args in enumerate(attempts):

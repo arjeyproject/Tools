@@ -93,7 +93,7 @@ def parse_and_validate_endpoint(
             raise
         # Hostname validation & DNS rebinding defense
         if len(host) > 253 or ".." in host or host.startswith("-") or host.endswith("-"):
-            raise TargetPolicyError(f"Invalid hostname syntax: {host}")
+            raise TargetPolicyError(f"Invalid hostname syntax: {host}") from exc
         if resolve_dns:
             try:
                 infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)

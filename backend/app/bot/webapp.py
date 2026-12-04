@@ -21,8 +21,7 @@ from app.bot import ig_service
 from app.bot.bg_engine import _rank_pooled as _rank_pooled_w
 from app.bot.ir_probe_agent import render_agent_script
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
-from app.bot.warp_builder import OPERATOR_KEYS, build_v2rayng_uri, build_warp_bundle
-from app.bot.warp_endpoints import pick_set as wg_pick_set
+from app.bot.warp_builder import OPERATOR_KEYS, build_warp_bundle
 from app.bot import warp_gate
 from app.bot import warp_pool
 from app.bot import warp_config
@@ -43,6 +42,17 @@ from app.core.config import get_settings
 from app.services.monitoring import collect_system_health
 
 logger = logging.getLogger(__name__)
+
+# BUGFIX (RUF006): strong references for background job tasks (downloads,
+# panel scans, conversions) so they can never be GC'd mid-run.
+_BG_TASKS: set[asyncio.Task] = set()
+
+
+def _spawn_task(coro, name: str | None = None) -> asyncio.Task:
+    task = asyncio.create_task(coro, name=name)
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+    return task
 
 # V4.4 Mini App — mirrors the bot menu:
 # WG maker (WARP clean endpoints + AmneziaWG anti-DPI noise, all free,
@@ -208,7 +218,7 @@ def _spawn_media_download(jid: str, job: dict, fid: str, sem: asyncio.Semaphore,
             dl.update({"status": "error", "error": str(exc)[:220]})
             logger.warning("web %s job %s failed: %s", job["kind"], jid, str(exc)[:180])
 
-    asyncio.create_task(_runner())
+    _spawn_task(_runner())
     return {"ok": True}
 
 
@@ -763,7 +773,7 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
                     )
                 except Exception:
                     logger.exception("panel-kick scan error")
-            asyncio.create_task(_run(), name="panel_scan_kick")
+            _spawn_task(_run(), name="panel_scan_kick")
             return web.json_response({"ok": True, "status": "started", "family": fam,
                                       "telemetry": bg_engine.get_scanner_telemetry()})
         tel = bg_engine.get_scanner_telemetry()
@@ -1263,7 +1273,7 @@ async def start_mini_app_server(store, bg_engine, bot=None, port: int = 8080) ->
                 else:
                     job["conv"] = {"status": "error", "fmt": fmt, "error": res.get("error", "failed")}
 
-        asyncio.create_task(_runner(), name=f"conv_{jid}")
+        _spawn_task(_runner(), name=f"conv_{jid}")
         return web.json_response({"ok": True, "status": "working", "fmt": fmt})
 
     async def handle_conv_status(request: web.Request) -> web.Response:

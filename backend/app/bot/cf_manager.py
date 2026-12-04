@@ -16,8 +16,8 @@ import httpx
 
 from app.bot.operator_scanner import FALLBACK_EDGE_IPS, OPERATOR_LABELS, SILENCE_PROVEN_IPS, is_restricted_1034_ip, source_tier_rank
 from app.bot.warp_builder import format_beautiful_name
-from app.bot.worker_template import CANARY_JS, build_worker_payload
-from app.bot.ws_tester import check_http_port80_routes_worker, check_ip_routes_worker, test_worker_tunnel_e2e, test_worker_xhttp_e2e
+from app.bot.worker_template import build_worker_payload
+from app.bot.ws_tester import check_http_port80_routes_worker, check_ip_routes_worker, test_worker_tunnel_e2e
 
 
 def _new_neutral_name() -> str:

@@ -26,12 +26,10 @@ hands one out instantly; a background loop refills it.
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
 import os
 import sqlite3
-import time
 from datetime import datetime, timezone
 
 from app.bot import warp_gate

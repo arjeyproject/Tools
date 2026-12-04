@@ -7,13 +7,11 @@ in paths), validated by type/size, and cleaned up by periodic sweeper.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import time
 import uuid
 from pathlib import Path
-from typing import Any
 
 from app.bot.ai import gateway
 from app.bot.ai.config import get_ai_config
@@ -138,7 +136,6 @@ def conv_size(tg_id: int) -> int:
 # ------------------------------------------------------------------ text/code
 async def chat(tg_id: int, prompt: str, *, mode: str = "auto", lang: str = "fa") -> dict:
     """mode: auto | fast | quality | coding | reasoning."""
-    cfg = get_ai_config()
     task = "code" if mode == "coding" else "text"
     messages: list[dict] = [{"role": "system", "content": _SYSTEM_CODE if task == "code" else _SYSTEM_TEXT}]
     if mode == "reasoning":

@@ -15,14 +15,13 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BufferedInputFile, CallbackQuery, FSInputFile, InputMediaDocument, Message
+from aiogram.types import CallbackQuery, FSInputFile, Message
 
 from app.bot.bg_engine import BackgroundScannerEngine, _rank_pooled
 from app.bot import ig_service
 from app.bot import toolbox
 from app.bot.mtproto_manager import fetch_and_test_mtproto_proxies
 from app.bot.i18n import op_label, tr
-from app.bot.operator_scanner import OPERATOR_LABELS, is_restricted_1034_ip
 from app.bot.store import PersistentHubStore
 from app.bot.ui import (
     back_home_kb,
@@ -38,6 +37,7 @@ from app.bot.warp_endpoints import (
 )
 from app.bot import warp_pool
 from app.bot import warp_config
+from app.bot import warp_gate  # BUGFIX: used by the 8-link clean-pool flow but was never imported (NameError)
 from app.bot import warp_engine as warpx
 from app.bot.ai import boot_ai, ensure_ai_tables, shutdown_ai  # 🤖 AI Studio (free-only gateway)
 from app.bot.ai.admin import router as ai_admin_router  # 🤖 AI Studio admin panel
@@ -1537,9 +1537,9 @@ async def cb_ig_dl(cb: CallbackQuery) -> None:
         return
     _IG_BUSY.add(uid)
     status = await cb.message.answer(
-        f"⏳ <b>در حال دانلود از اینستاگرام...</b>\n💡 بسته به حجم ممکن است تا یک دقیقه طول بکشد."
+        "⏳ <b>در حال دانلود از اینستاگرام...</b>\n💡 بسته به حجم ممکن است تا یک دقیقه طول بکشد."
         if lang == "fa" else
-        f"⏳ <b>Downloading from Instagram...</b>\n💡 This can take up to a minute.",
+        "⏳ <b>Downloading from Instagram...</b>\n💡 This can take up to a minute.",
         parse_mode="HTML",
     )
     tmp_dir = f"/tmp/ig_{uid}"
@@ -1765,7 +1765,7 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
     lang = store.get_lang(cb.from_user.id)
     if lang == "fa":
         text = (
-            f"🛡️ <b>کانفیگ‌ساز رایگان وایرگارد</b>\n"
+            "🛡️ <b>کانفیگ‌ساز رایگان وایرگارد</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "📱 <b>مدل دستگاه خود را انتخاب کنید:</b>\n\n"
             "⚡ بلافاصله بعد از انتخاب، <b>۸ کانفیگ MasterMux</b> از برترین اندپوینت‌های\n"
@@ -1776,7 +1776,7 @@ async def cb_wg_home(cb: CallbackQuery, state: FSMContext) -> None:
         )
     else:
         text = (
-            f"🛡️ <b>Free WireGuard Config Maker</b>\n"
+            "🛡️ <b>Free WireGuard Config Maker</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "📱 <b>Pick your device model:</b>\n\n"
             "⚡ Right after your pick, <b>8 MasterMux configs</b> from the top WarpEP\n"
@@ -1954,7 +1954,6 @@ async def _deliver_warp_v9(target: Message, lang: str, platform: str,
     first_ep = cfgs[0]["endpoint"] if cfgs else ""
     _wg_record_delivery(uid, {"endpoint": first_ep, "ip_mode": f"warpx_{fam}",
                               "op": "auto"}, platform)
-    reserved_csv = warp_config.reserved_csv_from_registration(reg)
     try:
         await wait.delete()
     except Exception:

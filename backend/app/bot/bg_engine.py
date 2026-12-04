@@ -39,6 +39,17 @@ from app.bot import warpscout
 
 logger = logging.getLogger(__name__)
 
+# BUGFIX (RUF006): keep strong references to fire-and-forget tasks so the
+# event loop cannot garbage-collect a running scan mid-flight.
+_BG_TASKS: set[asyncio.Task] = set()
+
+
+def _spawn_task(coro, name: str | None = None) -> asyncio.Task:
+    task = asyncio.create_task(coro, name=name)
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+    return task
+
 WARP_V4_PREFIXES = [
     # warp-scout subnet matrix: Cloudflare WARP anycast ranges (README "Подбор
     # точки входа"). V8.0 — the 8.34.x / 8.39.x families are RETIRED: they
@@ -279,7 +290,7 @@ class BackgroundScannerEngine:
             except Exception:
                 logger.exception("admin-kick scan error")
 
-        asyncio.create_task(_run(), name="admin_scan_kick")
+        _spawn_task(_run(), name="admin_scan_kick")
         return {"ok": True, "status": "started", "telemetry": self.get_scanner_telemetry()}
 
     def _purge_banned_endpoints(self) -> int:

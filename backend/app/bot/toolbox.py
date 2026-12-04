@@ -19,8 +19,6 @@ import asyncio
 import json
 import re
 import secrets
-import shutil
-import subprocess
 import time
 from pathlib import Path
 
@@ -271,7 +269,6 @@ async def compress_image(src: str | Path, quality: int = 72, max_px: int = 1920,
         try:
             stem = re.sub(r"^\d+_", "", src.stem) or src.stem
             with Image.open(src) as im:
-                had_alpha = im.mode in ("RGBA", "LA", "P")
                 if im.mode in ("RGBA", "LA", "P"):
                     base = Image.new("RGB", im.size, (255, 255, 255))
                     rgba = im.convert("RGBA")

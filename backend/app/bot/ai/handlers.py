@@ -15,12 +15,12 @@ from aiogram import BaseMiddleware, Bot, F, Router
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import BufferedInputFile, CallbackQuery, InputMediaPhoto, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 from app.bot.ai import engines
 from app.bot.ai import gateway
 from app.bot.ai import keyboards as kbai
-from app.bot.ai.state import get_ai_state, get_lang, save_ai_state
+from app.bot.ai.state import get_ai_state, get_lang
 from app.bot.ui import btn, kb
 
 logger = logging.getLogger("ai.handlers")
@@ -68,7 +68,6 @@ class AiAccessMiddleware(BaseMiddleware):
                     except Exception:
                         pass
                 return None
-            cb_data = getattr(event, "data", "") or ""
             is_start = isinstance(event, Message) and (event.text or "").startswith("/start")
             if not is_start:
                 bot_inst = data.get("bot") or getattr(event, "bot", None)
@@ -140,7 +139,6 @@ def _ai_disabled_text(lang: str) -> str:
 def _home_text(uid: int) -> str:
     lang = get_lang(uid)
     fa = lang == "fa"
-    ai = get_ai_state()
     live = [p for p in ("pollinations", "openrouter", "gemini", "groq", "huggingface") if gateway.cost_guard_ok(p)]
     name = "🤖 <b>AI STUDIO</b> — پلتفرم هوش مصنوعی رایگان" if fa else "🤖 <b>AI STUDIO</b> — Free AI Platform"
     lines = [
@@ -634,7 +632,7 @@ async def msg_ai_vision(message: Message, state: FSMContext, bot: Bot) -> None:
         await bot.download_file(tg_file.file_path, buf)
         image_bytes = buf.getvalue()
         res = await engines.vision(uid, image_bytes, "image/jpeg", question, lang=lang)
-    except Exception as exc:
+    except Exception:
         logger.exception("vision download failed")
         await wait.edit_text("⚠️ " + ("دریافت تصویر ناموفق بود." if fa else "Failed to download the image."))
         return

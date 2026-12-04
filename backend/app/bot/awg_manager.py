@@ -22,12 +22,9 @@ import json
 import logging
 import os
 import random
-import secrets
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import x25519
 

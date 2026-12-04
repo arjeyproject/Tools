@@ -25,6 +25,14 @@ services:
     build: ./backend
     restart: unless-stopped
     env_file: .env
+    healthcheck:
+      # BUGFIX: override the image HEALTHCHECK (5s timeout) with a realistic
+      # budget for the CPU-steal environment; fails fast via timeout=20.
+      test: ["CMD", "/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000 && printf 'GET /api/v1/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ok <&3"]
+      interval: 60s
+      timeout: 15s
+      retries: 5
+      start_period: 60s
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -37,11 +45,16 @@ services:
       - "host.docker.internal:host-gateway"
     # bot serves /health on 8080, not the API on 8000
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=4)"]
-      interval: 30s
-      timeout: 6s
-      retries: 3
-      start_period: 20s
+      # BUGFIX: on this 1-core VPS the hypervisor steals ~60% CPU (st 58%),
+      # so python cold-start can exceed short timeouts and kill checks into
+      # zombies -> permanent "unhealthy". Realistic budget below.
+      # bash /dev/tcp check: no python interpreter cold-start (~4s idle,
+      # 30s+ under hypervisor CPU-steal spikes) — instant TCP+HTTP probe.
+      test: ["CMD", "/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ok <&3"]
+      interval: 60s
+      timeout: 15s
+      retries: 5
+      start_period: 60s
     ports:
       - "8088:8080"
     volumes:

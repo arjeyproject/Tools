@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from enum import Enum  # noqa: F401  (fix: missing stdlib import — classes below subclass it)
-from app.core.enums import CandidateLifecycleState, ProtocolType  # noqa: F401
+from app.core.enums import CandidateLifecycleState, ProtocolType  # noqa: F401 (re-export)
 
 from sqlalchemy import (
     BigInteger,
@@ -26,25 +25,6 @@ def utcnow() -> datetime:
 
 class Base(DeclarativeBase):
     pass
-
-
-class CandidateLifecycleState(str, Enum):
-    CANDIDATE = "candidate"
-    DISCOVERED = "discovered"
-    VALIDATED = "validated"
-    TESTED = "tested"
-    COMPATIBLE = "compatible"
-    PERFORMANCE_RANKED = "performance_ranked"
-    CONFIGURATION_GENERATED = "configuration_generated"
-    CONNECTION_VERIFIED = "connection_verified"
-
-
-class ProtocolType(str, Enum):
-    WIREGUARD = "wireguard"
-    WARP = "warp"
-    MASQUE = "masque"
-    VLESS = "vless"
-    TROJAN = "trojan"
 
 
 class User(Base):

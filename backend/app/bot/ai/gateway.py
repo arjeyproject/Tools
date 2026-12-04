@@ -27,6 +27,19 @@ from app.bot.ai.state import get_ai_state, save_ai_state
 
 logger = logging.getLogger("ai.gateway")
 
+# Strong references for fire-and-forget usage-log tasks (never GC a running task).
+_BG_TASKS: set[asyncio.Task] = set()
+
+
+def _spawn_bg(coro) -> None:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(coro)
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+
 TASK_ENGINES = ("text", "image", "audio", "video", "code", "vision")
 AUDIO_TASKS = ("stt", "tts")
 
@@ -152,13 +165,8 @@ def record_usage(tg_id: int, task: str, model_id: str, provider_id: str,
                  status: str, duration_ms: int = 0, error: str = "",
                  tokens_in: int = 0, tokens_out: int = 0, file_size: int = 0) -> None:
     """Fire-and-forget usage recording (SQL best-effort + always 0 cost)."""
-    try:
-        asyncio.get_running_loop().create_task(
-            _record_usage_sql(tg_id, task, model_id, provider_id, status,
-                              duration_ms, error, tokens_in, tokens_out, file_size)
-        )
-    except RuntimeError:
-        pass
+    _spawn_bg(_record_usage_sql(tg_id, task, model_id, provider_id, status,
+                                duration_ms, error, tokens_in, tokens_out, file_size))
 
 
 async def _record_usage_sql(tg_id: int, task: str, model_id: str, provider_id: str,
@@ -222,7 +230,7 @@ def update_job(job_id: str, status: str, error: str = "") -> None:
                             updated_at=datetime.now(timezone.utc))
                 )
                 await session.commit()
-        asyncio.get_running_loop().create_task(_sql())
+        _spawn_bg(_sql())
     except Exception:
         pass
 

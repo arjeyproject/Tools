@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 from datetime import datetime, timedelta, timezone
 
-import pytest
 
 from app.core.enums import CandidateLifecycleState, ProtocolType
 from app.pool.manager import AutomatedCandidatePool

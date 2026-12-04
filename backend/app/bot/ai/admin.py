@@ -16,12 +16,11 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
-from app.bot.ai import engines
 from app.bot.ai import gateway
 from app.bot.ai import providers as P
 from app.bot.ai import keyboards as kbai
 from app.bot.ai.config import get_ai_config, reload_ai_config
-from app.bot.ai.state import get_ai_state, get_lang, save_ai_state
+from app.bot.ai.state import get_ai_state, save_ai_state
 from app.bot.ui import btn, kb
 
 logger = logging.getLogger("ai.admin")
@@ -174,7 +173,6 @@ async def cb_adm_ai_eng_toggle(cb: CallbackQuery) -> None:
 async def cb_adm_ai_providers(cb: CallbackQuery) -> None:
     if not _is_admin(cb.from_user.id):
         return
-    cfg = get_ai_config()
     rows, lines = [], ["🔌 <b>ارائه‌دهندگان</b> (هیچ کلیدی در پیام‌ها نمایش داده نمی‌شود)"]
     for pid, prov in P.PROVIDERS.items():
         enabled = prov.enabled()
@@ -212,7 +210,6 @@ async def cb_adm_ai_prov_toggle(cb: CallbackQuery) -> None:
 async def cb_adm_ai_probe(cb: CallbackQuery) -> None:
     if not _is_admin(cb.from_user.id):
         return
-    cfg = get_ai_config()
     reload_ai_config()  # pick up fresh env
     results = []
     for pid, prov in P.PROVIDERS.items():

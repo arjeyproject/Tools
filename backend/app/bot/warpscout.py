@@ -24,7 +24,6 @@ import asyncio
 import json
 import logging
 import os
-import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -210,7 +209,6 @@ async def scan(
             if not ev:
                 continue
             kind = ev.get("event")
-            elapsed = asyncio.get_event_loop().time() - t0
             if kind == "progress":
                 phase = str(ev.get("phase", ""))
                 done = int(ev.get("done") or 0)
@@ -293,8 +291,6 @@ async def scan(
 def summarize(result: dict[str, Any]) -> dict[str, Any]:
     """Compact summary for storage/admin UI."""
     entries = result.get("entries") or []
-    v4 = [e for e in entries if e.get("ip_version") == 4]
-    v6 = [e for e in entries if e.get("ip_version") == 6]
     best = result.get("best")
     best_e = next((e for e in entries if e.get("endpoint") == best), None)
     return {
